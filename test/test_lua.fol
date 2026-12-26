@@ -181,11 +181,11 @@ pro[] run_lua_tests(): int = {
         (not r_unk.ok) and .len(r_unk.diags) >= 1 and unk_diag_ok
     );
 
-    // Loading shipped config/init.lua succeeds cleanly and missing files report found=false.
-    var r_file: config::LuaConfigResult = config::load_lua_config("config/init.lua");
+    // Loading shipped init.lua succeeds cleanly and missing files report found=false.
+    var r_file: config::LuaConfigResult = config::load_lua_config("init.lua");
     var r_miss: config::LuaConfigResult = config::load_lua_config("/tmp/surf-does-not-exist-987654.lua");
     bad = bad + expect_true(
-        "lua: load_lua_config parses config/init.lua cleanly and handles missing files",
+        "lua: load_lua_config parses init.lua cleanly and handles missing files",
         r_file.ok and r_file.found and .len(r_file.diags) == 0
         and .len(r_file.ints) > 0 and .len(r_file.keys) > 0
         and r_miss.ok and (not r_miss.found)

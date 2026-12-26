@@ -18,43 +18,43 @@ typ[exp] ClientState: rec = {
     errorpage: bol,
     tls_err: int,
     cookie_idx: int,
-    cur_params: vec[params::ParamEntry],
+    cur_params: vec[core::ParamEntry],
     mod_params: vec[int],
     shown: bol,
 };
 
 typ[exp] App: rec = {
-    cfg: params::Config,
+    cfg: core::Config,
     cfg_path: str,
     cli_res: cli::CliResult,
     home_dir: str,
     pid: int,
     next_seq: int,
     useragent: str,
-    keys: vec[binds::KeyBind],
-    buttons: vec[binds::ButtonBind],
+    keys: vec[core::KeyBind],
+    buttons: vec[core::ButtonBind],
     clients: vec[ClientState],
-    prompt: prompt::PendingPrompt,
+    prompt: core::PendingPrompt,
     children: vec[int],
-    dbus: dbus::DbusClient,
+    dbus: ipc::DbusClient,
     rpc: ipc::RpcServer,
     sig_fd: int,
     ino_fd: int,
     running: bol,
-    theme_cfg: theme::ThemeConfig,
+    theme_cfg: core::ThemeConfig,
     prefer_light: bol,
-    engines: vec[sources::SearchEngine],
+    engines: vec[core::SearchEngine],
     default_engine: str,
     zen_history_enabled: bol,
     history_path: str,
-    surf_history: vec[sources::SourceItem],
-    mozilla_places: vec[sources::SourceItem],
+    surf_history: vec[core::SourceItem],
+    mozilla_places: vec[core::SourceItem],
     mozilla_loaded_at_ms: int,
-    custom_sources: vec[sources::SourceDef],
+    custom_sources: vec[core::SourceDef],
     lua_session: config::LuaSession,
     omni_cid: int,
     omni_mode: int,
-    omni_items: vec[sources::SourceItem],
+    omni_items: vec[core::SourceItem],
 };
 
 // Read the current process PID from /proc/self/status.
@@ -77,7 +77,7 @@ pro[exp] read_self_pid(): int = {
 fun[exp] empty_mod_params(): vec[int] = {
     var[mut] out: vec[int] = {};
     var[mut] i: int = 0;
-    loop (i < params::P_LAST) {
+    loop (i < core::P_LAST) {
         out.push(0);
         i = i + 1;
     };
@@ -87,7 +87,7 @@ fun[exp] empty_mod_params(): vec[int] = {
 fun[exp] new_client_state(
     cid: int,
     instance_id: str,
-    init_params: vec[params::ParamEntry],
+    init_params: vec[core::ParamEntry],
 ): ClientState = {
     return {
         cid = cid,
@@ -179,14 +179,14 @@ pro[exp] generate_instance_id(app[mut, bor]: App, prefer_cli: bol): str = {
 
 // Push kiosk flag and declarative key/mouse bindings into the C bridge.
 pro[exp] sync_binds_to_bridge(b[bor]: bridge::Bridge, app[bor]: App): non = {
-    var kiosk: bol = app.cfg.params[params::P_KIOSK_MODE].ival != 0;
+    var kiosk: bol = app.cfg.params[core::P_KIOSK_MODE].ival != 0;
     bridge::set_kiosk(b, kiosk);
     bridge::clear_binds(b);
 
     var kn: int = .len(app.keys);
     var[mut] ki: int = 0;
     loop (ki < kn) {
-        var kb: binds::KeyBind = app.keys[ki];
+        var kb: core::KeyBind = app.keys[ki];
         bridge::add_key_bind(b, ki, kb.mod, kb.keyval);
         ki = ki + 1;
     };
@@ -194,7 +194,7 @@ pro[exp] sync_binds_to_bridge(b[bor]: bridge::Bridge, app[bor]: App): non = {
     var bn: int = .len(app.buttons);
     var[mut] bi: int = 0;
     loop (bi < bn) {
-        var bb: binds::ButtonBind = app.buttons[bi];
+        var bb: core::ButtonBind = app.buttons[bi];
         bridge::add_btn_bind(b, bi, bb.target, bb.mask, bb.button, bb.stop_event);
         bi = bi + 1;
     };
@@ -202,38 +202,38 @@ pro[exp] sync_binds_to_bridge(b[bor]: bridge::Bridge, app[bor]: App): non = {
 };
 
 // Expand and create configured files and directories, then compile regex rules.
-pro[exp] setup_filesystem(cfg: params::Config, home_dir: str): params::Config = {
-    var[mut] out: params::Config = cfg;
+pro[exp] setup_filesystem(cfg: core::Config, home_dir: str): core::Config = {
+    var[mut] out: core::Config = cfg;
     if (.len(out.cookiefile) > 0) {
-        var cf: str = paths::buildfile(out.cookiefile, home_dir);
+        var cf: str = core::buildfile(out.cookiefile, home_dir);
         if (.len(cf) > 0) { out.cookiefile = cf; } else {};
     } else {};
     if (.len(out.scriptfile) > 0) {
-        var sf: str = paths::buildfile(out.scriptfile, home_dir);
+        var sf: str = core::buildfile(out.scriptfile, home_dir);
         if (.len(sf) > 0) { out.scriptfile = sf; } else {};
     } else {};
     if (.len(out.certdir) > 0) {
-        var cd: str = paths::buildpath(out.certdir, home_dir);
+        var cd: str = core::buildpath(out.certdir, home_dir);
         if (.len(cd) > 0) { out.certdir = cd; } else {};
     } else {};
-    if (out.params[params::P_EPHEMERAL].ival != 0) {
+    if (out.params[core::P_EPHEMERAL].ival != 0) {
         out.cachedir = "";
     } else {
         if (.len(out.cachedir) > 0) {
-            var cad: str = paths::buildpath(out.cachedir, home_dir);
+            var cad: str = core::buildpath(out.cachedir, home_dir);
             if (.len(cad) > 0) { out.cachedir = cad; } else {};
         } else {};
     };
     if (.len(out.stylefile) > 0) {
-        var stf: str = paths::buildfile(out.stylefile, home_dir);
+        var stf: str = core::buildfile(out.stylefile, home_dir);
         if (.len(stf) > 0) { out.stylefile = stf; } else {};
     } else {
         if (.len(out.styledir) > 0) {
-            var std_dir: str = paths::buildpath(out.styledir, home_dir);
+            var std_dir: str = core::buildpath(out.styledir, home_dir);
             if (.len(std_dir) > 0) { out.styledir = std_dir; } else {};
         } else {};
     };
-    return params::compile_rules(out);
+    return core::compile_rules(out);
 };
 
 pro[exp] track_child(app[mut, bor]: App, handle: int): non = {

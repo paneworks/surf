@@ -1,366 +1,9 @@
-// WebKit parameter application, navigation, window control, and key/mouse action handlers.
-
-con HIDE_SCROLLBARS_CSS: str = "html, body { scrollbar-width: none !important; } ::-webkit-scrollbar { display: none !important; }";
-
-fun join_csv(items[bor]: vec[str]): str = {
-    var comma: str = .byte_to_str(44);
-    var n: int = .len(items);
-    var[mut] out: str = "";
-    var[mut] i: int = 0;
-    loop (i < n) {
-        if (i > 0) { out = out + comma; } else {};
-        out = out + items[i];
-        i = i + 1;
-    };
-    return out;
-};
-
-pro[exp] get_client_uri(b[bor]: bridge::Bridge, app[bor]: App, idx: int): str = {
-    if (idx < 0 or idx >= .len(app.clients)) { return "about:blank"; } else {};
-    var c: ClientState = app.clients[idx];
-    var live: str = bridge::view_get_uri(b, c.cid);
-    if (.len(live) > 0) { return live; } else {};
-    if (.len(c.uri) > 0) { return c.uri; } else {};
-    return "about:blank";
-};
-
-pro apply_js_setting(b[bor]: bridge::Bridge, cid: int, enabled: bol, strict_disable: bol): non = {
-    if (strict_disable) {
-        bridge::set_bool_setting(b, cid, bridge::SET_STRICT_JAVASCRIPT, enabled);
-    } else {
-        bridge::set_bool_setting(b, cid, bridge::SET_JAVASCRIPT, enabled);
-    };
-    return;
-};
-
-// Re-inject active user CSS stylesheet and optional scrollbar-hiding stylesheet.
-pro[exp] apply_client_styles(b[bor]: bridge::Bridge, app[bor]: App, idx: int): non = {
-    if (idx < 0 or idx >= .len(app.clients)) { return; } else {};
-    var c: ClientState = app.clients[idx];
-    bridge::view_clear_styles(b, c.cid);
-
-    if (c.cur_params[params::P_STYLE].ival != 0) {
-        var cur_uri: str = get_client_uri(b, app, idx);
-        var sfile: str = params::match_style_file([bor]app.cfg, cur_uri);
-        if (.len(sfile) > 0 and .file_exists(sfile)) {
-            var css: str = std::fs::read_file(sfile);
-            if (.len(css) > 0) {
-                bridge::view_add_style(b, c.cid, css);
-            } else {};
-        } else {};
-    } else {};
-
-    if (c.cur_params[params::P_SCROLL_BARS].ival == 0) {
-        bridge::view_add_style(b, c.cid, HIDE_SCROLLBARS_CSS);
-    } else {};
-    return;
-};
-
-// Register a site-specific TLS certificate exception for the current HTTPS host.
-pro[exp] apply_cert(b[bor]: bridge::Bridge, app[bor]: App, idx: int): non = {
-    if (idx < 0 or idx >= .len(app.clients)) { return; } else {};
-    var c: ClientState = app.clients[idx];
-    var cur_uri: str = get_client_uri(b, app, idx);
-    var cfile: str = params::match_cert_file([bor]app.cfg, cur_uri);
-    if (.len(cfile) == 0 or not .file_exists(cfile)) { return; } else {};
-    var host: str = uri::extract_https_host(cur_uri);
-    if (.len(host) == 0) { return; } else {};
-    var _ok: bol = bridge::allow_tls_cert_file(b, c.cid, cfile, host);
-    return;
-};
-
-pro[exp] update_title(b[bor]: bridge::Bridge, app[bor]: App, idx: int): non = {
-    if (idx < 0 or idx >= .len(app.clients)) { return; } else {};
-    var c: ClientState = app.clients[idx];
-    var show_ind: bol = c.cur_params[params::P_SHOW_INDICATORS].ival != 0;
-    var formatted: str = title::format_window_title(
-        show_ind,
-        c.progress,
-        [bor]c.cur_params,
-        c.cookie_idx,
-        c.is_https,
-        c.tls_err != 0,
-        c.insecure,
-        c.title,
-        c.overtitle,
-    );
-    bridge::client_set_title(b, c.cid, formatted);
-    update_status_pill(b, app, idx);
-    return;
-};
-
-// Apply all initial WebKit view, context, cookie, TLS, language, and theme settings.
-pro[exp] apply_all_initial_settings(b[bor]: bridge::Bridge, app[mut, bor]: App, idx: int): non = {
-    if (idx < 0 or idx >= .len(app.clients)) { return; } else {};
-    var c: ClientState = get_client([bor]app, idx);
-    var ps: vec[params::ParamEntry] = c.cur_params;
-
-    bridge::set_bool_setting(b, c.cid, bridge::SET_FILE_URLS_CROSS_ACCESS, ps[params::P_FILE_URLS_CROSS_ACCESS].ival != 0);
-    bridge::set_bool_setting(b, c.cid, bridge::SET_LOAD_IMAGES, ps[params::P_LOAD_IMAGES].ival != 0);
-    bridge::set_str_setting(b, c.cid, bridge::SET_DEFAULT_CHARSET, ps[params::P_DEFAULT_CHARSET].sval);
-    bridge::set_int_setting(b, c.cid, bridge::SET_FONT_SIZE, ps[params::P_FONT_SIZE].ival);
-    bridge::set_bool_setting(b, c.cid, bridge::SET_CARET_BROWSING, ps[params::P_CARET_BROWSING].ival != 0);
-    bridge::set_bool_setting(b, c.cid, bridge::SET_INSPECTOR, ps[params::P_INSPECTOR].ival != 0);
-    bridge::set_bool_setting(b, c.cid, bridge::SET_DNS_PREFETCH, ps[params::P_DNS_PREFETCH].ival != 0);
-    bridge::set_bool_setting(b, c.cid, bridge::SET_DISK_CACHE_HTML5, ps[params::P_DISK_CACHE].ival != 0);
-    apply_js_setting(b, c.cid, ps[params::P_JAVASCRIPT].ival != 0, app.cfg.strict_disable_js);
-    bridge::set_bool_setting(b, c.cid, bridge::SET_SITE_QUIRKS, ps[params::P_SITE_QUIRKS].ival != 0);
-    bridge::set_bool_setting(b, c.cid, bridge::SET_SMOOTH_SCROLLING, ps[params::P_SMOOTH_SCROLLING].ival != 0);
-    bridge::set_bool_setting(b, c.cid, bridge::SET_WEBGL, ps[params::P_WEBGL].ival != 0);
-    bridge::set_bool_setting(b, c.cid, bridge::SET_MEDIA_MANUAL_PLAY, ps[params::P_MEDIA_MANUAL_PLAY].ival != 0);
-    bridge::set_bool_setting(b, c.cid, bridge::SET_SPELL_CHECKING, ps[params::P_SPELL_CHECKING].ival != 0);
-
-    var ua: str = bridge::set_user_agent(b, c.cid, app.cfg.full_useragent, app.cfg.surf_useragent, VERSION);
-    if (.len(ua) > 0) { app.useragent = ua; } else {};
-
-    bridge::set_tls_strict(b, c.cid, ps[params::P_STRICT_TLS].ival != 0);
-    bridge::set_cache_model(b, c.cid, ps[params::P_DISK_CACHE].ival != 0);
-
-    var cpol: int = params::cookie_policy_code(ps[params::P_COOKIE_POLICIES].sval, c.cookie_idx);
-    bridge::set_cookie_policy(b, c.cid, cpol);
-
-    bridge::set_str_list_setting(b, c.cid, bridge::SET_PREFERRED_LANGUAGES, join_csv([bor]ps[params::P_PREFERRED_LANGUAGES].lval));
-    bridge::set_str_list_setting(b, c.cid, bridge::SET_SPELL_LANGUAGES, join_csv([bor]ps[params::P_SPELL_LANGUAGES].lval));
-    bridge::set_dark_mode(b, ps[params::P_DARK_MODE].ival != 0);
-
-    if (ps[params::P_HIDE_BACKGROUND].ival != 0) {
-        bridge::set_bool_setting(b, c.cid, bridge::SET_HIDE_BACKGROUND, true);
-    } else {};
-    apply_client_styles(b, [bor]app, idx);
-    return;
-};
-
-pro[exp] reload_client(b[bor]: bridge::Bridge, app[bor]: App, idx: int, bypass_cache: bol): non = {
-    if (idx < 0 or idx >= .len(app.clients)) { return; } else {};
-    bridge::view_reload(b, app.clients[idx].cid, bypass_cache);
-    return;
-};
-
-// Apply one browser parameter to the client view and update title / reload as needed.
-pro[exp] set_parameter(
-    b[bor]: bridge::Bridge,
-    app[mut, bor]: App,
-    idx: int,
-    refresh: bol,
-    p: int,
-    entry: params::ParamEntry,
-): non = {
-    if (idx < 0 or idx >= .len(app.clients) or p < 0 or p >= params::P_LAST) { return; } else {};
-    var[mut] c: ClientState = get_client([bor]app, idx);
-    var[mut] mp: vec[int] = c.mod_params;
-    if (p < .len(mp) and p < .len(c.cur_params)) {
-        mp[p] = c.cur_params[p].prio;
-    } else {};
-    c.mod_params = mp;
-    set_client(app, idx, c);
-
-    var[mut] do_refresh: bol = refresh;
-    if (p == params::P_ACCESS_MICROPHONE or p == params::P_ACCESS_WEBCAM
-        or p == params::P_EPHEMERAL or p == params::P_KIOSK_MODE
-        or p == params::P_PDFJS_VIEWER or p == params::P_RUN_IN_FULLSCREEN) {
-        return;
-    } else {};
-    if (p == params::P_PREFERRED_LANGUAGES) {
-        bridge::set_str_list_setting(b, c.cid, bridge::SET_PREFERRED_LANGUAGES, join_csv([bor]entry.lval));
-        return;
-    } else {};
-    if (p == params::P_SPELL_LANGUAGES) {
-        bridge::set_str_list_setting(b, c.cid, bridge::SET_SPELL_LANGUAGES, join_csv([bor]entry.lval));
-        return;
-    } else {};
-    if (p == params::P_CARET_BROWSING) {
-        bridge::set_bool_setting(b, c.cid, bridge::SET_CARET_BROWSING, entry.ival != 0);
-        do_refresh = false;
-    } else {
-        if (p == params::P_CERTIFICATE) {
-            if (entry.ival != 0) { apply_cert(b, [bor]app, idx); } else {};
-            return;
-        } else {
-            if (p == params::P_COOKIE_POLICIES) {
-                var cpol: int = params::cookie_policy_code(c.cur_params[params::P_COOKIE_POLICIES].sval, c.cookie_idx);
-                bridge::set_cookie_policy(b, c.cid, cpol);
-                do_refresh = false;
-            } else {
-                if (p == params::P_DARK_MODE) {
-                    bridge::set_dark_mode(b, entry.ival != 0);
-                    return;
-                } else {
-                    if (p == params::P_DISK_CACHE) {
-                        bridge::set_cache_model(b, c.cid, entry.ival != 0);
-                        bridge::set_bool_setting(b, c.cid, bridge::SET_DISK_CACHE_HTML5, entry.ival != 0);
-                        return;
-                    } else {
-                        if (p == params::P_DEFAULT_CHARSET) {
-                            bridge::set_str_setting(b, c.cid, bridge::SET_DEFAULT_CHARSET, entry.sval);
-                            return;
-                        } else {
-                            if (p == params::P_DNS_PREFETCH) {
-                                bridge::set_bool_setting(b, c.cid, bridge::SET_DNS_PREFETCH, entry.ival != 0);
-                                return;
-                            } else {
-                                if (p == params::P_FILE_URLS_CROSS_ACCESS) {
-                                    bridge::set_bool_setting(b, c.cid, bridge::SET_FILE_URLS_CROSS_ACCESS, entry.ival != 0);
-                                    return;
-                                } else {
-                                    if (p == params::P_FONT_SIZE) {
-                                        bridge::set_int_setting(b, c.cid, bridge::SET_FONT_SIZE, entry.ival);
-                                        return;
-                                    } else {
-                                        if (p == params::P_GEOLOCATION) {
-                                            do_refresh = false;
-                                        } else {
-                                            if (p == params::P_HIDE_BACKGROUND) {
-                                                bridge::set_bool_setting(b, c.cid, bridge::SET_HIDE_BACKGROUND, entry.ival != 0);
-                                                return;
-                                            } else {
-                                                if (p == params::P_INSPECTOR) {
-                                                    bridge::set_bool_setting(b, c.cid, bridge::SET_INSPECTOR, entry.ival != 0);
-                                                    return;
-                                                } else {
-                                                    if (p == params::P_JAVASCRIPT) {
-                                                        apply_js_setting(b, c.cid, entry.ival != 0, app.cfg.strict_disable_js);
-                                                    } else {
-                                                        if (p == params::P_LOAD_IMAGES) {
-                                                            bridge::set_bool_setting(b, c.cid, bridge::SET_LOAD_IMAGES, entry.ival != 0);
-                                                        } else {
-                                                            if (p == params::P_MEDIA_MANUAL_PLAY) {
-                                                                bridge::set_bool_setting(b, c.cid, bridge::SET_MEDIA_MANUAL_PLAY, entry.ival != 0);
-                                                            } else {
-                                                                if (p == params::P_SCROLL_BARS) {
-                                                                    apply_client_styles(b, [bor]app, idx);
-                                                                    return;
-                                                                } else {
-                                                                    if (p == params::P_SHOW_INDICATORS) {
-                                                                    } else {
-                                                                        if (p == params::P_SMOOTH_SCROLLING) {
-                                                                            bridge::set_bool_setting(b, c.cid, bridge::SET_SMOOTH_SCROLLING, entry.ival != 0);
-                                                                            return;
-                                                                        } else {
-                                                                            if (p == params::P_SITE_QUIRKS) {
-                                                                                bridge::set_bool_setting(b, c.cid, bridge::SET_SITE_QUIRKS, entry.ival != 0);
-                                                                            } else {
-                                                                                if (p == params::P_SPELL_CHECKING) {
-                                                                                    bridge::set_bool_setting(b, c.cid, bridge::SET_SPELL_CHECKING, entry.ival != 0);
-                                                                                    return;
-                                                                                } else {
-                                                                                    if (p == params::P_STRICT_TLS) {
-                                                                                        bridge::set_tls_strict(b, c.cid, entry.ival != 0);
-                                                                                    } else {
-                                                                                        if (p == params::P_STYLE) {
-                                                                                            apply_client_styles(b, [bor]app, idx);
-                                                                                            do_refresh = false;
-                                                                                        } else {
-                                                                                            if (p == params::P_WEBGL) {
-                                                                                                bridge::set_bool_setting(b, c.cid, bridge::SET_WEBGL, entry.ival != 0);
-                                                                                            } else {
-                                                                                                if (p == params::P_ZOOM_LEVEL) {
-                                                                                                    bridge::view_set_zoom(b, c.cid, entry.fval);
-                                                                                                    return;
-                                                                                                } else {
-                                                                                                    return;
-                                                                                                };
-                                                                                            };
-                                                                                        };
-                                                                                    };
-                                                                                };
-                                                                            };
-                                                                        };
-                                                                    };
-                                                                };
-                                                            };
-                                                        };
-                                                    };
-                                                };
-                                            };
-                                        };
-                                    };
-                                };
-                            };
-                        };
-                    };
-                };
-            };
-        };
-    };
-
-    update_title(b, [bor]app, idx);
-    if (do_refresh) {
-        reload_client(b, [bor]app, idx, false);
-    } else {};
-    return;
-};
-
-// Apply per-URI parameters for a load lifecycle stage using 3-tier priority rules.
-pro[exp] set_uri_parameters(
-    b[bor]: bridge::Bridge,
-    app[mut, bor]: App,
-    idx: int,
-    target_uri: str,
-    stage: int,
-): non = {
-    if (idx < 0 or idx >= .len(app.clients)) { return; } else {};
-    var matched: vec[params::ParamEntry] = params::match_uri_config([bor]app.cfg, target_uri);
-    var[mut] c: ClientState = get_client([bor]app, idx);
-    c.cur_params = matched;
-    set_client(app, idx, c);
-
-    var stage_ps: vec[int] = params::load_params_for(stage);
-    var n: int = .len(stage_ps);
-    var[mut] i: int = 0;
-    loop (i < n) {
-        var p: int = stage_ps[i];
-        var always: bol = (p == params::P_CERTIFICATE)
-        or (p == params::P_COOKIE_POLICIES)
-        or (p == params::P_STYLE);
-        var def_prio: int = app.cfg.params[p].prio;
-        var cur_prio: int = matched[p].prio;
-        var cur_c: ClientState = get_client([bor]app, idx);
-        var mod_prio: int = cur_c.mod_params[p];
-        if (always or def_prio < cur_prio or def_prio < mod_prio) {
-            set_parameter(b, app, idx, false, p, matched[p]);
-        } else {};
-        i = i + 1;
-    };
-    return;
-};
-
-pro[exp] toggle_fullscreen(b[bor]: bridge::Bridge, app[bor]: App, idx: int): non = {
-    if (idx < 0 or idx >= .len(app.clients)) { return; } else {};
-    var c: ClientState = app.clients[idx];
-    bridge::client_set_fullscreen(b, c.cid, not c.fullscreen);
-    return;
-};
-
-// Create and display the GTK toplevel window for a client view.
-pro[exp] show_client_view(b[bor]: bridge::Bridge, app[mut, bor]: App, idx: int): non = {
-    if (idx < 0 or idx >= .len(app.clients)) { return; } else {};
-    var[mut] c: ClientState = get_client([bor]app, idx);
-    if (c.shown) { return; } else {};
-    c.page_id = bridge::client_page_id(b, c.cid);
-    var role: str = "Surf" + .byte_to_str(91) + std::fmt::int_to_str(c.page_id) + .byte_to_str(93);
-    var hide_bg: bol = c.cur_params[params::P_HIDE_BACKGROUND].ival != 0;
-    bridge::client_show_window(b, c.cid, "surf", role, app.cfg.winsize_w, app.cfg.winsize_h, hide_bg);
-    c.shown = true;
-    set_client(app, idx, c);
-
-    if (app.cfg.show_xid) {
-        bridge::client_sync_display(b, c.cid);
-        std::io::echo_str(c.instance_id);
-    } else {};
-    if (c.cur_params[params::P_RUN_IN_FULLSCREEN].ival != 0) {
-        toggle_fullscreen(b, [bor]app, idx);
-    } else {};
-    if (c.cur_params[params::P_ZOOM_LEVEL].fval != 1.0) {
-        bridge::view_set_zoom(b, c.cid, c.cur_params[params::P_ZOOM_LEVEL].fval);
-    } else {};
-    update_title(b, [bor]app, idx);
-    return;
-};
+// Navigation, scrolling, zoom, clipboard, find, external helpers, and key/mouse action dispatch.
 
 // Normalize and load a URI (or reload if matching current URI) and emit URIChanged.
 pro[exp] load_uri(b[bor]: bridge::Bridge, app[mut, bor]: App, idx: int, raw_uri: str): non = {
     if (idx < 0 or idx >= .len(app.clients) or .len(raw_uri) == 0) { return; } else {};
-    var norm: str = uri::normalize_uri(raw_uri, app.home_dir);
+    var norm: str = core::normalize_uri(raw_uri, app.home_dir);
     if (.len(norm) == 0) { return; } else {};
     var cur: str = get_client_uri(b, [bor]app, idx);
     if (norm == cur) {
@@ -429,7 +72,7 @@ fun zoom_pct_int(z: flt): int = {
 pro[exp] zoom_client(b[bor]: bridge::Bridge, app[mut, bor]: App, idx: int, dir: int): non = {
     if (idx < 0 or idx >= .len(app.clients)) { return; } else {};
     var[mut] c: ClientState = get_client([bor]app, idx);
-    var[mut] cur_z: flt = c.cur_params[params::P_ZOOM_LEVEL].fval;
+    var[mut] cur_z: flt = c.cur_params[core::P_ZOOM_LEVEL].fval;
     if (cur_z <= 0.0) { cur_z = 1.0; } else {};
     var[mut] target_z: flt = 1.0;
     if (dir > 0) {
@@ -445,7 +88,7 @@ pro[exp] zoom_client(b[bor]: bridge::Bridge, app[mut, bor]: App, idx: int, dir: 
     };
     bridge::view_set_zoom(b, c.cid, target_z);
     var actual_z: flt = bridge::view_get_zoom(b, c.cid);
-    c.cur_params = params::param_set_flt(c.cur_params, params::P_ZOOM_LEVEL, actual_z, c.cur_params[params::P_ZOOM_LEVEL].prio);
+    c.cur_params = core::param_set_flt(c.cur_params, core::P_ZOOM_LEVEL, actual_z, c.cur_params[core::P_ZOOM_LEVEL].prio);
     set_client(app, idx, c);
     if (app.theme_cfg.show_status_pill) {
         var msg: str = "Zoom: " + std::fmt::int_to_str(zoom_pct_int(actual_z)) + "%";
@@ -515,13 +158,13 @@ pro[exp] show_cert(b[bor]: bridge::Bridge, app[bor]: App, idx: int): non = {
 };
 
 pro[exp] toggle_param(b[bor]: bridge::Bridge, app[mut, bor]: App, idx: int, p: int): non = {
-    if (idx < 0 or idx >= .len(app.clients) or p < 0 or p >= params::P_LAST) { return; } else {};
+    if (idx < 0 or idx >= .len(app.clients) or p < 0 or p >= core::P_LAST) { return; } else {};
     var[mut] c: ClientState = get_client([bor]app, idx);
     var[mut] next_v: int = 1;
     if (c.cur_params[p].ival != 0) { next_v = 0; } else {};
     var prio: int = c.cur_params[p].prio;
-    c.cur_params = params::param_set_int(c.cur_params, p, next_v, prio);
-    var ent: params::ParamEntry = c.cur_params[p];
+    c.cur_params = core::param_set_int(c.cur_params, p, next_v, prio);
+    var ent: core::ParamEntry = c.cur_params[p];
     set_client(app, idx, c);
     set_parameter(b, app, idx, true, p, ent);
     return;
@@ -530,18 +173,18 @@ pro[exp] toggle_param(b[bor]: bridge::Bridge, app[mut, bor]: App, idx: int, p: i
 pro[exp] toggle_cookie_policy(b[bor]: bridge::Bridge, app[mut, bor]: App, idx: int): non = {
     if (idx < 0 or idx >= .len(app.clients)) { return; } else {};
     var[mut] c: ClientState = get_client([bor]app, idx);
-    var pols: str = c.cur_params[params::P_COOKIE_POLICIES].sval;
-    c.cookie_idx = params::next_cookie_policy_idx(pols, c.cookie_idx);
-    var ent: params::ParamEntry = c.cur_params[params::P_COOKIE_POLICIES];
+    var pols: str = c.cur_params[core::P_COOKIE_POLICIES].sval;
+    c.cookie_idx = core::next_cookie_policy_idx(pols, c.cookie_idx);
+    var ent: core::ParamEntry = c.cur_params[core::P_COOKIE_POLICIES];
     set_client(app, idx, c);
-    set_parameter(b, app, idx, false, params::P_COOKIE_POLICIES, ent);
+    set_parameter(b, app, idx, false, core::P_COOKIE_POLICIES, ent);
     return;
 };
 
 pro[exp] toggle_inspector(b[bor]: bridge::Bridge, app[bor]: App, idx: int): non = {
     if (idx < 0 or idx >= .len(app.clients)) { return; } else {};
     var c: ClientState = app.clients[idx];
-    var allowed: bol = c.cur_params[params::P_INSPECTOR].ival != 0;
+    var allowed: bol = c.cur_params[core::P_INSPECTOR].ival != 0;
     bridge::view_toggle_inspector(b, c.cid, allowed);
     if (not allowed and app.theme_cfg.show_status_pill) {
         bridge::ui_set_status(b, c.cid, "Inspector disabled (pass -N or set inspector=true)", true);
@@ -575,14 +218,14 @@ pro start_prompt_for(
 ): non = {
     if (idx < 0 or idx >= .len(app.clients)) { return; } else {};
     if (app.prompt.active) {
-        prompt::cancel_prompt([mut, bor]app.prompt);
+        core::cancel_prompt([mut, bor]app.prompt);
     } else {};
     var c: ClientState = app.clients[idx];
     var[mut] init_s: str = c.needle;
-    if (kind == prompt::PROMPT_KIND_GO) {
+    if (kind == core::PROMPT_KIND_GO) {
         init_s = get_client_uri(b, [bor]app, idx);
     } else {};
-    app.prompt = prompt::start_prompt(kind, c.cid, label, init_s, app.cfg.prompt_cmd);
+    app.prompt = core::start_prompt(kind, c.cid, label, init_s, app.cfg.prompt_cmd);
     return;
 };
 
@@ -647,15 +290,15 @@ pro spawn_shell_cmd(app[mut, bor]: App, cmd_s: str): non = {
 pro[exp] spawn_new_window(app[mut, bor]: App, idx: int, target_uri: str): non = {
     if (idx < 0 or idx >= .len(app.clients)) { return; } else {};
     var c: ClientState = app.clients[idx];
-    var ps: vec[params::ParamEntry] = c.cur_params;
+    var ps: vec[core::ParamEntry] = c.cur_params;
 
     var[mut] exe: str = std::fs::resolve("/proc/self/exe");
     if (.len(exe) == 0 or exe == "/proc/self/exe") { exe = "surf"; } else {};
 
     var[mut] argv: vec[str] = {};
     argv.push("-a");
-    argv.push(ps[params::P_COOKIE_POLICIES].sval);
-    if (ps[params::P_SCROLL_BARS].ival != 0) { argv.push("-B"); } else { argv.push("-b"); };
+    argv.push(ps[core::P_COOKIE_POLICIES].sval);
+    if (ps[core::P_SCROLL_BARS].ival != 0) { argv.push("-B"); } else { argv.push("-b"); };
     if (.len(app.cfg.cookiefile) > 0) {
         argv.push("-c");
         argv.push(app.cfg.cookiefile);
@@ -664,25 +307,25 @@ pro[exp] spawn_new_window(app[mut, bor]: App, idx: int, target_uri: str): non = 
         argv.push("-C");
         argv.push(app.cfg.stylefile);
     } else {};
-    if (ps[params::P_DISK_CACHE].ival != 0) { argv.push("-D"); } else { argv.push("-d"); };
-    if (ps[params::P_RUN_IN_FULLSCREEN].ival != 0) { argv.push("-F"); } else { argv.push("-f"); };
-    if (ps[params::P_GEOLOCATION].ival != 0) { argv.push("-G"); } else { argv.push("-g"); };
-    if (ps[params::P_LOAD_IMAGES].ival != 0) { argv.push("-I"); } else { argv.push("-i"); };
-    if (ps[params::P_KIOSK_MODE].ival != 0) { argv.push("-K"); } else { argv.push("-k"); };
-    if (ps[params::P_STYLE].ival != 0) { argv.push("-M"); } else { argv.push("-m"); };
-    if (ps[params::P_INSPECTOR].ival != 0) { argv.push("-N"); } else { argv.push("-n"); };
+    if (ps[core::P_DISK_CACHE].ival != 0) { argv.push("-D"); } else { argv.push("-d"); };
+    if (ps[core::P_RUN_IN_FULLSCREEN].ival != 0) { argv.push("-F"); } else { argv.push("-f"); };
+    if (ps[core::P_GEOLOCATION].ival != 0) { argv.push("-G"); } else { argv.push("-g"); };
+    if (ps[core::P_LOAD_IMAGES].ival != 0) { argv.push("-I"); } else { argv.push("-i"); };
+    if (ps[core::P_KIOSK_MODE].ival != 0) { argv.push("-K"); } else { argv.push("-k"); };
+    if (ps[core::P_STYLE].ival != 0) { argv.push("-M"); } else { argv.push("-m"); };
+    if (ps[core::P_INSPECTOR].ival != 0) { argv.push("-N"); } else { argv.push("-n"); };
     if (.len(app.cfg.scriptfile) > 0) {
         argv.push("-r");
         argv.push(app.cfg.scriptfile);
     } else {};
-    if (ps[params::P_JAVASCRIPT].ival != 0) { argv.push("-S"); } else { argv.push("-s"); };
-    if (ps[params::P_STRICT_TLS].ival != 0) { argv.push("-T"); } else { argv.push("-t"); };
+    if (ps[core::P_JAVASCRIPT].ival != 0) { argv.push("-S"); } else { argv.push("-s"); };
+    if (ps[core::P_STRICT_TLS].ival != 0) { argv.push("-T"); } else { argv.push("-t"); };
     if (.len(app.cfg.full_useragent) > 0) {
         argv.push("-u");
         argv.push(app.cfg.full_useragent);
     } else {};
     if (app.cfg.show_xid) { argv.push("-w"); } else {};
-    if (ps[params::P_CERTIFICATE].ival != 0) { argv.push("-X"); } else { argv.push("-x"); };
+    if (ps[core::P_CERTIFICATE].ival != 0) { argv.push("-X"); } else { argv.push("-x"); };
     if (app.cli_res.clean) {
         argv.push("--clean");
     } else {
@@ -704,51 +347,51 @@ pro[exp] spawn_new_window(app[mut, bor]: App, idx: int, target_uri: str): non = 
 // Dispatch a matched declarative keybinding by index.
 pro[exp] dispatch_key_bind(b[bor]: bridge::Bridge, app[mut, bor]: App, idx: int, bind_id: int): non = {
     if (bind_id < 0 or bind_id >= .len(app.keys) or idx < 0 or idx >= .len(app.clients)) { return; } else {};
-    var kb: binds::KeyBind = app.keys[bind_id];
+    var kb: core::KeyBind = app.keys[bind_id];
     var act: int = kb.action;
-    if (act == binds::ACT_PROMPT_GO) {
+    if (act == core::ACT_PROMPT_GO) {
         var[mut] lbl: str = kb.arg_s;
         if (.len(lbl) == 0) { lbl = "Go:"; } else {};
-        start_prompt_for(b, app, idx, prompt::PROMPT_KIND_GO, lbl);
+        start_prompt_for(b, app, idx, core::PROMPT_KIND_GO, lbl);
         return;
     } else {};
-    if (act == binds::ACT_PROMPT_FIND) {
+    if (act == core::ACT_PROMPT_FIND) {
         var[mut] lbl: str = kb.arg_s;
         if (.len(lbl) == 0) { lbl = "Find:"; } else {};
-        start_prompt_for(b, app, idx, prompt::PROMPT_KIND_FIND, lbl);
+        start_prompt_for(b, app, idx, core::PROMPT_KIND_FIND, lbl);
         return;
     } else {};
-    if (act == binds::ACT_STOP) { stop_client(b, [bor]app, idx); return; } else {};
-    if (act == binds::ACT_RELOAD) { reload_client(b, [bor]app, idx, kb.arg_i != 0); return; } else {};
-    if (act == binds::ACT_NAVIGATE) { navigate_client(b, [bor]app, idx, kb.arg_i); return; } else {};
-    if (act == binds::ACT_SCROLL_V) { scroll_v(b, [bor]app, idx, kb.arg_i); return; } else {};
-    if (act == binds::ACT_SCROLL_H) { scroll_h(b, [bor]app, idx, kb.arg_i); return; } else {};
-    if (act == binds::ACT_ZOOM) { zoom_client(b, app, idx, kb.arg_i); return; } else {};
-    if (act == binds::ACT_CLIPBOARD) {
+    if (act == core::ACT_STOP) { stop_client(b, [bor]app, idx); return; } else {};
+    if (act == core::ACT_RELOAD) { reload_client(b, [bor]app, idx, kb.arg_i != 0); return; } else {};
+    if (act == core::ACT_NAVIGATE) { navigate_client(b, [bor]app, idx, kb.arg_i); return; } else {};
+    if (act == core::ACT_SCROLL_V) { scroll_v(b, [bor]app, idx, kb.arg_i); return; } else {};
+    if (act == core::ACT_SCROLL_H) { scroll_h(b, [bor]app, idx, kb.arg_i); return; } else {};
+    if (act == core::ACT_ZOOM) { zoom_client(b, app, idx, kb.arg_i); return; } else {};
+    if (act == core::ACT_CLIPBOARD) {
         if (kb.arg_i != 0) { clipboard_paste(b, [bor]app, idx); } else { clipboard_copy(b, [bor]app, idx); };
         return;
     } else {};
-    if (act == binds::ACT_FIND_STEP) { find_step(b, [bor]app, idx, kb.arg_i); return; } else {};
-    if (act == binds::ACT_PRINT) { print_page(b, [bor]app, idx); return; } else {};
-    if (act == binds::ACT_SHOW_CERT) { show_cert(b, [bor]app, idx); return; } else {};
-    if (act == binds::ACT_TOGGLE_COOKIE) { toggle_cookie_policy(b, app, idx); return; } else {};
-    if (act == binds::ACT_TOGGLE_FULLSCREEN) { toggle_fullscreen(b, [bor]app, idx); return; } else {};
-    if (act == binds::ACT_TOGGLE_INSPECTOR) { toggle_inspector(b, [bor]app, idx); return; } else {};
-    if (act == binds::ACT_TOGGLE_PARAM) { toggle_param(b, app, idx, kb.arg_i); return; } else {};
-    if (act == binds::ACT_SHOW_XID) { show_instance_id([bor]app, idx); return; } else {};
-    if (act == binds::ACT_SPAWN) { spawn_shell_cmd(app, kb.arg_s); return; } else {};
-    if (act == binds::ACT_OMNIBAR_OPEN) { open_omnibar(b, app, idx, 0); return; } else {};
-    if (act == binds::ACT_FINDBAR_OPEN) { open_omnibar(b, app, idx, 1); return; } else {};
-    if (act == binds::ACT_CYCLE_UI_THEME) { cycle_ui_theme(b, app, idx); return; } else {};
-    if (act == binds::ACT_SCROLL_TOP) { scroll_edge(b, [bor]app, idx, false); return; } else {};
-    if (act == binds::ACT_SCROLL_BOTTOM) { scroll_edge(b, [bor]app, idx, true); return; } else {};
-    if (act == binds::ACT_NEW_WINDOW) {
+    if (act == core::ACT_FIND_STEP) { find_step(b, [bor]app, idx, kb.arg_i); return; } else {};
+    if (act == core::ACT_PRINT) { print_page(b, [bor]app, idx); return; } else {};
+    if (act == core::ACT_SHOW_CERT) { show_cert(b, [bor]app, idx); return; } else {};
+    if (act == core::ACT_TOGGLE_COOKIE) { toggle_cookie_policy(b, app, idx); return; } else {};
+    if (act == core::ACT_TOGGLE_FULLSCREEN) { toggle_fullscreen(b, [bor]app, idx); return; } else {};
+    if (act == core::ACT_TOGGLE_INSPECTOR) { toggle_inspector(b, [bor]app, idx); return; } else {};
+    if (act == core::ACT_TOGGLE_PARAM) { toggle_param(b, app, idx, kb.arg_i); return; } else {};
+    if (act == core::ACT_SHOW_XID) { show_instance_id([bor]app, idx); return; } else {};
+    if (act == core::ACT_SPAWN) { spawn_shell_cmd(app, kb.arg_s); return; } else {};
+    if (act == core::ACT_OMNIBAR_OPEN) { open_omnibar(b, app, idx, 0); return; } else {};
+    if (act == core::ACT_FINDBAR_OPEN) { open_omnibar(b, app, idx, 1); return; } else {};
+    if (act == core::ACT_CYCLE_UI_THEME) { cycle_ui_theme(b, app, idx); return; } else {};
+    if (act == core::ACT_SCROLL_TOP) { scroll_edge(b, [bor]app, idx, false); return; } else {};
+    if (act == core::ACT_SCROLL_BOTTOM) { scroll_edge(b, [bor]app, idx, true); return; } else {};
+    if (act == core::ACT_NEW_WINDOW) {
         var[mut] u: str = "";
         if (kb.arg_i != 0) { u = get_client_uri(b, [bor]app, idx); } else {};
         spawn_new_window(app, idx, u);
         return;
     } else {};
-    if (act == binds::ACT_CLOSE_WINDOW) {
+    if (act == core::ACT_CLOSE_WINDOW) {
         bridge::client_destroy_window(b, app.clients[idx].cid);
         return;
     } else {};
@@ -765,19 +408,19 @@ pro[exp] dispatch_button_bind(
     media_uri: str,
 ): non = {
     if (bind_id < 0 or bind_id >= .len(app.buttons) or idx < 0 or idx >= .len(app.clients)) { return; } else {};
-    var bb: binds::ButtonBind = app.buttons[bind_id];
+    var bb: core::ButtonBind = app.buttons[bind_id];
     var act: int = bb.action;
-    if (act == binds::ACT_CLICK_NAVIGATE) {
+    if (act == core::ACT_CLICK_NAVIGATE) {
         navigate_client(b, [bor]app, idx, bb.arg_i);
         return;
     } else {};
-    if (act == binds::ACT_CLICK_NEW_WINDOW) {
+    if (act == core::ACT_CLICK_NEW_WINDOW) {
         var[mut] u: str = hit_uri;
         if (.len(u) == 0) { u = app.clients[idx].target_uri; } else {};
         if (.len(u) > 0) { spawn_new_window(app, idx, u); } else {};
         return;
     } else {};
-    if (act == binds::ACT_CLICK_EXTERN_PLAYER) {
+    if (act == core::ACT_CLICK_EXTERN_PLAYER) {
         var[mut] mu: str = media_uri;
         if (.len(mu) == 0) { mu = app.clients[idx].media_uri; } else {};
         if (.len(mu) > 0) { play_video(app, mu); } else {};

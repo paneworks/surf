@@ -6,12 +6,11 @@ Wayland-first minimal WebKit2GTK browser written in [FOL](https://github.com/fol
 
 Browser logic, CLI parsing, configuration, IPC, and D-Bus wire codecs are implemented in pure FOL, paired with a thin dynamic C bridge (`native/libsurf_webkit.so`) over GTK3, WebKit2GTK 4.1, and GCR-3:
 
-- `src/core/` — Thompson NFA regex engine (`regex`), path/permission helpers (`paths`), 32-parameter config & 3-tier priority rules (`params`), URI normalization & plumb gating (`uri`), 9-character status indicator & title formatting (`title`), TLS error HTML rendering (`tls`), and GDK key/button bindings (`binds`).
+- `src/core/` — Flat core library: Thompson NFA regex engine, path/permission helpers, 32-parameter config & 3-tier priority rules, URI normalization & plumb gating, 9-character status indicator & title formatting, TLS error HTML rendering, GDK key/button bindings, external prompts, UI themes, and omnibar sources.
 - `src/cli/` — Clustered short-flag and long-flag parser (`parse.fol`) plus `surf ctl` D-Bus remote control (`ctl.fol`).
 - `src/config/` — Embedded Lua 5.4 config loader (`luna`), validation (`+validate-config`), and `inotify` live reload watcher.
-- `src/dbus/` — Pure-FOL D-Bus 1.0 binary wire codec, SASL EXTERNAL auth, `org.suckless.surf` server/client, and desktop portal color-scheme tracking.
-- `src/ipc/` — Fail-closed `SO_PEERCRED` Unix domain socket RPC server (`$XDG_RUNTIME_DIR/surf/<pid>.sock`).
-- `src/platform/` & `native/` — Dynamic FFI wrapper (`binds.fol`, `native/surf_webkit.h`, `native/surf_webkit.c`) driving WebKit2GTK views and a unified GLib + POSIX `poll` loop.
+- `src/ipc/` — Pure-FOL D-Bus 1.0 binary wire codec, SASL EXTERNAL auth, `org.suckless.surf` server/client, desktop portal color-scheme tracking, and fail-closed `SO_PEERCRED` Unix domain socket RPC server (`$XDG_RUNTIME_DIR/surf/<pid>.sock`).
+- `src/platform/` & `native/` — Flat dynamic FFI wrapper (`src/platform/`) and C bridge (`native/surf_webkit.h`, `native/surf_webkit.c`) driving WebKit2GTK views and a unified GLib + POSIX `poll` loop.
 
 ## Development & Build
 
@@ -26,7 +25,7 @@ oslo make run --args='--help'
 oslo make check          # typecheck and verify proofs
 oslo make test           # run headless test suite
 oslo make verify         # fmt-check + check + test
-oslo make configs        # install config/init.lua to $XDG_CONFIG_HOME/surf/
+oslo make configs        # install init.lua to $XDG_CONFIG_HOME/surf/
 oslo make install        # install binary and libsurf_webkit.so to $PREFIX
 ```
 
@@ -109,7 +108,7 @@ Standard `org.freedesktop.DBus.Introspectable.Introspect` and `org.freedesktop.D
 
 ## Lua 5.4 Configuration
 
-Configuration is loaded from `$XDG_CONFIG_HOME/surf/init.lua` (default `~/.config/surf/init.lua`) using the embedded `luna` Lua 5.4 runtime and hot-reloaded on save via `inotify`. See [config/init.lua](config/init.lua) for a full starter template:
+Configuration is loaded from `$XDG_CONFIG_HOME/surf/init.lua` (default `~/.config/surf/init.lua`) using the embedded `luna` Lua 5.4 runtime and hot-reloaded on save via `inotify`. See [init.lua](init.lua) for a full starter template:
 
 ```lua
 local surf = require("surf")
@@ -149,7 +148,7 @@ Parameter precedence follows three tiers: defaults (`0`) < per-URI rules (`1`) <
 
 ## Testing
 
-The test suite in `test/` imports only pure-FOL modules (`src/core/*`, `src/cli`, `src/config`, `src/dbus`, `src/ipc`) and runs headlessly without GTK, WebKit, or a Wayland compositor:
+The test suite in `test/` imports only pure-FOL modules (`src/core`, `src/cli`, `src/config`, `src/ipc`) and runs headlessly without GTK, WebKit, or a Wayland compositor:
 
 ```sh
 oslo make test   # or: fol code test

@@ -22,11 +22,30 @@ local PREFIX = os.getenv("PREFIX") or (os.getenv("HOME") .. "/.local")
 local PROFILE = os.getenv("PROFILE") or "release"
 local FOL_BIN = os.getenv("FOL_BIN") or "fol"
 
-local BRIDGE_IMPL_SRC = "native/surf_webkit.c"
-local BRIDGE_IMPL_HDR = "native/surf_webkit_impl.h"
+local BRIDGE_IMPL_SRCS = {
+  "native/surf_webkit_rt.c",
+  "native/surf_webkit_signals.c",
+  "native/surf_webkit_client.c",
+  "native/surf_webkit_view.c",
+  "native/surf_webkit_settings.c",
+  "native/surf_webkit_ui.c",
+  "native/surf_webkit_omnibar.c",
+}
+local BRIDGE_IMPL_HDRS = {
+  "native/surf_webkit.h",
+  "native/surf_webkit_impl.h",
+  "native/surf_webkit_internal.h",
+}
 local BRIDGE_IMPL_SO  = "native/libsurf_webkit_impl.so"
-local BRIDGE_LOAD_SRC = "native/surf_webkit_loader.c"
-local BRIDGE_HDR      = "native/surf_webkit.h"
+local BRIDGE_LOAD_SRCS = {
+  "native/surf_webkit_loader.c",
+  "native/surf_webkit_loader_ui.c",
+}
+local BRIDGE_LOAD_HDRS = {
+  "native/surf_webkit.h",
+  "native/surf_webkit_impl.h",
+  "native/surf_webkit_loader.h",
+}
 local BRIDGE_SO       = "native/libsurf_webkit.so"
 
 local function run_fol(args, opts)
@@ -145,16 +164,15 @@ end
 
 make.recipe{
   name = "configs",
-  desc = "install config/ into $XDG_CONFIG_HOME/surf",
+  desc = "install init.lua into $XDG_CONFIG_HOME/surf/init.lua",
   params = { { "--dest", desc = "somewhere other than the config directory" } },
   run = function(a)
     local top = project_root()
-    local source = top .. "/config"
-    if not oslo.fs.stat(source .. "/") then
-      print("no config/ in " .. top .. "; nothing to install")
+    local source = top .. "/init.lua"
+    if not oslo.fs.stat(source) then
+      print("no init.lua in " .. top .. "; nothing to install")
       return
     end
-    need("rsync", "rsync is not installed; install it first")
 
     local dest = a.dest
     if not dest then
@@ -163,19 +181,8 @@ make.recipe{
       dest = config .. "/" .. NAME
     end
     sh.mkdir("-p", dest)
-
-    local synced = 0
-    for _, path in ipairs(oslo.fs.glob(source .. "/*")) do
-      local name = oslo.path.name(path)
-      if oslo.fs.stat(path .. "/") then
-        sh.mkdir("-p", dest .. "/" .. name)
-        sh.rsync("-a", "--delete", path .. "/", dest .. "/" .. name .. "/")
-      else
-        sh.rsync("-a", path, dest .. "/" .. name)
-      end
-      synced = synced + 1
-    end
-    print(("%d entr%s -> %s"):format(synced, synced == 1 and "y" or "ies", dest))
+    sh.install("-m", "0644", source, dest .. "/init.lua")
+    print("init.lua -> " .. dest .. "/init.lua")
   end,
 }
 
@@ -196,12 +203,19 @@ local function file_is_fresh(target, deps)
   return res.ok
 end
 
+local function concat_lists(a, b)
+  local out = {}
+  for _, v in ipairs(a) do out[#out + 1] = v end
+  for _, v in ipairs(b) do out[#out + 1] = v end
+  return out
+end
+
 make.recipe{
   name = "bridge",
   desc = "compile native/libsurf_webkit_impl.so and native/libsurf_webkit.so",
   run = function()
-    local need_impl = not file_is_fresh(BRIDGE_IMPL_SO, { BRIDGE_IMPL_SRC, BRIDGE_HDR, BRIDGE_IMPL_HDR })
-    local need_load = not file_is_fresh(BRIDGE_SO, { BRIDGE_LOAD_SRC, BRIDGE_HDR, BRIDGE_IMPL_HDR })
+    local need_impl = not file_is_fresh(BRIDGE_IMPL_SO, concat_lists(BRIDGE_IMPL_SRCS, BRIDGE_IMPL_HDRS))
+    local need_load = not file_is_fresh(BRIDGE_SO, concat_lists(BRIDGE_LOAD_SRCS, BRIDGE_LOAD_HDRS))
     if not need_impl and not need_load then return end
 
     need("cc", "C compiler (cc) is required to build the webkit bridge")
@@ -220,7 +234,7 @@ make.recipe{
         "-Wl,-soname,libsurf_webkit_impl.so",
       }
       for _, flag in ipairs(split_words(cflags.out)) do cmd[#cmd + 1] = flag end
-      cmd[#cmd + 1] = BRIDGE_IMPL_SRC
+      for _, src in ipairs(BRIDGE_IMPL_SRCS) do cmd[#cmd + 1] = src end
       cmd[#cmd + 1] = "-o"
       cmd[#cmd + 1] = BRIDGE_IMPL_SO
       for _, flag in ipairs(split_words(libs.out)) do cmd[#cmd + 1] = flag end
@@ -232,10 +246,12 @@ make.recipe{
         "cc", "-shared", "-fPIC", "-O2",
         "-Wall", "-Wextra",
         "-Wl,-soname,libsurf_webkit.so",
-        BRIDGE_LOAD_SRC,
-        "-o", BRIDGE_SO,
-        "-Wl,--as-needed", "-ldl",
       }
+      for _, src in ipairs(BRIDGE_LOAD_SRCS) do cmd[#cmd + 1] = src end
+      cmd[#cmd + 1] = "-o"
+      cmd[#cmd + 1] = BRIDGE_SO
+      cmd[#cmd + 1] = "-Wl,--as-needed"
+      cmd[#cmd + 1] = "-ldl"
       assert(oslo.run(cmd).ok, "failed to compile " .. BRIDGE_SO)
     end
   end,

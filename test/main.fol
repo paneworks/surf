@@ -1,16 +1,7 @@
 // Headless test suite runner for surf core, CLI, D-Bus, Lua config, and IPC modules.
 
 use std: pkg = {"std"};
-use regex: loc = {"../src/core/regex"};
-use paths: loc = {"../src/core/paths"};
-use params: loc = {"../src/core/params"};
-use uri: loc = {"../src/core/uri"};
-use title: loc = {"../src/core/title"};
-use tls: loc = {"../src/core/tls"};
-use binds: loc = {"../src/core/binds"};
-use theme: loc = {"../src/core/theme"};
-use sources: loc = {"../src/core/sources"};
-use dbus: loc = {"../src/dbus"};
+use core: loc = {"../src/core"};
 use cli: loc = {"../src/cli"};
 use config: loc = {"../src/config"};
 use ipc: loc = {"../src/ipc"};

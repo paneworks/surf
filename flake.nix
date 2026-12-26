@@ -55,11 +55,20 @@
             ./binds.fol
             ./native/surf_webkit.h
             ./native/surf_webkit_impl.h
-            ./native/surf_webkit.c
+            ./native/surf_webkit_internal.h
+            ./native/surf_webkit_loader.h
+            ./native/surf_webkit_rt.c
+            ./native/surf_webkit_signals.c
+            ./native/surf_webkit_client.c
+            ./native/surf_webkit_view.c
+            ./native/surf_webkit_settings.c
+            ./native/surf_webkit_ui.c
+            ./native/surf_webkit_omnibar.c
             ./native/surf_webkit_loader.c
+            ./native/surf_webkit_loader_ui.c
             ./src
             ./test
-            (lib.fileset.maybeMissing ./config)
+            (lib.fileset.maybeMissing ./init.lua)
             (lib.fileset.maybeMissing ./README.md)
             (lib.fileset.maybeMissing ./LICENSE)
           ];
@@ -130,12 +139,19 @@
               -DGCR_API_SUBJECT_TO_CHANGE \
               -Wl,-soname,libsurf_webkit_impl.so \
               $(pkg-config --cflags gtk+-3.0 webkit2gtk-4.1 gcr-3) \
-              native/surf_webkit.c \
+              native/surf_webkit_rt.c \
+              native/surf_webkit_signals.c \
+              native/surf_webkit_client.c \
+              native/surf_webkit_view.c \
+              native/surf_webkit_settings.c \
+              native/surf_webkit_ui.c \
+              native/surf_webkit_omnibar.c \
               -o native/libsurf_webkit_impl.so \
               $(pkg-config --libs gtk+-3.0 webkit2gtk-4.1 gcr-3)
             cc -shared -fPIC -O2 -Wall -Wextra \
               -Wl,-soname,libsurf_webkit.so \
               native/surf_webkit_loader.c \
+              native/surf_webkit_loader_ui.c \
               -o native/libsurf_webkit.so \
               -Wl,--as-needed -ldl
             cp -r ${luna} "$TMPDIR/luna"
@@ -165,9 +181,8 @@
             install -Dm755 .fol/install/bin/surf "$out/bin/.surf-unwrapped"
             install -Dm755 native/libsurf_webkit.so "$out/lib/surf/libsurf_webkit.so"
             install -Dm755 native/libsurf_webkit_impl.so "$out/lib/surf/libsurf_webkit_impl.so"
-            if [ -d config ]; then
-              mkdir -p "$out/share/surf"
-              cp -r config "$out/share/surf/"
+            if [ -f init.lua ]; then
+              install -Dm644 init.lua "$out/share/surf/init.lua"
             fi
             makeWrapper "$out/bin/.surf-unwrapped" "$out/bin/surf" \
               --argv0 surf \
@@ -197,7 +212,7 @@
             echo "$rpath" | grep -q "${pkgs.glibc}/lib"
             "$out/bin/surf" --version | grep -q "${version}"
             "$out/bin/surf" --help > /dev/null
-            "$out/bin/surf" +validate-config -c "$out/share/surf/config/init.lua"
+            "$out/bin/surf" +validate-config -c "$out/share/surf/init.lua"
             runHook postInstallCheck
           '';
 

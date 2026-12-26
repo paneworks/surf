@@ -1,50 +1,50 @@
 // Lua configuration patching and CLI/environment override application.
 
 typ[exp] LuaPatchOut: rec = {
-    cfg: params::Config,
-    keys: vec[binds::KeyBind],
-    theme_cfg: theme::ThemeConfig,
-    engines: vec[sources::SearchEngine],
+    cfg: core::Config,
+    keys: vec[core::KeyBind],
+    theme_cfg: core::ThemeConfig,
+    engines: vec[core::SearchEngine],
     default_engine: str,
     zen_history_enabled: bol,
-    custom_sources: vec[sources::SourceDef],
+    custom_sources: vec[core::SourceDef],
 };
 
 // Map an option or parameter key name to its ParamName index, or -1 if not a ParamName.
 fun[exp] param_idx_from_key(raw: str): int = {
     var k: str = std::strn::to_lower(std::strn::trim(raw));
-    if (k == "access_microphone") { return params::P_ACCESS_MICROPHONE; } else {};
-    if (k == "access_webcam") { return params::P_ACCESS_WEBCAM; } else {};
-    if (k == "caret_browsing" or k == "caret") { return params::P_CARET_BROWSING; } else {};
-    if (k == "certificate") { return params::P_CERTIFICATE; } else {};
-    if (k == "cookie_policies") { return params::P_COOKIE_POLICIES; } else {};
-    if (k == "dark_mode" or k == "dark") { return params::P_DARK_MODE; } else {};
-    if (k == "disk_cache") { return params::P_DISK_CACHE; } else {};
-    if (k == "default_charset") { return params::P_DEFAULT_CHARSET; } else {};
-    if (k == "dns_prefetch") { return params::P_DNS_PREFETCH; } else {};
-    if (k == "ephemeral") { return params::P_EPHEMERAL; } else {};
-    if (k == "file_urls_cross_access") { return params::P_FILE_URLS_CROSS_ACCESS; } else {};
-    if (k == "font_size") { return params::P_FONT_SIZE; } else {};
-    if (k == "geolocation") { return params::P_GEOLOCATION; } else {};
-    if (k == "hide_background") { return params::P_HIDE_BACKGROUND; } else {};
-    if (k == "inspector") { return params::P_INSPECTOR; } else {};
-    if (k == "javascript" or k == "js") { return params::P_JAVASCRIPT; } else {};
-    if (k == "kiosk_mode") { return params::P_KIOSK_MODE; } else {};
-    if (k == "load_images" or k == "images") { return params::P_LOAD_IMAGES; } else {};
-    if (k == "media_manual_play") { return params::P_MEDIA_MANUAL_PLAY; } else {};
-    if (k == "pdfjs_viewer") { return params::P_PDFJS_VIEWER; } else {};
-    if (k == "preferred_languages") { return params::P_PREFERRED_LANGUAGES; } else {};
-    if (k == "run_in_fullscreen") { return params::P_RUN_IN_FULLSCREEN; } else {};
-    if (k == "scrollbars" or k == "scroll_bars") { return params::P_SCROLL_BARS; } else {};
-    if (k == "show_indicators" or k == "indicators") { return params::P_SHOW_INDICATORS; } else {};
-    if (k == "site_quirks") { return params::P_SITE_QUIRKS; } else {};
-    if (k == "smooth_scrolling") { return params::P_SMOOTH_SCROLLING; } else {};
-    if (k == "spell_checking") { return params::P_SPELL_CHECKING; } else {};
-    if (k == "spell_languages") { return params::P_SPELL_LANGUAGES; } else {};
-    if (k == "strict_tls" or k == "tls") { return params::P_STRICT_TLS; } else {};
-    if (k == "style") { return params::P_STYLE; } else {};
-    if (k == "webgl") { return params::P_WEBGL; } else {};
-    if (k == "zoom_level") { return params::P_ZOOM_LEVEL; } else {};
+    if (k == "access_microphone") { return core::P_ACCESS_MICROPHONE; } else {};
+    if (k == "access_webcam") { return core::P_ACCESS_WEBCAM; } else {};
+    if (k == "caret_browsing" or k == "caret") { return core::P_CARET_BROWSING; } else {};
+    if (k == "certificate") { return core::P_CERTIFICATE; } else {};
+    if (k == "cookie_policies") { return core::P_COOKIE_POLICIES; } else {};
+    if (k == "dark_mode" or k == "dark") { return core::P_DARK_MODE; } else {};
+    if (k == "disk_cache") { return core::P_DISK_CACHE; } else {};
+    if (k == "default_charset") { return core::P_DEFAULT_CHARSET; } else {};
+    if (k == "dns_prefetch") { return core::P_DNS_PREFETCH; } else {};
+    if (k == "ephemeral") { return core::P_EPHEMERAL; } else {};
+    if (k == "file_urls_cross_access") { return core::P_FILE_URLS_CROSS_ACCESS; } else {};
+    if (k == "font_size") { return core::P_FONT_SIZE; } else {};
+    if (k == "geolocation") { return core::P_GEOLOCATION; } else {};
+    if (k == "hide_background") { return core::P_HIDE_BACKGROUND; } else {};
+    if (k == "inspector") { return core::P_INSPECTOR; } else {};
+    if (k == "javascript" or k == "js") { return core::P_JAVASCRIPT; } else {};
+    if (k == "kiosk_mode") { return core::P_KIOSK_MODE; } else {};
+    if (k == "load_images" or k == "images") { return core::P_LOAD_IMAGES; } else {};
+    if (k == "media_manual_play") { return core::P_MEDIA_MANUAL_PLAY; } else {};
+    if (k == "pdfjs_viewer") { return core::P_PDFJS_VIEWER; } else {};
+    if (k == "preferred_languages") { return core::P_PREFERRED_LANGUAGES; } else {};
+    if (k == "run_in_fullscreen") { return core::P_RUN_IN_FULLSCREEN; } else {};
+    if (k == "scrollbars" or k == "scroll_bars") { return core::P_SCROLL_BARS; } else {};
+    if (k == "show_indicators" or k == "indicators") { return core::P_SHOW_INDICATORS; } else {};
+    if (k == "site_quirks") { return core::P_SITE_QUIRKS; } else {};
+    if (k == "smooth_scrolling") { return core::P_SMOOTH_SCROLLING; } else {};
+    if (k == "spell_checking") { return core::P_SPELL_CHECKING; } else {};
+    if (k == "spell_languages") { return core::P_SPELL_LANGUAGES; } else {};
+    if (k == "strict_tls" or k == "tls") { return core::P_STRICT_TLS; } else {};
+    if (k == "style") { return core::P_STYLE; } else {};
+    if (k == "webgl") { return core::P_WEBGL; } else {};
+    if (k == "zoom_level") { return core::P_ZOOM_LEVEL; } else {};
     return 0 - 1;
 };
 
@@ -52,54 +52,54 @@ fun resolve_lua_key_bind(
     mod: int,
     keyval: int,
     kp[bor]: config::LuaKeyPatch,
-): binds::KeyBind = {
+): core::KeyBind = {
     var k: str = std::strn::to_lower(std::strn::trim(kp.action));
     if (k == "scrollv" or k == "scroll_v") {
-        return { mod = mod, keyval = keyval, action = binds::ACT_SCROLL_V, arg_i = kp.arg_i, arg_s = kp.arg_s };
+        return { mod = mod, keyval = keyval, action = core::ACT_SCROLL_V, arg_i = kp.arg_i, arg_s = kp.arg_s };
     } else {};
     if (k == "scrollh" or k == "scroll_h") {
-        return { mod = mod, keyval = keyval, action = binds::ACT_SCROLL_H, arg_i = kp.arg_i, arg_s = kp.arg_s };
+        return { mod = mod, keyval = keyval, action = core::ACT_SCROLL_H, arg_i = kp.arg_i, arg_s = kp.arg_s };
     } else {};
     if (k == "navigate") {
-        return { mod = mod, keyval = keyval, action = binds::ACT_NAVIGATE, arg_i = kp.arg_i, arg_s = kp.arg_s };
+        return { mod = mod, keyval = keyval, action = core::ACT_NAVIGATE, arg_i = kp.arg_i, arg_s = kp.arg_s };
     } else {};
     if (k == "zoom") {
-        return { mod = mod, keyval = keyval, action = binds::ACT_ZOOM, arg_i = kp.arg_i, arg_s = kp.arg_s };
+        return { mod = mod, keyval = keyval, action = core::ACT_ZOOM, arg_i = kp.arg_i, arg_s = kp.arg_s };
     } else {};
     if (k == "find_step") {
-        return { mod = mod, keyval = keyval, action = binds::ACT_FIND_STEP, arg_i = kp.arg_i, arg_s = kp.arg_s };
+        return { mod = mod, keyval = keyval, action = core::ACT_FIND_STEP, arg_i = kp.arg_i, arg_s = kp.arg_s };
     } else {};
     if (k == "clipboard") {
-        return { mod = mod, keyval = keyval, action = binds::ACT_CLIPBOARD, arg_i = kp.arg_i, arg_s = kp.arg_s };
+        return { mod = mod, keyval = keyval, action = core::ACT_CLIPBOARD, arg_i = kp.arg_i, arg_s = kp.arg_s };
     } else {};
     if (k == "toggle" or k == "toggle_param") {
         var[mut] pidx: int = kp.arg_i;
         if (.len(kp.arg_s) > 0) {
             pidx = param_idx_from_key(kp.arg_s);
         } else {};
-        if (pidx >= 0 and pidx < params::P_LAST) {
-            return { mod = mod, keyval = keyval, action = binds::ACT_TOGGLE_PARAM, arg_i = pidx, arg_s = "" };
+        if (pidx >= 0 and pidx < core::P_LAST) {
+            return { mod = mod, keyval = keyval, action = core::ACT_TOGGLE_PARAM, arg_i = pidx, arg_s = "" };
         } else {};
-        return { mod = mod, keyval = keyval, action = binds::ACT_NONE, arg_i = 0, arg_s = "" };
+        return { mod = mod, keyval = keyval, action = core::ACT_NONE, arg_i = 0, arg_s = "" };
     } else {};
-    var mapped: vec[int] = binds::action_from_name(kp.action);
+    var mapped: vec[int] = core::action_from_name(kp.action);
     var act: int = mapped[0];
     var[mut] ai: int = mapped[1];
     var[mut] as_v: str = kp.arg_s;
-    if (act == binds::ACT_RELOAD and kp.arg_i != 0) {
+    if (act == core::ACT_RELOAD and kp.arg_i != 0) {
         ai = kp.arg_i;
     } else {};
-    if (act == binds::ACT_PROMPT_GO and .len(as_v) == 0) {
+    if (act == core::ACT_PROMPT_GO and .len(as_v) == 0) {
         as_v = "Go:";
     } else {};
-    if (act == binds::ACT_PROMPT_FIND and .len(as_v) == 0) {
+    if (act == core::ACT_PROMPT_FIND and .len(as_v) == 0) {
         as_v = "Find:";
     } else {};
     return { mod = mod, keyval = keyval, action = act, arg_i = ai, arg_s = as_v };
 };
 
-fun remove_key_binding(keys: vec[binds::KeyBind], mod: int, keyval: int): vec[binds::KeyBind] = {
-    var[mut] out: vec[binds::KeyBind] = {};
+fun remove_key_binding(keys: vec[core::KeyBind], mod: int, keyval: int): vec[core::KeyBind] = {
+    var[mut] out: vec[core::KeyBind] = {};
     var n: int = .len(keys);
     var[mut] i: int = 0;
     loop (i < n) {
@@ -113,13 +113,13 @@ fun remove_key_binding(keys: vec[binds::KeyBind], mod: int, keyval: int): vec[bi
 
 // Apply all Lua config option, path, command, theme, engine, source, rule, style, cert, and key patches.
 fun[exp] apply_lua_patch(
-    base: params::Config,
-    keys: vec[binds::KeyBind],
+    base: core::Config,
+    keys: vec[core::KeyBind],
     patch[bor]: config::LuaConfigResult,
 ): LuaPatchOut = {
-    var[mut] cfg: params::Config = base;
-    var[mut] ps: vec[params::ParamEntry] = cfg.params;
-    var[mut] theme_cfg: theme::ThemeConfig = theme::default_theme_config();
+    var[mut] cfg: core::Config = base;
+    var[mut] ps: vec[core::ParamEntry] = cfg.params;
+    var[mut] theme_cfg: core::ThemeConfig = core::default_theme_config();
     var[mut] default_engine: str = "duckduckgo";
     var[mut] zen_history_enabled: bol = true;
 
@@ -131,7 +131,7 @@ fun[exp] apply_lua_patch(
                 cfg.dark_mode_auto = true;
             } else {
                 cfg.dark_mode_auto = false;
-                ps = params::param_set_int(ps, params::P_DARK_MODE, item.value, params::PRIO_DEFAULT);
+                ps = core::param_set_int(ps, core::P_DARK_MODE, item.value, core::PRIO_DEFAULT);
             };
         } else {
             if (item.key == "width") {
@@ -151,7 +151,7 @@ fun[exp] apply_lua_patch(
                             } else {
                                 var pidx: int = param_idx_from_key(item.key);
                                 if (pidx >= 0) {
-                                    ps = params::param_set_int(ps, pidx, item.value, params::PRIO_DEFAULT);
+                                    ps = core::param_set_int(ps, pidx, item.value, core::PRIO_DEFAULT);
                                 } else {};
                             };
                         };
@@ -167,7 +167,7 @@ fun[exp] apply_lua_patch(
         var fitem: config::LuaFltSetting = patch.flts[fi];
         var fpidx: int = param_idx_from_key(fitem.key);
         if (fpidx >= 0) {
-            ps = params::param_set_flt(ps, fpidx, fitem.value, params::PRIO_DEFAULT);
+            ps = core::param_set_flt(ps, fpidx, fitem.value, core::PRIO_DEFAULT);
         } else {};
         fi = fi + 1;
     };
@@ -181,9 +181,9 @@ fun[exp] apply_lua_patch(
             } else {
                 cfg.dark_mode_auto = false;
                 if (sitem.value == "dark") {
-                    ps = params::param_set_int(ps, params::P_DARK_MODE, 1, params::PRIO_DEFAULT);
+                    ps = core::param_set_int(ps, core::P_DARK_MODE, 1, core::PRIO_DEFAULT);
                 } else {
-                    ps = params::param_set_int(ps, params::P_DARK_MODE, 0, params::PRIO_DEFAULT);
+                    ps = core::param_set_int(ps, core::P_DARK_MODE, 0, core::PRIO_DEFAULT);
                 };
             };
         } else {
@@ -204,7 +204,7 @@ fun[exp] apply_lua_patch(
                                                         } else {
                                                             var spidx: int = param_idx_from_key(sitem.key);
                                                             if (spidx >= 0) {
-                                                                ps = params::param_set_str(ps, spidx, sitem.value, params::PRIO_DEFAULT);
+                                                                ps = core::param_set_str(ps, spidx, sitem.value, core::PRIO_DEFAULT);
                                                             } else {};
                                                         };
                                                     };
@@ -224,19 +224,19 @@ fun[exp] apply_lua_patch(
     cfg.params = ps;
 
     if (.len(patch.uri_rules) > 0) {
-        var[mut] rules: vec[params::UriRule] = {};
+        var[mut] rules: vec[core::UriRule] = {};
         var[mut] ri: int = 0;
         loop (ri < .len(patch.uri_rules)) {
             var rp: config::LuaRulePatch = patch.uri_rules[ri];
-            var[mut] rents: vec[params::ParamEntry] = params::empty_params();
+            var[mut] rents: vec[core::ParamEntry] = core::empty_params();
             var[mut] rii: int = 0;
             loop (rii < .len(rp.ints)) {
                 var ritem: config::LuaIntSetting = rp.ints[rii];
                 var ridx: int = param_idx_from_key(ritem.key);
                 if (ridx >= 0) {
                     var[mut] rv: int = ritem.value;
-                    if (ridx == params::P_DARK_MODE and rv == 2) { rv = 1; } else {};
-                    rents = params::param_set_int(rents, ridx, rv, params::PRIO_URI);
+                    if (ridx == core::P_DARK_MODE and rv == 2) { rv = 1; } else {};
+                    rents = core::param_set_int(rents, ridx, rv, core::PRIO_URI);
                 } else {};
                 rii = rii + 1;
             };
@@ -245,7 +245,7 @@ fun[exp] apply_lua_patch(
                 var rf: config::LuaFltSetting = rp.flts[rfi];
                 var rfidx: int = param_idx_from_key(rf.key);
                 if (rfidx >= 0) {
-                    rents = params::param_set_flt(rents, rfidx, rf.value, params::PRIO_URI);
+                    rents = core::param_set_flt(rents, rfidx, rf.value, core::PRIO_URI);
                 } else {};
                 rfi = rfi + 1;
             };
@@ -255,14 +255,14 @@ fun[exp] apply_lua_patch(
                 if (rs.key != "dark_mode") {
                     var rsidx: int = param_idx_from_key(rs.key);
                     if (rsidx >= 0) {
-                        rents = params::param_set_str(rents, rsidx, rs.value, params::PRIO_URI);
+                        rents = core::param_set_str(rents, rsidx, rs.value, core::PRIO_URI);
                     } else {};
                 } else {};
                 rsi = rsi + 1;
             };
             rules.push({
                 pattern = rp.pattern,
-                prog = regex::empty_regex_prog(),
+                prog = core::empty_regex_prog(),
                 entries = rents,
                 valid = false,
             });
@@ -272,13 +272,13 @@ fun[exp] apply_lua_patch(
     } else {};
 
     if (.len(patch.styles) > 0) {
-        var[mut] st_out: vec[params::SiteSpecific] = {};
+        var[mut] st_out: vec[core::SiteSpecific] = {};
         var[mut] sti: int = 0;
         loop (sti < .len(patch.styles)) {
             st_out.push({
                 pattern = patch.styles[sti].pattern,
                 file = patch.styles[sti].file,
-                prog = regex::empty_regex_prog(),
+                prog = core::empty_regex_prog(),
                 valid = false,
             });
             sti = sti + 1;
@@ -287,13 +287,13 @@ fun[exp] apply_lua_patch(
     } else {};
 
     if (.len(patch.certs) > 0) {
-        var[mut] ct_out: vec[params::SiteSpecific] = {};
+        var[mut] ct_out: vec[core::SiteSpecific] = {};
         var[mut] cti: int = 0;
         loop (cti < .len(patch.certs)) {
             ct_out.push({
                 pattern = patch.certs[cti].pattern,
                 file = patch.certs[cti].file,
-                prog = regex::empty_regex_prog(),
+                prog = core::empty_regex_prog(),
                 valid = false,
             });
             cti = cti + 1;
@@ -301,18 +301,18 @@ fun[exp] apply_lua_patch(
         cfg.certs = ct_out;
     } else {};
 
-    var[mut] out_keys: vec[binds::KeyBind] = keys;
+    var[mut] out_keys: vec[core::KeyBind] = keys;
     var[mut] ki: int = 0;
     loop (ki < .len(patch.keys)) {
         var kp: config::LuaKeyPatch = patch.keys[ki];
-        var parsed: vec[int] = binds::parse_key_spec(kp.spec);
+        var parsed: vec[int] = core::parse_key_spec(kp.spec);
         if (.len(parsed) >= 3 and parsed[0] == 1) {
             var km: int = parsed[1];
             var kv: int = parsed[2];
             out_keys = remove_key_binding(out_keys, km, kv);
             if (not kp.unbind) {
-                var kb: binds::KeyBind = resolve_lua_key_bind(km, kv, [bor]kp);
-                if (kb.action != binds::ACT_NONE) {
+                var kb: core::KeyBind = resolve_lua_key_bind(km, kv, [bor]kp);
+                if (kb.action != core::ACT_NONE) {
                     out_keys.push(kb);
                 } else {};
             } else {};
@@ -324,7 +324,7 @@ fun[exp] apply_lua_patch(
     if (.len(patch.theme_dark) > 0) { theme_cfg.dark_theme = patch.theme_dark; } else {};
     if (.len(patch.theme_light) > 0) { theme_cfg.light_theme = patch.theme_light; } else {};
     if (.len(patch.ui_skin) > 0) {
-        theme_cfg.skin = theme::parse_skin_name(patch.ui_skin, theme_cfg.skin);
+        theme_cfg.skin = core::parse_skin_name(patch.ui_skin, theme_cfg.skin);
     } else {};
     if (.len(patch.ui_accent) > 0) { theme_cfg.accent_hex = patch.ui_accent; } else {};
     if (.len(patch.ui_font) > 0) { theme_cfg.font_family = patch.ui_font; } else {};
@@ -340,7 +340,7 @@ fun[exp] apply_lua_patch(
         if (patch.ui_progress_bar == 2) { theme_cfg.show_progress_bar = true; } else {};
     };
 
-    var[mut] out_engines: vec[sources::SearchEngine] = {};
+    var[mut] out_engines: vec[core::SearchEngine] = {};
     var[mut] pei: int = 0;
     loop (pei < .len(patch.engines)) {
         var ep: config::LuaEnginePatch = patch.engines[pei];
@@ -349,10 +349,10 @@ fun[exp] apply_lua_patch(
         out_engines.push({ id = ep.id, bang = ebang, name = ep.name, url_tpl = ep.url });
         pei = pei + 1;
     };
-    var def_engines: vec[sources::SearchEngine] = sources::default_engines();
+    var def_engines: vec[core::SearchEngine] = core::default_engines();
     var[mut] dei: int = 0;
     loop (dei < .len(def_engines)) {
-        var de: sources::SearchEngine = def_engines[dei];
+        var de: core::SearchEngine = def_engines[dei];
         var de_id_low: str = std::strn::to_lower(de.id);
         var[mut] dup: bol = false;
         var[mut] ci: int = 0;
@@ -367,7 +367,7 @@ fun[exp] apply_lua_patch(
         dei = dei + 1;
     };
 
-    var[mut] custom_sources: vec[sources::SourceDef] = {};
+    var[mut] custom_sources: vec[core::SourceDef] = {};
     var[mut] psi: int = 0;
     loop (psi < .len(patch.sources)) {
         var sp: config::LuaSourcePatch = patch.sources[psi];
@@ -404,16 +404,16 @@ fun[exp] apply_lua_patch(
 };
 
 // Apply CLI overrides at PRIO_CLI and SURF_USERAGENT fallback.
-pro[exp] apply_cli_overrides(base: params::Config, cli_res[bor]: cli::CliResult): params::Config = {
-    var[mut] cfg: params::Config = base;
-    var[mut] ps: vec[params::ParamEntry] = cfg.params;
+pro[exp] apply_cli_overrides(base: core::Config, cli_res[bor]: cli::CliResult): core::Config = {
+    var[mut] cfg: core::Config = base;
+    var[mut] ps: vec[core::ParamEntry] = cfg.params;
 
     var[mut] i: int = 0;
     loop (i < .len(cli_res.int_overrides)) {
         var ov: cli::CliIntOpt = cli_res.int_overrides[i];
         var pidx: int = param_idx_from_key(ov.key);
         if (pidx >= 0) {
-            ps = params::param_set_int(ps, pidx, ov.val, params::PRIO_CLI);
+            ps = core::param_set_int(ps, pidx, ov.val, core::PRIO_CLI);
         } else {};
         i = i + 1;
     };
@@ -423,7 +423,7 @@ pro[exp] apply_cli_overrides(base: params::Config, cli_res[bor]: cli::CliResult)
         var sov: cli::CliStrOpt = cli_res.str_overrides[s];
         var spidx: int = param_idx_from_key(sov.key);
         if (spidx >= 0) {
-            ps = params::param_set_str(ps, spidx, sov.val, params::PRIO_CLI);
+            ps = core::param_set_str(ps, spidx, sov.val, core::PRIO_CLI);
         } else {};
         s = s + 1;
     };
@@ -433,7 +433,7 @@ pro[exp] apply_cli_overrides(base: params::Config, cli_res[bor]: cli::CliResult)
         var fov: cli::CliFltOpt = cli_res.flt_overrides[f];
         var fpidx: int = param_idx_from_key(fov.key);
         if (fpidx >= 0) {
-            ps = params::param_set_flt(ps, fpidx, fov.val, params::PRIO_CLI);
+            ps = core::param_set_flt(ps, fpidx, fov.val, core::PRIO_CLI);
         } else {};
         f = f + 1;
     };

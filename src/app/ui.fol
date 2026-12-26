@@ -2,20 +2,20 @@
 
 // Resolve active UI palette and apply generated GTK3 CSS to the runtime display.
 pro[exp] apply_ui_theme(b[bor]: bridge::Bridge, app[bor]: App): non = {
-    var pal: theme::UiPalette = theme::resolve_palette([bor]app.theme_cfg, app.prefer_light);
-    var css: str = theme::build_gtk_css([bor]pal, [bor]app.theme_cfg);
+    var pal: core::UiPalette = core::resolve_palette([bor]app.theme_cfg, app.prefer_light);
+    var css: str = core::build_gtk_css([bor]pal, [bor]app.theme_cfg);
     bridge::ui_apply_css(b, css);
     return;
 };
 
 // Cycle through available UI skins, re-apply CSS, and show a status pill indicator.
 pro[exp] cycle_ui_theme(b[bor]: bridge::Bridge, app[mut, bor]: App, idx: int): non = {
-    var[mut] tc: theme::ThemeConfig = app.theme_cfg;
-    tc.skin = theme::next_skin(tc.skin);
+    var[mut] tc: core::ThemeConfig = app.theme_cfg;
+    tc.skin = core::next_skin(tc.skin);
     app.theme_cfg = tc;
     apply_ui_theme(b, [bor]app);
     if (idx >= 0 and idx < .len(app.clients)) {
-        var msg: str = "UI: " + theme::skin_name(app.theme_cfg.skin) + " · " + app.theme_cfg.dark_theme;
+        var msg: str = "UI: " + core::skin_name(app.theme_cfg.skin) + " · " + app.theme_cfg.dark_theme;
         bridge::ui_set_status(b, app.clients[idx].cid, msg, true);
     } else {};
     return;
@@ -38,7 +38,7 @@ pro[exp] ensure_mozilla_places_fresh(app[mut, bor]: App): non = {
     if (not app.zen_history_enabled) { return; } else {};
     var now_ms: int = std::time::now_ms();
     if (app.mozilla_loaded_at_ms == 0 or (now_ms - app.mozilla_loaded_at_ms) > 60000) {
-        app.mozilla_places = sources::load_mozilla_places(app.home_dir, 300);
+        app.mozilla_places = core::load_mozilla_places(app.home_dir, 300);
         app.mozilla_loaded_at_ms = now_ms;
     } else {};
     return;
@@ -64,9 +64,9 @@ pro[exp] refresh_omnibar_results(
 
     ensure_mozilla_places_fresh(app);
     var now_ms: int = std::time::now_ms();
-    var[mut] collected: vec[sources::SourceItem] = {};
+    var[mut] collected: vec[core::SourceItem] = {};
 
-    var direct: vec[sources::SourceItem] = sources::build_direct_items(query, [bor]app.engines, app.default_engine);
+    var direct: vec[core::SourceItem] = core::build_direct_items(query, [bor]app.engines, app.default_engine);
     var[mut] di0: int = 0;
     loop (di0 < .len(direct)) {
         collected.push(direct[di0]);
@@ -76,8 +76,8 @@ pro[exp] refresh_omnibar_results(
     var hn: int = .len(app.surf_history);
     var[mut] hi: int = 0;
     loop (hi < hn) {
-        var[mut] hit: sources::SourceItem = app.surf_history[hi];
-        var hsc: int = sources::score_match(query, hit.title, hit.url, 85);
+        var[mut] hit: core::SourceItem = app.surf_history[hi];
+        var hsc: int = core::score_match(query, hit.title, hit.url, 85);
         if (hsc > 0) {
             hit.score = hsc;
             collected.push(hit);
@@ -88,8 +88,8 @@ pro[exp] refresh_omnibar_results(
     var mn: int = .len(app.mozilla_places);
     var[mut] mi: int = 0;
     loop (mi < mn) {
-        var[mut] mit: sources::SourceItem = app.mozilla_places[mi];
-        var msc: int = sources::score_match(query, mit.title, mit.url, 75);
+        var[mut] mit: core::SourceItem = app.mozilla_places[mi];
+        var msc: int = core::score_match(query, mit.title, mit.url, 75);
         if (msc > 0) {
             mit.score = msc;
             collected.push(mit);
@@ -98,11 +98,11 @@ pro[exp] refresh_omnibar_results(
     };
 
     var q_trim: str = std::strn::trim(query);
-    var[mut] defs: vec[sources::SourceDef] = app.custom_sources;
+    var[mut] defs: vec[core::SourceDef] = app.custom_sources;
     var dn: int = .len(defs);
     var[mut] si: int = 0;
     loop (si < dn) {
-        var[mut] def: sources::SourceDef = defs[si];
+        var[mut] def: core::SourceDef = defs[si];
         if (def.is_lua) {
             var[mut] ok_prefix: bol = true;
             var[mut] eff_q: str = q_trim;
@@ -123,7 +123,7 @@ pro[exp] refresh_omnibar_results(
                     if (lsc <= 0) {
                         var[mut] bp: int = def.priority;
                         if (bp <= 0) { bp = 80; } else {};
-                        lsc = sources::score_match(eff_q, lq.title, lq.url, bp);
+                        lsc = core::score_match(eff_q, lq.title, lq.url, bp);
                         if (lsc <= 0 and .len(def.prefix) > 0) { lsc = bp; } else {};
                     } else {};
                     if (lsc > 0) {
@@ -142,7 +142,7 @@ pro[exp] refresh_omnibar_results(
                 };
             } else {};
         } else {
-            var citems: vec[sources::SourceItem] = sources::query_cmd_source([mut, bor]def, query, now_ms);
+            var citems: vec[core::SourceItem] = core::query_cmd_source([mut, bor]def, query, now_ms);
             defs[si] = def;
             var[mut] ci: int = 0;
             loop (ci < .len(citems)) {
@@ -154,13 +154,13 @@ pro[exp] refresh_omnibar_results(
     };
     app.custom_sources = defs;
 
-    var ranked: vec[sources::SourceItem] = sources::rank_and_dedupe([bor]collected, 12);
+    var ranked: vec[core::SourceItem] = core::rank_and_dedupe([bor]collected, 12);
     app.omni_items = ranked;
     bridge::ui_omnibar_clear_items(b, cid);
 
     var[mut] ri: int = 0;
     loop (ri < .len(ranked)) {
-        var it: sources::SourceItem = ranked[ri];
+        var it: core::SourceItem = ranked[ri];
         var[mut] sub: str = it.subtitle;
         if (.len(sub) == 0) { sub = it.url; } else {};
         bridge::ui_omnibar_add_item(b, cid, it.tag, it.title, sub);
@@ -173,7 +173,7 @@ pro[exp] refresh_omnibar_results(
 pro[exp] open_omnibar(b[bor]: bridge::Bridge, app[mut, bor]: App, idx: int, mode: int): non = {
     if (idx < 0 or idx >= .len(app.clients)) { return; } else {};
     var c: ClientState = app.clients[idx];
-    var sk_name: str = theme::skin_name(app.theme_cfg.skin);
+    var sk_name: str = core::skin_name(app.theme_cfg.skin);
 
     if (mode == 1) {
         var fbadge: str = "FIND · " + sk_name;
@@ -238,12 +238,12 @@ pro[exp] handle_omnibar_submit(
     app.omni_items = {};
     if (.len(trimmed) == 0) { return; } else {};
 
-    if (sources::is_web_address(trimmed) or .file_exists(trimmed)) {
+    if (core::is_web_address(trimmed) or .file_exists(trimmed)) {
         load_uri(b, app, idx, trimmed);
         return;
     } else {};
 
-    var direct: vec[sources::SourceItem] = sources::build_direct_items(trimmed, [bor]app.engines, app.default_engine);
+    var direct: vec[core::SourceItem] = core::build_direct_items(trimmed, [bor]app.engines, app.default_engine);
     if (.len(direct) > 0 and .len(direct[0].url) > 0) {
         load_uri(b, app, idx, direct[0].url);
     } else {};

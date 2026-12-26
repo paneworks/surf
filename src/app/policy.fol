@@ -39,12 +39,12 @@ pro[exp] handle_decide_policy(
 
     if (ev.code == bridge::POLICY_RESPONSE) {
         var res_uri: str = ev.str0;
-        if (uri::is_favicon(res_uri)) {
+        if (core::is_favicon(res_uri)) {
             bridge::policy_respond(b, decision_id, false);
             return;
         } else {};
-        var pdfjs: bol = app.clients[idx].cur_params[params::P_PDFJS_VIEWER].ival != 0;
-        if (uri::should_plumb(res_uri, pdfjs)) {
+        var pdfjs: bol = app.clients[idx].cur_params[core::P_PDFJS_VIEWER].ival != 0;
+        if (core::should_plumb(res_uri, pdfjs)) {
             plumb_uri(app, res_uri);
             bridge::policy_respond(b, decision_id, false);
             return;
@@ -78,15 +78,15 @@ pro[exp] handle_permission_request(
     } else {};
 
     var[mut] allow: bol = false;
-    var ps: vec[params::ParamEntry] = app.clients[idx].cur_params;
+    var ps: vec[core::ParamEntry] = app.clients[idx].cur_params;
     if (ev.code == bridge::PERM_GEOLOCATION) {
-        allow = ps[params::P_GEOLOCATION].ival != 0;
+        allow = ps[core::P_GEOLOCATION].ival != 0;
     } else {
         if (ev.code == bridge::PERM_AUDIO) {
-            allow = ps[params::P_ACCESS_MICROPHONE].ival != 0;
+            allow = ps[core::P_ACCESS_MICROPHONE].ival != 0;
         } else {
             if (ev.code == bridge::PERM_VIDEO) {
-                allow = ps[params::P_ACCESS_WEBCAM].ival != 0;
+                allow = ps[core::P_ACCESS_WEBCAM].ival != 0;
             } else {};
         };
     };
@@ -107,7 +107,7 @@ pro[exp] handle_tls_failed(
     c.errorpage = true;
     set_client(app, idx, c);
 
-    var html: str = tls::format_tls_error_html(ev.str0, ev.flags, ev.str1);
+    var html: str = core::format_tls_error_html(ev.str0, ev.flags, ev.str1);
     bridge::view_load_alternate_html(b, c.cid, html, ev.str0);
     update_title(b, [bor]app, idx);
     return;

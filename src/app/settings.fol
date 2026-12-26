@@ -1,0 +1,358 @@
+// WebKit parameter application, styles, TLS exceptions, title updates, and window presentation.
+
+con HIDE_SCROLLBARS_CSS: str = "html, body { scrollbar-width: none !important; } ::-webkit-scrollbar { display: none !important; }";
+
+fun join_csv(items[bor]: vec[str]): str = {
+    var comma: str = .byte_to_str(44);
+    var n: int = .len(items);
+    var[mut] out: str = "";
+    var[mut] i: int = 0;
+    loop (i < n) {
+        if (i > 0) { out = out + comma; } else {};
+        out = out + items[i];
+        i = i + 1;
+    };
+    return out;
+};
+
+pro[exp] get_client_uri(b[bor]: bridge::Bridge, app[bor]: App, idx: int): str = {
+    if (idx < 0 or idx >= .len(app.clients)) { return "about:blank"; } else {};
+    var c: ClientState = app.clients[idx];
+    var live: str = bridge::view_get_uri(b, c.cid);
+    if (.len(live) > 0) { return live; } else {};
+    if (.len(c.uri) > 0) { return c.uri; } else {};
+    return "about:blank";
+};
+
+pro apply_js_setting(b[bor]: bridge::Bridge, cid: int, enabled: bol, strict_disable: bol): non = {
+    if (strict_disable) {
+        bridge::set_bool_setting(b, cid, bridge::SET_STRICT_JAVASCRIPT, enabled);
+    } else {
+        bridge::set_bool_setting(b, cid, bridge::SET_JAVASCRIPT, enabled);
+    };
+    return;
+};
+
+// Re-inject active user CSS stylesheet and optional scrollbar-hiding stylesheet.
+pro[exp] apply_client_styles(b[bor]: bridge::Bridge, app[bor]: App, idx: int): non = {
+    if (idx < 0 or idx >= .len(app.clients)) { return; } else {};
+    var c: ClientState = app.clients[idx];
+    bridge::view_clear_styles(b, c.cid);
+
+    if (c.cur_params[core::P_STYLE].ival != 0) {
+        var cur_uri: str = get_client_uri(b, app, idx);
+        var sfile: str = core::match_style_file([bor]app.cfg, cur_uri);
+        if (.len(sfile) > 0 and .file_exists(sfile)) {
+            var css: str = std::fs::read_file(sfile);
+            if (.len(css) > 0) {
+                bridge::view_add_style(b, c.cid, css);
+            } else {};
+        } else {};
+    } else {};
+
+    if (c.cur_params[core::P_SCROLL_BARS].ival == 0) {
+        bridge::view_add_style(b, c.cid, HIDE_SCROLLBARS_CSS);
+    } else {};
+    return;
+};
+
+// Register a site-specific TLS certificate exception for the current HTTPS host.
+pro[exp] apply_cert(b[bor]: bridge::Bridge, app[bor]: App, idx: int): non = {
+    if (idx < 0 or idx >= .len(app.clients)) { return; } else {};
+    var c: ClientState = app.clients[idx];
+    var cur_uri: str = get_client_uri(b, app, idx);
+    var cfile: str = core::match_cert_file([bor]app.cfg, cur_uri);
+    if (.len(cfile) == 0 or not .file_exists(cfile)) { return; } else {};
+    var host: str = core::extract_https_host(cur_uri);
+    if (.len(host) == 0) { return; } else {};
+    var _ok: bol = bridge::allow_tls_cert_file(b, c.cid, cfile, host);
+    return;
+};
+
+pro[exp] update_title(b[bor]: bridge::Bridge, app[bor]: App, idx: int): non = {
+    if (idx < 0 or idx >= .len(app.clients)) { return; } else {};
+    var c: ClientState = app.clients[idx];
+    var show_ind: bol = c.cur_params[core::P_SHOW_INDICATORS].ival != 0;
+    var formatted: str = core::format_window_title(
+        show_ind,
+        c.progress,
+        [bor]c.cur_params,
+        c.cookie_idx,
+        c.is_https,
+        c.tls_err != 0,
+        c.insecure,
+        c.title,
+        c.overtitle,
+    );
+    bridge::client_set_title(b, c.cid, formatted);
+    update_status_pill(b, app, idx);
+    return;
+};
+
+// Apply all initial WebKit view, context, cookie, TLS, language, and theme settings.
+pro[exp] apply_all_initial_settings(b[bor]: bridge::Bridge, app[mut, bor]: App, idx: int): non = {
+    if (idx < 0 or idx >= .len(app.clients)) { return; } else {};
+    var c: ClientState = get_client([bor]app, idx);
+    var ps: vec[core::ParamEntry] = c.cur_params;
+
+    bridge::set_bool_setting(b, c.cid, bridge::SET_FILE_URLS_CROSS_ACCESS, ps[core::P_FILE_URLS_CROSS_ACCESS].ival != 0);
+    bridge::set_bool_setting(b, c.cid, bridge::SET_LOAD_IMAGES, ps[core::P_LOAD_IMAGES].ival != 0);
+    bridge::set_str_setting(b, c.cid, bridge::SET_DEFAULT_CHARSET, ps[core::P_DEFAULT_CHARSET].sval);
+    bridge::set_int_setting(b, c.cid, bridge::SET_FONT_SIZE, ps[core::P_FONT_SIZE].ival);
+    bridge::set_bool_setting(b, c.cid, bridge::SET_CARET_BROWSING, ps[core::P_CARET_BROWSING].ival != 0);
+    bridge::set_bool_setting(b, c.cid, bridge::SET_INSPECTOR, ps[core::P_INSPECTOR].ival != 0);
+    bridge::set_bool_setting(b, c.cid, bridge::SET_DNS_PREFETCH, ps[core::P_DNS_PREFETCH].ival != 0);
+    bridge::set_bool_setting(b, c.cid, bridge::SET_DISK_CACHE_HTML5, ps[core::P_DISK_CACHE].ival != 0);
+    apply_js_setting(b, c.cid, ps[core::P_JAVASCRIPT].ival != 0, app.cfg.strict_disable_js);
+    bridge::set_bool_setting(b, c.cid, bridge::SET_SITE_QUIRKS, ps[core::P_SITE_QUIRKS].ival != 0);
+    bridge::set_bool_setting(b, c.cid, bridge::SET_SMOOTH_SCROLLING, ps[core::P_SMOOTH_SCROLLING].ival != 0);
+    bridge::set_bool_setting(b, c.cid, bridge::SET_WEBGL, ps[core::P_WEBGL].ival != 0);
+    bridge::set_bool_setting(b, c.cid, bridge::SET_MEDIA_MANUAL_PLAY, ps[core::P_MEDIA_MANUAL_PLAY].ival != 0);
+    bridge::set_bool_setting(b, c.cid, bridge::SET_SPELL_CHECKING, ps[core::P_SPELL_CHECKING].ival != 0);
+
+    var ua: str = bridge::set_user_agent(b, c.cid, app.cfg.full_useragent, app.cfg.surf_useragent, VERSION);
+    if (.len(ua) > 0) { app.useragent = ua; } else {};
+
+    bridge::set_tls_strict(b, c.cid, ps[core::P_STRICT_TLS].ival != 0);
+    bridge::set_cache_model(b, c.cid, ps[core::P_DISK_CACHE].ival != 0);
+
+    var cpol: int = core::cookie_policy_code(ps[core::P_COOKIE_POLICIES].sval, c.cookie_idx);
+    bridge::set_cookie_policy(b, c.cid, cpol);
+
+    bridge::set_str_list_setting(b, c.cid, bridge::SET_PREFERRED_LANGUAGES, join_csv([bor]ps[core::P_PREFERRED_LANGUAGES].lval));
+    bridge::set_str_list_setting(b, c.cid, bridge::SET_SPELL_LANGUAGES, join_csv([bor]ps[core::P_SPELL_LANGUAGES].lval));
+    bridge::set_dark_mode(b, ps[core::P_DARK_MODE].ival != 0);
+
+    if (ps[core::P_HIDE_BACKGROUND].ival != 0) {
+        bridge::set_bool_setting(b, c.cid, bridge::SET_HIDE_BACKGROUND, true);
+    } else {};
+    apply_client_styles(b, [bor]app, idx);
+    return;
+};
+
+pro[exp] reload_client(b[bor]: bridge::Bridge, app[bor]: App, idx: int, bypass_cache: bol): non = {
+    if (idx < 0 or idx >= .len(app.clients)) { return; } else {};
+    bridge::view_reload(b, app.clients[idx].cid, bypass_cache);
+    return;
+};
+
+// Apply one browser parameter to the client view and update title / reload as needed.
+pro[exp] set_parameter(
+    b[bor]: bridge::Bridge,
+    app[mut, bor]: App,
+    idx: int,
+    refresh: bol,
+    p: int,
+    entry: core::ParamEntry,
+): non = {
+    if (idx < 0 or idx >= .len(app.clients) or p < 0 or p >= core::P_LAST) { return; } else {};
+    var[mut] c: ClientState = get_client([bor]app, idx);
+    var[mut] mp: vec[int] = c.mod_params;
+    if (p < .len(mp) and p < .len(c.cur_params)) {
+        mp[p] = c.cur_params[p].prio;
+    } else {};
+    c.mod_params = mp;
+    set_client(app, idx, c);
+
+    var[mut] do_refresh: bol = refresh;
+    if (p == core::P_ACCESS_MICROPHONE or p == core::P_ACCESS_WEBCAM
+        or p == core::P_EPHEMERAL or p == core::P_KIOSK_MODE
+        or p == core::P_PDFJS_VIEWER or p == core::P_RUN_IN_FULLSCREEN) {
+        return;
+    } else {};
+    if (p == core::P_PREFERRED_LANGUAGES) {
+        bridge::set_str_list_setting(b, c.cid, bridge::SET_PREFERRED_LANGUAGES, join_csv([bor]entry.lval));
+        return;
+    } else {};
+    if (p == core::P_SPELL_LANGUAGES) {
+        bridge::set_str_list_setting(b, c.cid, bridge::SET_SPELL_LANGUAGES, join_csv([bor]entry.lval));
+        return;
+    } else {};
+    if (p == core::P_CARET_BROWSING) {
+        bridge::set_bool_setting(b, c.cid, bridge::SET_CARET_BROWSING, entry.ival != 0);
+        do_refresh = false;
+    } else {
+        if (p == core::P_CERTIFICATE) {
+            if (entry.ival != 0) { apply_cert(b, [bor]app, idx); } else {};
+            return;
+        } else {
+            if (p == core::P_COOKIE_POLICIES) {
+                var cpol: int = core::cookie_policy_code(c.cur_params[core::P_COOKIE_POLICIES].sval, c.cookie_idx);
+                bridge::set_cookie_policy(b, c.cid, cpol);
+                do_refresh = false;
+            } else {
+                if (p == core::P_DARK_MODE) {
+                    bridge::set_dark_mode(b, entry.ival != 0);
+                    return;
+                } else {
+                    if (p == core::P_DISK_CACHE) {
+                        bridge::set_cache_model(b, c.cid, entry.ival != 0);
+                        bridge::set_bool_setting(b, c.cid, bridge::SET_DISK_CACHE_HTML5, entry.ival != 0);
+                        return;
+                    } else {
+                        if (p == core::P_DEFAULT_CHARSET) {
+                            bridge::set_str_setting(b, c.cid, bridge::SET_DEFAULT_CHARSET, entry.sval);
+                            return;
+                        } else {
+                            if (p == core::P_DNS_PREFETCH) {
+                                bridge::set_bool_setting(b, c.cid, bridge::SET_DNS_PREFETCH, entry.ival != 0);
+                                return;
+                            } else {
+                                if (p == core::P_FILE_URLS_CROSS_ACCESS) {
+                                    bridge::set_bool_setting(b, c.cid, bridge::SET_FILE_URLS_CROSS_ACCESS, entry.ival != 0);
+                                    return;
+                                } else {
+                                    if (p == core::P_FONT_SIZE) {
+                                        bridge::set_int_setting(b, c.cid, bridge::SET_FONT_SIZE, entry.ival);
+                                        return;
+                                    } else {
+                                        if (p == core::P_GEOLOCATION) {
+                                            do_refresh = false;
+                                        } else {
+                                            if (p == core::P_HIDE_BACKGROUND) {
+                                                bridge::set_bool_setting(b, c.cid, bridge::SET_HIDE_BACKGROUND, entry.ival != 0);
+                                                return;
+                                            } else {
+                                                if (p == core::P_INSPECTOR) {
+                                                    bridge::set_bool_setting(b, c.cid, bridge::SET_INSPECTOR, entry.ival != 0);
+                                                    return;
+                                                } else {
+                                                    if (p == core::P_JAVASCRIPT) {
+                                                        apply_js_setting(b, c.cid, entry.ival != 0, app.cfg.strict_disable_js);
+                                                    } else {
+                                                        if (p == core::P_LOAD_IMAGES) {
+                                                            bridge::set_bool_setting(b, c.cid, bridge::SET_LOAD_IMAGES, entry.ival != 0);
+                                                        } else {
+                                                            if (p == core::P_MEDIA_MANUAL_PLAY) {
+                                                                bridge::set_bool_setting(b, c.cid, bridge::SET_MEDIA_MANUAL_PLAY, entry.ival != 0);
+                                                            } else {
+                                                                if (p == core::P_SCROLL_BARS) {
+                                                                    apply_client_styles(b, [bor]app, idx);
+                                                                    return;
+                                                                } else {
+                                                                    if (p == core::P_SHOW_INDICATORS) {
+                                                                    } else {
+                                                                        if (p == core::P_SMOOTH_SCROLLING) {
+                                                                            bridge::set_bool_setting(b, c.cid, bridge::SET_SMOOTH_SCROLLING, entry.ival != 0);
+                                                                            return;
+                                                                        } else {
+                                                                            if (p == core::P_SITE_QUIRKS) {
+                                                                                bridge::set_bool_setting(b, c.cid, bridge::SET_SITE_QUIRKS, entry.ival != 0);
+                                                                            } else {
+                                                                                if (p == core::P_SPELL_CHECKING) {
+                                                                                    bridge::set_bool_setting(b, c.cid, bridge::SET_SPELL_CHECKING, entry.ival != 0);
+                                                                                    return;
+                                                                                } else {
+                                                                                    if (p == core::P_STRICT_TLS) {
+                                                                                        bridge::set_tls_strict(b, c.cid, entry.ival != 0);
+                                                                                    } else {
+                                                                                        if (p == core::P_STYLE) {
+                                                                                            apply_client_styles(b, [bor]app, idx);
+                                                                                            do_refresh = false;
+                                                                                        } else {
+                                                                                            if (p == core::P_WEBGL) {
+                                                                                                bridge::set_bool_setting(b, c.cid, bridge::SET_WEBGL, entry.ival != 0);
+                                                                                            } else {
+                                                                                                if (p == core::P_ZOOM_LEVEL) {
+                                                                                                    bridge::view_set_zoom(b, c.cid, entry.fval);
+                                                                                                    return;
+                                                                                                } else {
+                                                                                                    return;
+                                                                                                };
+                                                                                            };
+                                                                                        };
+                                                                                    };
+                                                                                };
+                                                                            };
+                                                                        };
+                                                                    };
+                                                                };
+                                                            };
+                                                        };
+                                                    };
+                                                };
+                                            };
+                                        };
+                                    };
+                                };
+                            };
+                        };
+                    };
+                };
+            };
+        };
+    };
+
+    update_title(b, [bor]app, idx);
+    if (do_refresh) {
+        reload_client(b, [bor]app, idx, false);
+    } else {};
+    return;
+};
+
+// Apply per-URI parameters for a load lifecycle stage using 3-tier priority rules.
+pro[exp] set_uri_parameters(
+    b[bor]: bridge::Bridge,
+    app[mut, bor]: App,
+    idx: int,
+    target_uri: str,
+    stage: int,
+): non = {
+    if (idx < 0 or idx >= .len(app.clients)) { return; } else {};
+    var matched: vec[core::ParamEntry] = core::match_uri_config([bor]app.cfg, target_uri);
+    var[mut] c: ClientState = get_client([bor]app, idx);
+    c.cur_params = matched;
+    set_client(app, idx, c);
+
+    var stage_ps: vec[int] = core::load_params_for(stage);
+    var n: int = .len(stage_ps);
+    var[mut] i: int = 0;
+    loop (i < n) {
+        var p: int = stage_ps[i];
+        var always: bol = (p == core::P_CERTIFICATE)
+        or (p == core::P_COOKIE_POLICIES)
+        or (p == core::P_STYLE);
+        var def_prio: int = app.cfg.params[p].prio;
+        var cur_prio: int = matched[p].prio;
+        var cur_c: ClientState = get_client([bor]app, idx);
+        var mod_prio: int = cur_c.mod_params[p];
+        if (always or def_prio < cur_prio or def_prio < mod_prio) {
+            set_parameter(b, app, idx, false, p, matched[p]);
+        } else {};
+        i = i + 1;
+    };
+    return;
+};
+
+pro[exp] toggle_fullscreen(b[bor]: bridge::Bridge, app[bor]: App, idx: int): non = {
+    if (idx < 0 or idx >= .len(app.clients)) { return; } else {};
+    var c: ClientState = app.clients[idx];
+    bridge::client_set_fullscreen(b, c.cid, not c.fullscreen);
+    return;
+};
+
+// Create and display the GTK toplevel window for a client view.
+pro[exp] show_client_view(b[bor]: bridge::Bridge, app[mut, bor]: App, idx: int): non = {
+    if (idx < 0 or idx >= .len(app.clients)) { return; } else {};
+    var[mut] c: ClientState = get_client([bor]app, idx);
+    if (c.shown) { return; } else {};
+    c.page_id = bridge::client_page_id(b, c.cid);
+    var role: str = "Surf" + .byte_to_str(91) + std::fmt::int_to_str(c.page_id) + .byte_to_str(93);
+    var hide_bg: bol = c.cur_params[core::P_HIDE_BACKGROUND].ival != 0;
+    bridge::client_show_window(b, c.cid, "surf", role, app.cfg.winsize_w, app.cfg.winsize_h, hide_bg);
+    c.shown = true;
+    set_client(app, idx, c);
+
+    if (app.cfg.show_xid) {
+        bridge::client_sync_display(b, c.cid);
+        std::io::echo_str(c.instance_id);
+    } else {};
+    if (c.cur_params[core::P_RUN_IN_FULLSCREEN].ival != 0) {
+        toggle_fullscreen(b, [bor]app, idx);
+    } else {};
+    if (c.cur_params[core::P_ZOOM_LEVEL].fval != 1.0) {
+        bridge::view_set_zoom(b, c.cid, c.cur_params[core::P_ZOOM_LEVEL].fval);
+    } else {};
+    update_title(b, [bor]app, idx);
+    return;
+};

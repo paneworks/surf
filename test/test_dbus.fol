@@ -7,10 +7,10 @@ pro[] run_dbus_tests(): int = {
     var s_sig: str = std::strn::from_byte(115);
 
     // Session bus address parsing: unix path, percent-escaping, abstract socket, and multi-entry.
-    var p_norm: str = dbus::parse_bus_address("unix:path=/run/user/1000/bus");
-    var p_esc: str = dbus::parse_bus_address("unix:path=/tmp/my%20bus%2F1,guid=abcd");
-    var p_abs: str = dbus::parse_bus_address("unix:abstract=/tmp/dbus-xyz,guid=1234");
-    var p_multi: str = dbus::parse_bus_address("tcp:host=127.0.0.1;unix:path=/run/user/1000/alt");
+    var p_norm: str = ipc::parse_bus_address("unix:path=/run/user/1000/bus");
+    var p_esc: str = ipc::parse_bus_address("unix:path=/tmp/my%20bus%2F1,guid=abcd");
+    var p_abs: str = ipc::parse_bus_address("unix:abstract=/tmp/dbus-xyz,guid=1234");
+    var p_multi: str = ipc::parse_bus_address("tcp:host=127.0.0.1;unix:path=/run/user/1000/alt");
     bad = bad + expect_true(
         "dbus: parse_bus_address handles unix path, percent-escaping, and abstract sockets",
         p_norm == "/run/user/1000/bus"
@@ -20,31 +20,31 @@ pro[] run_dbus_tests(): int = {
     );
 
     // METHOD_CALL binary wire roundtrip with PATH, INTERFACE, MEMBER, DESTINATION, SIGNATURE.
-    var[mut] b_call: dbus::DbusBuf = dbus::dbus_buf();
+    var[mut] b_call: ipc::DbusBuf = ipc::dbus_buf();
     b_call.string_val("surf-1");
     b_call.string_val("https://suckless.org");
-    var raw_call: vec[u8] = dbus::build_message(
-        dbus::DBUS_MSG_METHOD_CALL,
+    var raw_call: vec[u8] = ipc::build_message(
+        ipc::DBUS_MSG_METHOD_CALL,
         7,
-        dbus::SURF_DBUS_IFACE,
-        dbus::SURF_DBUS_PATH,
-        dbus::SURF_DBUS_IFACE,
+        ipc::SURF_DBUS_IFACE,
+        ipc::SURF_DBUS_PATH,
+        ipc::SURF_DBUS_IFACE,
         "Go",
         "ss",
         [bor]b_call.data,
     );
-    var m_call: dbus::DbusMsg = dbus::parse_message([bor]raw_call, 0);
-    var[mut] r_call: dbus::DbusReader = dbus::dbus_reader(m_call.body);
+    var m_call: ipc::DbusMsg = ipc::parse_message([bor]raw_call, 0);
+    var[mut] r_call: ipc::DbusReader = ipc::dbus_reader(m_call.body);
     var call_a0: str = r_call.read_string();
     var call_a1: str = r_call.read_string();
     bad = bad + expect_true(
         "dbus: build_message METHOD_CALL roundtrips headers and body",
         m_call.ok and m_call.consumed == .len(raw_call)
-        and m_call.msg_type == dbus::DBUS_MSG_METHOD_CALL
+        and m_call.msg_type == ipc::DBUS_MSG_METHOD_CALL
         and m_call.serial == 7
-        and m_call.dest == dbus::SURF_DBUS_IFACE
-        and m_call.path == dbus::SURF_DBUS_PATH
-        and m_call.iface == dbus::SURF_DBUS_IFACE
+        and m_call.dest == ipc::SURF_DBUS_IFACE
+        and m_call.path == ipc::SURF_DBUS_PATH
+        and m_call.iface == ipc::SURF_DBUS_IFACE
         and m_call.member == "Go"
         and m_call.sig == "ss"
         and call_a0 == "surf-1"
@@ -52,29 +52,29 @@ pro[] run_dbus_tests(): int = {
     );
 
     // METHOD_RETURN binary wire roundtrip with string body and string array body.
-    var[mut] b_ret_s: dbus::DbusBuf = dbus::dbus_buf();
+    var[mut] b_ret_s: ipc::DbusBuf = ipc::dbus_buf();
     b_ret_s.string_val("https://example.org/page");
-    var raw_ret_s: vec[u8] = dbus::build_method_return(11, 7, ":1.42", s_sig, [bor]b_ret_s.data);
-    var m_ret_s: dbus::DbusMsg = dbus::parse_message([bor]raw_ret_s, 0);
-    var[mut] r_ret_s: dbus::DbusReader = dbus::dbus_reader(m_ret_s.body);
+    var raw_ret_s: vec[u8] = ipc::build_method_return(11, 7, ":1.42", s_sig, [bor]b_ret_s.data);
+    var m_ret_s: ipc::DbusMsg = ipc::parse_message([bor]raw_ret_s, 0);
+    var[mut] r_ret_s: ipc::DbusReader = ipc::dbus_reader(m_ret_s.body);
     var ret_uri: str = r_ret_s.read_string();
 
     var arr_in: vec[str] = { "surf-1", "surf-2", "main-win" };
-    var[mut] b_ret_a: dbus::DbusBuf = dbus::dbus_buf();
+    var[mut] b_ret_a: ipc::DbusBuf = ipc::dbus_buf();
     b_ret_a.string_array_val([bor]arr_in);
-    var raw_ret_a: vec[u8] = dbus::build_method_return(12, 8, ":1.99", "as", [bor]b_ret_a.data);
-    var m_ret_a: dbus::DbusMsg = dbus::parse_message([bor]raw_ret_a, 0);
-    var[mut] r_ret_a: dbus::DbusReader = dbus::dbus_reader(m_ret_a.body);
+    var raw_ret_a: vec[u8] = ipc::build_method_return(12, 8, ":1.99", "as", [bor]b_ret_a.data);
+    var m_ret_a: ipc::DbusMsg = ipc::parse_message([bor]raw_ret_a, 0);
+    var[mut] r_ret_a: ipc::DbusReader = ipc::dbus_reader(m_ret_a.body);
     var arr_out: vec[str] = r_ret_a.read_string_array();
     bad = bad + expect_true(
         "dbus: build_method_return roundtrips string and string-array bodies",
         m_ret_s.ok and m_ret_s.consumed == .len(raw_ret_s)
-        and m_ret_s.msg_type == dbus::DBUS_MSG_METHOD_RETURN
+        and m_ret_s.msg_type == ipc::DBUS_MSG_METHOD_RETURN
         and m_ret_s.serial == 11 and m_ret_s.reply_serial == 7
         and m_ret_s.dest == ":1.42" and m_ret_s.sig == s_sig
         and ret_uri == "https://example.org/page"
         and m_ret_a.ok and m_ret_a.consumed == .len(raw_ret_a)
-        and m_ret_a.msg_type == dbus::DBUS_MSG_METHOD_RETURN
+        and m_ret_a.msg_type == ipc::DBUS_MSG_METHOD_RETURN
         and m_ret_a.serial == 12 and m_ret_a.reply_serial == 8
         and m_ret_a.dest == ":1.99" and m_ret_a.sig == "as"
         and .len(arr_out) == 3
@@ -82,38 +82,38 @@ pro[] run_dbus_tests(): int = {
     );
 
     // ERROR and SIGNAL (URIChanged) binary wire roundtrips.
-    var raw_err: vec[u8] = dbus::build_error(20, 9, ":1.55", "org.suckless.surf.Error.NotFound", "Instance not found");
-    var m_err: dbus::DbusMsg = dbus::parse_message([bor]raw_err, 0);
-    var[mut] r_err: dbus::DbusReader = dbus::dbus_reader(m_err.body);
+    var raw_err: vec[u8] = ipc::build_error(20, 9, ":1.55", "org.suckless.surf.Error.NotFound", "Instance not found");
+    var m_err: ipc::DbusMsg = ipc::parse_message([bor]raw_err, 0);
+    var[mut] r_err: ipc::DbusReader = ipc::dbus_reader(m_err.body);
     var err_text: str = r_err.read_string();
 
-    var[mut] b_sig: dbus::DbusBuf = dbus::dbus_buf();
+    var[mut] b_sig: ipc::DbusBuf = ipc::dbus_buf();
     b_sig.string_val("surf-42");
     b_sig.string_val("https://fol-lang.dev");
-    var raw_sig: vec[u8] = dbus::build_signal(21, dbus::SURF_DBUS_PATH, dbus::SURF_DBUS_IFACE, "URIChanged", "ss", [bor]b_sig.data);
-    var m_sig: dbus::DbusMsg = dbus::parse_message([bor]raw_sig, 0);
-    var[mut] r_sig: dbus::DbusReader = dbus::dbus_reader(m_sig.body);
+    var raw_sig: vec[u8] = ipc::build_signal(21, ipc::SURF_DBUS_PATH, ipc::SURF_DBUS_IFACE, "URIChanged", "ss", [bor]b_sig.data);
+    var m_sig: ipc::DbusMsg = ipc::parse_message([bor]raw_sig, 0);
+    var[mut] r_sig: ipc::DbusReader = ipc::dbus_reader(m_sig.body);
     var sig_a0: str = r_sig.read_string();
     var sig_a1: str = r_sig.read_string();
     bad = bad + expect_true(
         "dbus: build_error and build_signal (URIChanged) roundtrip cleanly",
         m_err.ok and m_err.consumed == .len(raw_err)
-        and m_err.msg_type == dbus::DBUS_MSG_ERROR
+        and m_err.msg_type == ipc::DBUS_MSG_ERROR
         and m_err.serial == 20 and m_err.reply_serial == 9
         and m_err.dest == ":1.55" and m_err.sig == s_sig
         and err_text == "Instance not found"
         and m_sig.ok and m_sig.consumed == .len(raw_sig)
-        and m_sig.msg_type == dbus::DBUS_MSG_SIGNAL
+        and m_sig.msg_type == ipc::DBUS_MSG_SIGNAL
         and m_sig.serial == 21
-        and m_sig.path == dbus::SURF_DBUS_PATH
-        and m_sig.iface == dbus::SURF_DBUS_IFACE
+        and m_sig.path == ipc::SURF_DBUS_PATH
+        and m_sig.iface == ipc::SURF_DBUS_IFACE
         and m_sig.member == "URIChanged"
         and m_sig.sig == "ss"
         and sig_a0 == "surf-42" and sig_a1 == "https://fol-lang.dev"
     );
 
     // Introspection XML advertises org.suckless.surf methods and signals.
-    var xml: str = dbus::surf_introspect_xml();
+    var xml: str = ipc::surf_introspect_xml();
     bad = bad + expect_true(
         "dbus: surf_introspect_xml contains interface, methods, and URIChanged signal",
         std::strn::contains(xml, "org.suckless.surf")
