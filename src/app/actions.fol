@@ -85,6 +85,7 @@ pro[exp] update_title(b[bor]: bridge::Bridge, app[bor]: App, idx: int): non = {
         c.overtitle,
     );
     bridge::client_set_title(b, c.cid, formatted);
+    update_status_pill(b, app, idx);
     return;
 };
 
@@ -705,6 +706,9 @@ pro[exp] dispatch_key_bind(b[bor]: bridge::Bridge, app[mut, bor]: App, idx: int,
     if (act == binds::ACT_TOGGLE_PARAM) { toggle_param(b, app, idx, kb.arg_i); return; } else {};
     if (act == binds::ACT_SHOW_XID) { show_instance_id([bor]app, idx); return; } else {};
     if (act == binds::ACT_SPAWN) { spawn_shell_cmd(app, kb.arg_s); return; } else {};
+    if (act == binds::ACT_OMNIBAR_OPEN) { open_omnibar(b, app, idx, 0); return; } else {};
+    if (act == binds::ACT_FINDBAR_OPEN) { open_omnibar(b, app, idx, 1); return; } else {};
+    if (act == binds::ACT_CYCLE_UI_THEME) { cycle_ui_theme(b, app, idx); return; } else {};
     return;
 };
 
