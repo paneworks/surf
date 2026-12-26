@@ -1,0 +1,71 @@
+// Surf browser entrypoint: CLI parsing, subcommand routing, and browser launch.
+
+use std: pkg = {"std"};
+use app: loc = {"app"};
+use cli: loc = {"cli"};
+use config: loc = {"config"};
+
+pro resolve_validate_path(sub_args[bor]: vec[str]): str = {
+    var[mut] path: str = config::default_config_path();
+    var n: int = .len(sub_args);
+    var[mut] i: int = 0;
+    loop (i < n) {
+        var a: str = sub_args[i];
+        if ((a == "-c" or a == "--config") and i + 1 < n) {
+            path = sub_args[i + 1];
+            i = i + 2;
+        } else {
+            if (std::strn::starts_with(a, "--config=")) {
+                path = std::strn::sub(a, 9, .len(a) - 9);
+            } else {
+                if (.len(a) > 0 and std::strn::byte_at(a, 0) != 45) {
+                    path = a;
+                } else {};
+            };
+            i = i + 1;
+        };
+    };
+    return path;
+};
+
+pro[] main(): int = {
+    var nl: str = .byte_to_str(10);
+    var count: int = std::os::arg_count();
+    var[mut] args: vec[str] = {};
+    var[mut] i: int = 0;
+    loop (i < count) {
+        args.push(std::os::arg(i));
+        i = i + 1;
+    };
+
+    var cli_res: cli::CliResult = cli::parse_cli_args([bor]args);
+    if (not cli_res.ok) {
+        std::io::write_err("surf: " + cli_res.err + nl);
+        std::io::write_err(cli::usage_text() + nl);
+        return 2;
+    } else {};
+
+    if (cli_res.want_help) {
+        std::io::echo_str(cli::help_text());
+        return 0;
+    } else {};
+
+    if (cli_res.want_version) {
+        std::io::echo_str(cli::version_text());
+        return 0;
+    } else {};
+
+    if (.len(cli_res.subcommand) > 0) {
+        if (cli_res.subcommand == "+validate-config") {
+            var vpath: str = resolve_validate_path([bor]cli_res.sub_args);
+            return config::validate_config_file(vpath);
+        } else {};
+        return cli::run_subcommand(cli_res.subcommand, [bor]cli_res.sub_args);
+    } else {};
+
+    if (cli_res.warn_embed) {
+        std::io::write_err("Warning: Embedding (-e) is deprecated in Wayland mode" + nl);
+    } else {};
+
+    return app::run_browser(cli_res);
+};
