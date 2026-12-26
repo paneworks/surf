@@ -11,9 +11,11 @@
 #include <string.h>
 
 #include <gdk/gdk.h>
+#include <gdk/gdkkeysyms.h>
 #include <gcr/gcr.h>
 #include <glib.h>
 #include <gtk/gtk.h>
+#include <pango/pango.h>
 #include <webkit2/webkit2.h>
 
 #ifdef GDK_WINDOWING_WAYLAND
@@ -25,7 +27,7 @@
 
 #define SURF_EV_CAP      256
 #define SURF_MAX_EXT_FDS 62
-#define SURF_CLEANMASK(m) ((m) & (GDK_CONTROL_MASK | GDK_SHIFT_MASK))
+#define SURF_CLEANMASK(m) ((m) & (GDK_CONTROL_MASK | GDK_SHIFT_MASK | GDK_MOD1_MASK))
 
 typedef struct EventSlot {
     SurfEvent ev;
@@ -52,6 +54,19 @@ typedef struct ClientSlot {
     SurfRuntime        *rt;
     WebKitWebView      *view;
     GtkWidget          *win;
+    GtkWidget          *overlay;
+    GtkWidget          *progress_bar;
+    GtkWidget          *status_pill;
+    GtkWidget          *omni_backdrop;
+    GtkWidget          *omni_box;
+    GtkWidget          *omni_badge;
+    GtkWidget          *omni_hint;
+    GtkWidget          *omni_entry;
+    GtkWidget          *omni_scroll;
+    GtkWidget          *omni_list;
+    uint32_t            omni_open;
+    uint32_t            omni_mode;
+    uint32_t            omni_suppress_change;
     WebKitWebContext   *context;
     WebKitHitTestResult *mousepos;
     GTlsCertificate    *cert;
@@ -99,6 +114,8 @@ struct SurfRuntime {
     int            g_fds_cap;
     struct pollfd *p_fds;
     int            p_fds_cap;
+
+    GtkCssProvider *css_provider;
 };
 
 /* Event ring buffer helpers */
@@ -552,12 +569,215 @@ on_download_started(WebKitWebContext *wc, WebKitDownload *d, gpointer data)
 }
 
 static void
+omnibar_close_local(ClientSlot *slot)
+{
+    if (!slot)
+        return;
+    slot->omni_open = 0u;
+    if (slot->omni_backdrop)
+        gtk_widget_hide(slot->omni_backdrop);
+    if (slot->view)
+        gtk_widget_grab_focus(GTK_WIDGET(slot->view));
+}
+
+static void
+omnibar_move_selection(ClientSlot *slot, int delta)
+{
+    GList *rows;
+    guint n;
+    GtkListBoxRow *sel;
+    GtkListBoxRow *target;
+    int cur;
+    int next;
+
+    if (!slot || !slot->omni_list)
+        return;
+    rows = gtk_container_get_children(GTK_CONTAINER(slot->omni_list));
+    n = g_list_length(rows);
+    g_list_free(rows);
+    if (n == 0)
+        return;
+
+    sel = gtk_list_box_get_selected_row(GTK_LIST_BOX(slot->omni_list));
+    cur = sel ? gtk_list_box_row_get_index(sel) : -1;
+    if (cur < 0)
+        next = (delta > 0) ? 0 : (int)n - 1;
+    else
+        next = (cur + delta + (int)n) % (int)n;
+
+    target = gtk_list_box_get_row_at_index(GTK_LIST_BOX(slot->omni_list), next);
+    if (!target)
+        return;
+
+    gtk_list_box_select_row(GTK_LIST_BOX(slot->omni_list), target);
+    if (slot->omni_scroll) {
+        GtkAdjustment *vadj = gtk_scrolled_window_get_vadjustment(
+            GTK_SCROLLED_WINDOW(slot->omni_scroll));
+        GtkAllocation alloc;
+        if (vadj) {
+            double val = gtk_adjustment_get_value(vadj);
+            double page = gtk_adjustment_get_page_size(vadj);
+            gtk_widget_get_allocation(GTK_WIDGET(target), &alloc);
+            if (alloc.y < val)
+                gtk_adjustment_set_value(vadj, (double)alloc.y);
+            else if (alloc.y + alloc.height > val + page)
+                gtk_adjustment_set_value(vadj, (double)(alloc.y + alloc.height) - page);
+        }
+    }
+}
+
+static gboolean
+on_omni_backdrop_press(GtkWidget *w, GdkEventButton *e, gpointer data)
+{
+    ClientSlot *slot = (ClientSlot *)data;
+    SurfEvent ev;
+
+    if (!slot || !slot->omni_open)
+        return FALSE;
+    if (e->window != gtk_widget_get_window(w))
+        return FALSE;
+    if (slot->omni_box) {
+        GtkAllocation alloc;
+        gint bx = 0;
+        gint by = 0;
+        gtk_widget_get_allocation(slot->omni_box, &alloc);
+        if (gtk_widget_translate_coordinates(slot->omni_box, w, 0, 0, &bx, &by)) {
+            if (e->x >= bx && e->x < bx + alloc.width &&
+                e->y >= by && e->y < by + alloc.height)
+                return TRUE;
+        }
+    }
+
+    omnibar_close_local(slot);
+    memset(&ev, 0, sizeof(ev));
+    ev.kind = SURF_EV_OMNIBAR_CANCEL;
+    ev.code = slot->omni_mode;
+    ev.client_id = slot->id;
+    rt_push_event(slot->rt, &ev, NULL, NULL);
+    return TRUE;
+}
+
+static gboolean
+on_omni_entry_key(GtkWidget *w, GdkEventKey *e, gpointer data)
+{
+    ClientSlot *slot = (ClientSlot *)data;
+    uint32_t kv;
+    uint32_t kvl;
+    uint32_t mods;
+    SurfEvent ev;
+    (void)w;
+
+    if (!slot || !slot->omni_open)
+        return FALSE;
+
+    kv = e->keyval;
+    kvl = gdk_keyval_to_lower(kv);
+    mods = SURF_CLEANMASK(e->state);
+
+    if (kv == GDK_KEY_Escape) {
+        omnibar_close_local(slot);
+        memset(&ev, 0, sizeof(ev));
+        ev.kind = SURF_EV_OMNIBAR_CANCEL;
+        ev.code = slot->omni_mode;
+        ev.client_id = slot->id;
+        rt_push_event(slot->rt, &ev, NULL, NULL);
+        return TRUE;
+    }
+
+    if (kv == GDK_KEY_Down ||
+        (kv == GDK_KEY_Tab && !(mods & GDK_SHIFT_MASK)) ||
+        (mods == GDK_CONTROL_MASK && (kvl == GDK_KEY_j || kvl == GDK_KEY_n))) {
+        omnibar_move_selection(slot, 1);
+        return TRUE;
+    }
+
+    if (kv == GDK_KEY_Up ||
+        kv == GDK_KEY_ISO_Left_Tab ||
+        (kv == GDK_KEY_Tab && (mods & GDK_SHIFT_MASK)) ||
+        (mods == GDK_CONTROL_MASK && (kvl == GDK_KEY_k || kvl == GDK_KEY_p))) {
+        omnibar_move_selection(slot, -1);
+        return TRUE;
+    }
+
+    if (kv == GDK_KEY_Return || kv == GDK_KEY_KP_Enter) {
+        GtkListBoxRow *sel = slot->omni_list
+                             ? gtk_list_box_get_selected_row(GTK_LIST_BOX(slot->omni_list))
+                             : NULL;
+        const char *txt = gtk_entry_get_text(GTK_ENTRY(slot->omni_entry));
+        memset(&ev, 0, sizeof(ev));
+        ev.kind = SURF_EV_OMNIBAR_SUBMIT;
+        ev.code = slot->omni_mode;
+        ev.ival = sel ? (int32_t)gtk_list_box_row_get_index(sel) : -1;
+        ev.client_id = slot->id;
+        rt_push_event(slot->rt, &ev, txt ? txt : "", NULL);
+        return TRUE;
+    }
+
+    if (mods == GDK_CONTROL_MASK && kvl == GDK_KEY_l) {
+        gtk_editable_select_region(GTK_EDITABLE(slot->omni_entry), 0, -1);
+        return TRUE;
+    }
+
+    return FALSE;
+}
+
+static void
+on_omni_entry_changed(GtkEditable *editable, gpointer data)
+{
+    ClientSlot *slot = (ClientSlot *)data;
+    const char *txt;
+    SurfEvent ev;
+    (void)editable;
+
+    if (!slot || slot->omni_suppress_change || !slot->omni_open || !slot->omni_entry)
+        return;
+
+    txt = gtk_entry_get_text(GTK_ENTRY(slot->omni_entry));
+    memset(&ev, 0, sizeof(ev));
+    ev.kind = SURF_EV_OMNIBAR_CHANGED;
+    ev.code = slot->omni_mode;
+    ev.client_id = slot->id;
+    rt_push_event(slot->rt, &ev, txt ? txt : "", NULL);
+}
+
+static void
+on_omni_row_activated(GtkListBox *box, GtkListBoxRow *row, gpointer data)
+{
+    ClientSlot *slot = (ClientSlot *)data;
+    const char *txt;
+    SurfEvent ev;
+    (void)box;
+
+    if (!slot || !slot->omni_open)
+        return;
+
+    txt = slot->omni_entry ? gtk_entry_get_text(GTK_ENTRY(slot->omni_entry)) : "";
+    memset(&ev, 0, sizeof(ev));
+    ev.kind = SURF_EV_OMNIBAR_SUBMIT;
+    ev.code = slot->omni_mode;
+    ev.ival = row ? (int32_t)gtk_list_box_row_get_index(row) : -1;
+    ev.client_id = slot->id;
+    rt_push_event(slot->rt, &ev, txt ? txt : "", NULL);
+}
+
+static void
 on_destroy_win(GtkWidget *w, gpointer data)
 {
     ClientSlot *slot = (ClientSlot *)data;
     SurfEvent ev;
     (void)w;
     slot->win = NULL;
+    slot->overlay = NULL;
+    slot->progress_bar = NULL;
+    slot->status_pill = NULL;
+    slot->omni_backdrop = NULL;
+    slot->omni_box = NULL;
+    slot->omni_badge = NULL;
+    slot->omni_hint = NULL;
+    slot->omni_entry = NULL;
+    slot->omni_scroll = NULL;
+    slot->omni_list = NULL;
+    slot->omni_open = 0u;
     memset(&ev, 0, sizeof(ev));
     ev.kind = SURF_EV_DESTROY_WIN;
     ev.client_id = slot->id;
@@ -586,6 +806,19 @@ on_win_event(GtkWidget *w, GdkEvent *e, gpointer data)
         rt_push_event(rt, &ev, NULL, NULL);
         break;
     case GDK_KEY_PRESS:
+        if (slot->omni_open) {
+            if (e->key.keyval == GDK_KEY_Escape &&
+                (!slot->omni_entry || !gtk_widget_has_focus(slot->omni_entry))) {
+                omnibar_close_local(slot);
+                memset(&ev, 0, sizeof(ev));
+                ev.kind = SURF_EV_OMNIBAR_CANCEL;
+                ev.code = slot->omni_mode;
+                ev.client_id = slot->id;
+                rt_push_event(rt, &ev, NULL, NULL);
+                return TRUE;
+            }
+            return FALSE;
+        }
         if (!rt->kiosk_mode) {
             uint32_t kv = gdk_keyval_to_lower(e->key.keyval);
             uint32_t mods = SURF_CLEANMASK(e->key.state);
@@ -660,11 +893,28 @@ free_client_slot(ClientSlot *slot)
         return;
     if (slot->context)
         g_signal_handlers_disconnect_by_data(slot->context, slot);
+    if (slot->omni_entry)
+        g_signal_handlers_disconnect_by_data(slot->omni_entry, slot);
+    if (slot->omni_list)
+        g_signal_handlers_disconnect_by_data(slot->omni_list, slot);
+    if (slot->omni_backdrop)
+        g_signal_handlers_disconnect_by_data(slot->omni_backdrop, slot);
     if (slot->win) {
         g_signal_handlers_disconnect_by_data(slot->win, slot);
         gtk_widget_destroy(slot->win);
         slot->win = NULL;
     }
+    slot->overlay = NULL;
+    slot->progress_bar = NULL;
+    slot->status_pill = NULL;
+    slot->omni_backdrop = NULL;
+    slot->omni_box = NULL;
+    slot->omni_badge = NULL;
+    slot->omni_hint = NULL;
+    slot->omni_entry = NULL;
+    slot->omni_scroll = NULL;
+    slot->omni_list = NULL;
+    slot->omni_open = 0u;
     if (slot->view) {
         g_signal_handlers_disconnect_by_data(slot->view, slot);
         webkit_web_view_stop_loading(slot->view);
@@ -757,6 +1007,14 @@ impl_surf_rt_free(SurfRuntime *rt)
     g_array_free(rt->btn_binds, TRUE);
     g_free(rt->g_fds);
     g_free(rt->p_fds);
+    if (rt->css_provider) {
+        GdkScreen *screen = gdk_screen_get_default();
+        if (screen) {
+            gtk_style_context_remove_provider_for_screen(
+                screen, GTK_STYLE_PROVIDER(rt->css_provider));
+        }
+        g_clear_object(&rt->css_provider);
+    }
     g_free(rt);
 }
 
@@ -1002,6 +1260,17 @@ impl_surf_client_show_window(SurfRuntime *rt, uint64_t cid,
 {
     ClientSlot *slot = rt_find_client(rt, cid);
     GtkWidget *win;
+    GtkWidget *overlay;
+    GtkWidget *progress_bar;
+    GtkWidget *status_pill;
+    GtkWidget *omni_backdrop;
+    GtkWidget *omni_box;
+    GtkWidget *omni_header;
+    GtkWidget *omni_badge;
+    GtkWidget *omni_hint;
+    GtkWidget *omni_entry;
+    GtkWidget *omni_scroll;
+    GtkWidget *omni_list;
     GdkWindow *gwin;
 
     if (!slot || !slot->view || slot->win)
@@ -1021,8 +1290,110 @@ impl_surf_client_show_window(SurfRuntime *rt, uint64_t cid,
     g_signal_connect(G_OBJECT(win), "leave-notify-event", G_CALLBACK(on_win_event), slot);
     g_signal_connect(G_OBJECT(win), "window-state-event", G_CALLBACK(on_win_event), slot);
 
+    overlay = gtk_overlay_new();
+    gtk_container_add(GTK_CONTAINER(win), overlay);
+    gtk_container_add(GTK_CONTAINER(overlay), GTK_WIDGET(slot->view));
+
+    progress_bar = gtk_progress_bar_new();
+    gtk_style_context_add_class(gtk_widget_get_style_context(progress_bar), "surf-progress");
+    gtk_widget_set_valign(progress_bar, GTK_ALIGN_START);
+    gtk_widget_set_halign(progress_bar, GTK_ALIGN_FILL);
+    gtk_widget_set_hexpand(progress_bar, TRUE);
+    gtk_widget_set_size_request(progress_bar, -1, 2);
+    gtk_widget_set_no_show_all(progress_bar, TRUE);
+    gtk_overlay_add_overlay(GTK_OVERLAY(overlay), progress_bar);
+    gtk_overlay_set_overlay_pass_through(GTK_OVERLAY(overlay), progress_bar, TRUE);
+
+    status_pill = gtk_label_new("");
+    gtk_style_context_add_class(gtk_widget_get_style_context(status_pill), "surf-status-pill");
+    gtk_widget_set_halign(status_pill, GTK_ALIGN_START);
+    gtk_widget_set_valign(status_pill, GTK_ALIGN_END);
+    gtk_label_set_ellipsize(GTK_LABEL(status_pill), PANGO_ELLIPSIZE_MIDDLE);
+    gtk_label_set_max_width_chars(GTK_LABEL(status_pill), 80);
+    gtk_label_set_single_line_mode(GTK_LABEL(status_pill), TRUE);
+    gtk_widget_set_no_show_all(status_pill, TRUE);
+    gtk_overlay_add_overlay(GTK_OVERLAY(overlay), status_pill);
+    gtk_overlay_set_overlay_pass_through(GTK_OVERLAY(overlay), status_pill, TRUE);
+
+    omni_backdrop = gtk_event_box_new();
+    gtk_style_context_add_class(gtk_widget_get_style_context(omni_backdrop), "surf-backdrop");
+    gtk_widget_set_halign(omni_backdrop, GTK_ALIGN_FILL);
+    gtk_widget_set_valign(omni_backdrop, GTK_ALIGN_FILL);
+    gtk_widget_add_events(omni_backdrop, GDK_BUTTON_PRESS_MASK);
+    gtk_widget_set_no_show_all(omni_backdrop, TRUE);
+    g_signal_connect(G_OBJECT(omni_backdrop), "button-press-event",
+                     G_CALLBACK(on_omni_backdrop_press), slot);
+
+    omni_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_style_context_add_class(gtk_widget_get_style_context(omni_box), "surf-omnibar");
+    gtk_widget_set_valign(omni_box, GTK_ALIGN_START);
+    gtk_widget_set_halign(omni_box, GTK_ALIGN_CENTER);
+    gtk_widget_set_margin_top(omni_box, 56);
+    gtk_widget_set_size_request(omni_box, 720, -1);
+    gtk_container_add(GTK_CONTAINER(omni_backdrop), omni_box);
+
+    omni_header = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_style_context_add_class(gtk_widget_get_style_context(omni_header), "surf-omnibar-header");
+
+    omni_badge = gtk_label_new("");
+    gtk_style_context_add_class(gtk_widget_get_style_context(omni_badge), "surf-omnibar-badge");
+    gtk_box_pack_start(GTK_BOX(omni_header), omni_badge, FALSE, FALSE, 0);
+
+    omni_hint = gtk_label_new("");
+    gtk_style_context_add_class(gtk_widget_get_style_context(omni_hint), "surf-omnibar-hint");
+    gtk_widget_set_hexpand(omni_hint, TRUE);
+    gtk_label_set_xalign(GTK_LABEL(omni_hint), 1.0f);
+    gtk_box_pack_end(GTK_BOX(omni_header), omni_hint, TRUE, TRUE, 0);
+    gtk_box_pack_start(GTK_BOX(omni_box), omni_header, FALSE, FALSE, 0);
+
+    omni_entry = gtk_entry_new();
+    gtk_style_context_add_class(gtk_widget_get_style_context(omni_entry), "surf-omnibar-entry");
+    gtk_entry_set_has_frame(GTK_ENTRY(omni_entry), FALSE);
+    gtk_entry_set_placeholder_text(
+        GTK_ENTRY(omni_entry),
+        "Enter URL, ?bang query, or search history & bookmarks...");
+    g_signal_connect(G_OBJECT(omni_entry), "key-press-event",
+                     G_CALLBACK(on_omni_entry_key), slot);
+    g_signal_connect(G_OBJECT(omni_entry), "changed",
+                     G_CALLBACK(on_omni_entry_changed), slot);
+    gtk_box_pack_start(GTK_BOX(omni_box), omni_entry, FALSE, FALSE, 0);
+
+    omni_scroll = gtk_scrolled_window_new(NULL, NULL);
+    gtk_style_context_add_class(gtk_widget_get_style_context(omni_scroll), "surf-omnibar-scroll");
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(omni_scroll),
+                                   GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(omni_scroll), TRUE);
+    gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(omni_scroll), 420);
+    gtk_widget_set_no_show_all(omni_scroll, TRUE);
+
+    omni_list = gtk_list_box_new();
+    gtk_style_context_add_class(gtk_widget_get_style_context(omni_list), "surf-omnibar-list");
+    gtk_list_box_set_selection_mode(GTK_LIST_BOX(omni_list), GTK_SELECTION_SINGLE);
+    gtk_list_box_set_activate_on_single_click(GTK_LIST_BOX(omni_list), TRUE);
+    g_signal_connect(G_OBJECT(omni_list), "row-activated",
+                     G_CALLBACK(on_omni_row_activated), slot);
+    gtk_container_add(GTK_CONTAINER(omni_scroll), omni_list);
+    gtk_widget_show(omni_list);
+    gtk_box_pack_start(GTK_BOX(omni_box), omni_scroll, FALSE, FALSE, 0);
+
+    gtk_widget_show_all(omni_box);
+    gtk_overlay_add_overlay(GTK_OVERLAY(overlay), omni_backdrop);
+
     slot->win = win;
-    gtk_container_add(GTK_CONTAINER(win), GTK_WIDGET(slot->view));
+    slot->overlay = overlay;
+    slot->progress_bar = progress_bar;
+    slot->status_pill = status_pill;
+    slot->omni_backdrop = omni_backdrop;
+    slot->omni_box = omni_box;
+    slot->omni_badge = omni_badge;
+    slot->omni_hint = omni_hint;
+    slot->omni_entry = omni_entry;
+    slot->omni_scroll = omni_scroll;
+    slot->omni_list = omni_list;
+    slot->omni_open = 0u;
+    slot->omni_mode = 0u;
+    slot->omni_suppress_change = 0u;
+
     gtk_widget_show_all(win);
     gtk_widget_grab_focus(GTK_WIDGET(slot->view));
 
@@ -1629,6 +2000,186 @@ impl_surf_permission_respond(SurfRuntime *rt, uint64_t perm_id, uint32_t allow)
     }
 }
 
+/* Overlay UI, omnibar, and styling */
+
+static void
+impl_surf_ui_apply_css(SurfRuntime *rt, const char *css)
+{
+    GdkScreen *screen;
+    if (!rt)
+        return;
+    screen = gdk_screen_get_default();
+    if (!screen)
+        return;
+
+    if (rt->css_provider) {
+        gtk_style_context_remove_provider_for_screen(
+            screen, GTK_STYLE_PROVIDER(rt->css_provider));
+        g_clear_object(&rt->css_provider);
+    }
+    if (css && css[0]) {
+        rt->css_provider = gtk_css_provider_new();
+        gtk_css_provider_load_from_data(rt->css_provider, css, -1, NULL);
+        gtk_style_context_add_provider_for_screen(
+            screen, GTK_STYLE_PROVIDER(rt->css_provider),
+            GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+    }
+}
+
+static void
+impl_surf_ui_set_progress(SurfRuntime *rt, uint64_t cid, int32_t pct)
+{
+    ClientSlot *slot = rt_find_client(rt, cid);
+    if (!slot || !slot->progress_bar)
+        return;
+    if (pct > 0 && pct < 100) {
+        gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(slot->progress_bar),
+                                      (double)pct / 100.0);
+        gtk_widget_show(slot->progress_bar);
+    } else {
+        gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(slot->progress_bar), 0.0);
+        gtk_widget_hide(slot->progress_bar);
+    }
+}
+
+static void
+impl_surf_ui_set_status(SurfRuntime *rt, uint64_t cid, const char *text, uint32_t visible)
+{
+    ClientSlot *slot = rt_find_client(rt, cid);
+    if (!slot || !slot->status_pill)
+        return;
+    gtk_label_set_text(GTK_LABEL(slot->status_pill), text ? text : "");
+    if (visible && text && text[0])
+        gtk_widget_show(slot->status_pill);
+    else
+        gtk_widget_hide(slot->status_pill);
+}
+
+static void
+impl_surf_ui_omnibar_open(SurfRuntime *rt, uint64_t cid, const char *initial_text,
+                          const char *badge_text, const char *hint_text, uint32_t mode)
+{
+    ClientSlot *slot = rt_find_client(rt, cid);
+    if (!slot || !slot->omni_backdrop || !slot->omni_entry)
+        return;
+
+    slot->omni_mode = mode;
+    slot->omni_open = 1u;
+
+    if (slot->omni_badge) {
+        gtk_label_set_text(GTK_LABEL(slot->omni_badge), badge_text ? badge_text : "");
+        if (badge_text && badge_text[0])
+            gtk_widget_show(slot->omni_badge);
+        else
+            gtk_widget_hide(slot->omni_badge);
+    }
+    if (slot->omni_hint)
+        gtk_label_set_text(GTK_LABEL(slot->omni_hint), hint_text ? hint_text : "");
+
+    gtk_entry_set_placeholder_text(
+        GTK_ENTRY(slot->omni_entry),
+        mode == 1u ? "Find in page..."
+                   : "Enter URL, ?bang query, or search history & bookmarks...");
+
+    slot->omni_suppress_change = 1u;
+    gtk_entry_set_text(GTK_ENTRY(slot->omni_entry), initial_text ? initial_text : "");
+    slot->omni_suppress_change = 0u;
+
+    gtk_widget_show(slot->omni_backdrop);
+    gtk_widget_grab_focus(slot->omni_entry);
+    gtk_editable_select_region(GTK_EDITABLE(slot->omni_entry), 0, -1);
+}
+
+static void
+impl_surf_ui_omnibar_close(SurfRuntime *rt, uint64_t cid)
+{
+    ClientSlot *slot = rt_find_client(rt, cid);
+    omnibar_close_local(slot);
+}
+
+static void
+impl_surf_ui_omnibar_clear_items(SurfRuntime *rt, uint64_t cid)
+{
+    ClientSlot *slot = rt_find_client(rt, cid);
+    GList *children;
+    GList *iter;
+    if (!slot || !slot->omni_list)
+        return;
+
+    children = gtk_container_get_children(GTK_CONTAINER(slot->omni_list));
+    for (iter = children; iter != NULL; iter = iter->next)
+        gtk_widget_destroy(GTK_WIDGET(iter->data));
+    g_list_free(children);
+
+    if (slot->omni_scroll)
+        gtk_widget_hide(slot->omni_scroll);
+}
+
+static void
+impl_surf_ui_omnibar_add_item(SurfRuntime *rt, uint64_t cid, const char *tag,
+                              const char *title, const char *subtitle)
+{
+    ClientSlot *slot = rt_find_client(rt, cid);
+    gboolean is_first;
+    GtkWidget *row;
+    GtkWidget *hbox;
+    GtkWidget *vbox;
+    GtkWidget *title_lbl;
+
+    if (!slot || !slot->omni_list)
+        return;
+
+    is_first = (gtk_list_box_get_row_at_index(GTK_LIST_BOX(slot->omni_list), 0) == NULL);
+
+    row = gtk_list_box_row_new();
+    gtk_style_context_add_class(gtk_widget_get_style_context(row), "surf-omnibar-row");
+
+    hbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+    gtk_container_add(GTK_CONTAINER(row), hbox);
+
+    if (tag && tag[0]) {
+        GtkWidget *tag_lbl = gtk_label_new(tag);
+        gtk_style_context_add_class(gtk_widget_get_style_context(tag_lbl), "surf-row-tag");
+        gtk_widget_set_valign(tag_lbl, GTK_ALIGN_CENTER);
+        gtk_label_set_width_chars(GTK_LABEL(tag_lbl), 5);
+        gtk_box_pack_start(GTK_BOX(hbox), tag_lbl, FALSE, FALSE, 0);
+    }
+
+    vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+    gtk_widget_set_hexpand(vbox, TRUE);
+
+    title_lbl = gtk_label_new(title ? title : "");
+    gtk_style_context_add_class(gtk_widget_get_style_context(title_lbl), "surf-row-title");
+    gtk_label_set_xalign(GTK_LABEL(title_lbl), 0.0f);
+    gtk_label_set_ellipsize(GTK_LABEL(title_lbl), PANGO_ELLIPSIZE_END);
+    gtk_label_set_single_line_mode(GTK_LABEL(title_lbl), TRUE);
+    gtk_box_pack_start(GTK_BOX(vbox), title_lbl, FALSE, FALSE, 0);
+
+    if (subtitle && subtitle[0]) {
+        GtkWidget *sub_lbl = gtk_label_new(subtitle);
+        gtk_style_context_add_class(gtk_widget_get_style_context(sub_lbl), "surf-row-sub");
+        gtk_label_set_xalign(GTK_LABEL(sub_lbl), 0.0f);
+        gtk_label_set_ellipsize(GTK_LABEL(sub_lbl), PANGO_ELLIPSIZE_END);
+        gtk_label_set_single_line_mode(GTK_LABEL(sub_lbl), TRUE);
+        gtk_box_pack_start(GTK_BOX(vbox), sub_lbl, FALSE, FALSE, 0);
+    }
+
+    gtk_box_pack_start(GTK_BOX(hbox), vbox, TRUE, TRUE, 0);
+    gtk_container_add(GTK_CONTAINER(slot->omni_list), row);
+    gtk_widget_show_all(row);
+    if (slot->omni_scroll)
+        gtk_widget_show(slot->omni_scroll);
+    if (is_first)
+        gtk_list_box_select_row(GTK_LIST_BOX(slot->omni_list), GTK_LIST_BOX_ROW(row));
+}
+
+static uint32_t
+impl_surf_ui_omnibar_is_open(SurfRuntime *rt, uint64_t cid)
+{
+    ClientSlot *slot = rt_find_client(rt, cid);
+    return (slot && slot->omni_open) ? 1u : 0u;
+}
+
 static const SurfBridgeVtable k_surf_vtable = {
     .surf_rt_new                   = impl_surf_rt_new,
     .surf_rt_free                  = impl_surf_rt_free,
@@ -1685,6 +2236,14 @@ static const SurfBridgeVtable k_surf_vtable = {
     .surf_clipboard_request        = impl_surf_clipboard_request,
     .surf_policy_respond           = impl_surf_policy_respond,
     .surf_permission_respond       = impl_surf_permission_respond,
+    .surf_ui_apply_css             = impl_surf_ui_apply_css,
+    .surf_ui_set_progress          = impl_surf_ui_set_progress,
+    .surf_ui_set_status            = impl_surf_ui_set_status,
+    .surf_ui_omnibar_open          = impl_surf_ui_omnibar_open,
+    .surf_ui_omnibar_close         = impl_surf_ui_omnibar_close,
+    .surf_ui_omnibar_clear_items   = impl_surf_ui_omnibar_clear_items,
+    .surf_ui_omnibar_add_item      = impl_surf_ui_omnibar_add_item,
+    .surf_ui_omnibar_is_open       = impl_surf_ui_omnibar_is_open,
 };
 
 const SurfBridgeVtable *
