@@ -41,6 +41,20 @@ typ[exp] App: rec = {
     sig_fd: int,
     ino_fd: int,
     running: bol,
+    theme_cfg: theme::ThemeConfig,
+    prefer_light: bol,
+    engines: vec[sources::SearchEngine],
+    default_engine: str,
+    zen_history_enabled: bol,
+    history_path: str,
+    surf_history: vec[sources::SourceItem],
+    mozilla_places: vec[sources::SourceItem],
+    mozilla_loaded_at_ms: int,
+    custom_sources: vec[sources::SourceDef],
+    lua_session: config::LuaSession,
+    omni_cid: int,
+    omni_mode: int,
+    omni_items: vec[sources::SourceItem],
 };
 
 // Read the current process PID from /proc/self/status.
