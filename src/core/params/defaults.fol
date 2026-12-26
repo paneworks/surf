@@ -1,0 +1,71 @@
+// Default surf configuration matching config.def.h.
+
+fun[exp] default_config(): Config = {
+    var[mut] ps: vec[ParamEntry] = empty_params();
+    ps = param_set_str(ps, P_COOKIE_POLICIES, "@Aa", PRIO_DEFAULT);
+    ps = param_set_str(ps, P_DEFAULT_CHARSET, "UTF-8", PRIO_DEFAULT);
+    ps = param_set_int(ps, P_DISK_CACHE, 1, PRIO_DEFAULT);
+    ps = param_set_int(ps, P_FONT_SIZE, 12, PRIO_DEFAULT);
+    ps = param_set_int(ps, P_JAVASCRIPT, 1, PRIO_DEFAULT);
+    ps = param_set_int(ps, P_LOAD_IMAGES, 1, PRIO_DEFAULT);
+    ps = param_set_int(ps, P_MEDIA_MANUAL_PLAY, 1, PRIO_DEFAULT);
+    ps = param_set_int(ps, P_PDFJS_VIEWER, 1, PRIO_DEFAULT);
+    ps = param_set_int(ps, P_SCROLL_BARS, 1, PRIO_DEFAULT);
+    ps = param_set_int(ps, P_SHOW_INDICATORS, 1, PRIO_DEFAULT);
+    ps = param_set_int(ps, P_SITE_QUIRKS, 1, PRIO_DEFAULT);
+    ps = param_set_list(ps, P_SPELL_LANGUAGES, { "en_US" }, PRIO_DEFAULT);
+    ps = param_set_int(ps, P_STRICT_TLS, 1, PRIO_DEFAULT);
+    ps = param_set_int(ps, P_STYLE, 1, PRIO_DEFAULT);
+    ps = param_set_flt(ps, P_ZOOM_LEVEL, 1.0, PRIO_DEFAULT);
+
+    var[mut] suckless_ents: vec[ParamEntry] = empty_params();
+    suckless_ents = param_set_int(suckless_ents, P_JAVASCRIPT, 0, PRIO_URI);
+    var suckless_rule: UriRule = {
+        pattern = "(://|\\.)suckless\\.org(/|$)",
+        prog = regex::empty_regex_prog(),
+        entries = suckless_ents,
+        valid = false,
+    };
+
+    var def_style: SiteSpecific = {
+        pattern = ".*",
+        file = "default.css",
+        prog = regex::empty_regex_prog(),
+        valid = false,
+    };
+
+    var def_cert: SiteSpecific = {
+        pattern = "://suckless\\.org/",
+        file = "suckless.org.crt",
+        prog = regex::empty_regex_prog(),
+        valid = false,
+    };
+
+    var raw: Config = {
+        params = ps,
+        uri_rules = { suckless_rule },
+        styles = { def_style },
+        certs = { def_cert },
+        surf_useragent = true,
+        full_useragent = "",
+        scriptfile = "~/.surf/script.js",
+        styledir = "~/.surf/styles/",
+        stylefile = "",
+        certdir = "~/.surf/certificates/",
+        cachedir = "~/.surf/cache/",
+        cookiefile = "~/.surf/cookies.txt",
+        winsize_w = 800,
+        winsize_h = 600,
+        backend_hint = "auto",
+        instance_id = "",
+        show_xid = false,
+        dark_mode_auto = false,
+        prompt_cmd = "",
+        download_cmd = "",
+        plumb_cmd = "xdg-open",
+        video_cmd = "mpv --really-quiet",
+        strict_disable_js = false,
+        keys_custom = false,
+    };
+    return compile_rules(raw);
+};
