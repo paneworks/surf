@@ -1,0 +1,396 @@
+// Fail-closed SO_PEERCRED Unix domain socket RPC server for local surf control.
+
+use std: pkg = {"std"};
+
+con[exp] RPC_MAX_CLIENTS: int = 8;
+con[exp] RPC_MAX_LINE_BYTES: int = 65536;
+con[exp] RPC_MAX_SOCKET_PATH: int = 108;
+
+typ RpcClient: rec = {
+    fd: int,
+    rx_buf: vec[u8],
+    rx_off: int,
+    eof: bol,
+};
+
+typ[exp] RpcServer: rec = {
+    listen_fd: int,
+    sock_path: str,
+    self_uid: int,
+    clients: vec[RpcClient],
+};
+
+typ[exp] RpcRequest: rec = {
+    client_fd: int,
+    cmd: str,
+    id: str,
+    arg: str,
+    raw: str,
+};
+
+fun[exp] empty_rpc_server(): RpcServer = {
+    return {
+        listen_fd = 0 - 1,
+        sock_path = "",
+        self_uid = 0 - 1,
+        clients = {},
+    };
+};
+
+pro read_self_uid(): int = {
+    if (not .file_exists("/proc/self/status")) { return 0 - 1; } else {};
+    var tab_s: str = .byte_to_str(9);
+    var lines: vec[str] = std::strn::lines(std::fs::read_file("/proc/self/status"));
+    var[mut] i: int = 0;
+    loop (i < .len(lines)) {
+        if (std::strn::starts_with(lines[i], "Uid:")) {
+            var rest: str = std::strn::trim(std::strn::sub(lines[i], 4, .len(lines[i]) - 4));
+            var parts: vec[str] = std::strn::split(rest, tab_s);
+            if (.len(parts) >= 1) {
+                return std::strn::to_int(std::strn::trim(parts[0]), 0 - 1);
+            } else {};
+        } else {};
+        i = i + 1;
+    };
+    return 0 - 1;
+};
+
+pro[exp] default_rpc_sock_path(pid: int): str = {
+    var xdg: str = std::os::env("XDG_RUNTIME_DIR");
+    var[mut] dir: str = "";
+    if (.len(xdg) > 0) {
+        dir = std::path::join(xdg, "surf");
+    } else {
+        var[mut] uid: int = read_self_uid();
+        if (uid < 0) { uid = 0; } else {};
+        dir = "/tmp/surf-" + std::fmt::int_to_str(uid);
+    };
+    return std::path::join(dir, std::fmt::int_to_str(pid) + ".sock");
+};
+
+pro ensure_private_dir(dir: str): bol = {
+    if (.len(dir) == 0) { return false; } else {};
+    if (not .is_dir(dir)) {
+        var mh: int = std::os::spawn("mkdir", { "-p", "-m", "0700", dir });
+        if (mh >= 0) {
+            var _rc: int = std::os::await_child(mh);
+        } else {};
+    } else {};
+    if (not .is_dir(dir)) { return false; } else {};
+    var _ch: int = std::fs::chmod(dir, 448);
+    return true;
+};
+
+pro sweep_stale_sockets(dir: str, skip_path: str): non = {
+    if (not .is_dir(dir)) { return; } else {};
+    var entries: vec[str] = std::strn::lines(std::fs::dir_list(dir));
+    var[mut] i: int = 0;
+    loop (i < .len(entries)) {
+        var name: str = std::strn::trim(entries[i]);
+        if (std::strn::ends_with(name, ".sock")) {
+            var full: str = std::path::join(dir, name);
+            if (full != skip_path) {
+                var probe: int = std::unix::connect(full, std::unix::SOCK_STREAM);
+                if (probe >= 0) {
+                    var _cl: int = std::unix::close(probe);
+                } else {
+                    var _rm: int = .remove_file(full);
+                };
+            } else {};
+        } else {};
+        i = i + 1;
+    };
+    return;
+};
+
+// Open a non-blocking SO_PEERCRED-verified Unix socket at $XDG_RUNTIME_DIR/surf/<pid>.sock.
+pro[exp] rpc_open(pid: int): RpcServer = {
+    if (pid <= 0) { return empty_rpc_server(); } else {};
+    var self_uid: int = read_self_uid();
+    if (self_uid < 0) { return empty_rpc_server(); } else {};
+    var sock_path: str = default_rpc_sock_path(pid);
+    if (.len(.str_bytes(sock_path)) >= RPC_MAX_SOCKET_PATH) {
+        return empty_rpc_server();
+    } else {};
+    var dir: str = std::path::parent(sock_path);
+    if (.len(dir) > 0 and not ensure_private_dir(dir)) {
+        return empty_rpc_server();
+    } else {};
+    if (.len(dir) > 0) {
+        sweep_stale_sockets(dir, sock_path);
+    } else {};
+    if (.file_exists(sock_path)) {
+        var probe: int = std::unix::connect(sock_path, std::unix::SOCK_STREAM);
+        if (probe >= 0) {
+            var _cl: int = std::unix::close(probe);
+            return empty_rpc_server();
+        } else {
+            var _rm: int = .remove_file(sock_path);
+        };
+    } else {};
+    var fd: int = std::unix::listen(sock_path, std::unix::SOCK_STREAM, RPC_MAX_CLIENTS);
+    if (fd < 0) { return empty_rpc_server(); } else {};
+    var _nb: int = std::unix::set_nonblock(fd, true);
+    var _ch: int = std::fs::chmod(sock_path, 384);
+    return {
+        listen_fd = fd,
+        sock_path = sock_path,
+        self_uid = self_uid,
+        clients = {},
+    };
+};
+
+fun[exp] (RpcServer[bor])collect_fds(): vec[int] = {
+    var[mut] out: vec[int] = {};
+    if (self.listen_fd >= 0) {
+        out.push(self.listen_fd);
+    } else {};
+    var[mut] i: int = 0;
+    loop (i < .len(self.clients)) {
+        if (self.clients[i].fd >= 0) {
+            out.push(self.clients[i].fd);
+        } else {};
+        i = i + 1;
+    };
+    return out;
+};
+
+fun find_ws_idx(s: str): int = {
+    var bs: vec[u8] = .str_bytes(s);
+    var n: int = .len(bs);
+    var[mut] i: int = 0;
+    loop (i < n) {
+        var b: int = .widen(bs[i]);
+        if (b == 32 or b == 9) { return i; } else {};
+        i = i + 1;
+    };
+    return 0 - 1;
+};
+
+fun skip_leading_ws(s: str): str = {
+    var bs: vec[u8] = .str_bytes(s);
+    var n: int = .len(bs);
+    var[mut] i: int = 0;
+    loop (i < n) {
+        var b: int = .widen(bs[i]);
+        if (b != 32 and b != 9) { break; } else {};
+        i = i + 1;
+    };
+    if (i >= n) { return ""; } else {};
+    return std::strn::sub(s, i, n - i);
+};
+
+// Parse one newline-delimited RPC command into cmd, optional id, and optional arg tail.
+fun[exp] parse_rpc_line(client_fd: int, line: str): RpcRequest = {
+    var trimmed: str = std::strn::trim(line);
+    if (.len(trimmed) == 0) {
+        return { client_fd = client_fd, cmd = "", id = "", arg = "", raw = trimmed };
+    } else {};
+    var sp1: int = find_ws_idx(trimmed);
+    if (sp1 < 0) {
+        return {
+            client_fd = client_fd,
+            cmd = std::strn::to_lower(trimmed),
+            id = "",
+            arg = "",
+            raw = trimmed,
+        };
+    } else {};
+    var cmd: str = std::strn::to_lower(std::strn::sub(trimmed, 0, sp1));
+    var rest1: str = skip_leading_ws(std::strn::sub(trimmed, sp1, .len(trimmed) - sp1));
+    var sp2: int = find_ws_idx(rest1);
+    if (sp2 < 0) {
+        return { client_fd = client_fd, cmd = cmd, id = rest1, arg = "", raw = trimmed };
+    } else {};
+    var id_s: str = std::strn::sub(rest1, 0, sp2);
+    var arg_s: str = skip_leading_ws(std::strn::sub(rest1, sp2, .len(rest1) - sp2));
+    return { client_fd = client_fd, cmd = cmd, id = id_s, arg = arg_s, raw = trimmed };
+};
+
+pro compact_rx(cl[mut, bor]: RpcClient): non = {
+    var n: int = .len(cl.rx_buf);
+    if (cl.rx_off <= 0) { return; } else {};
+    if (cl.rx_off >= n) {
+        cl.rx_buf = {};
+        cl.rx_off = 0;
+        return;
+    } else {};
+    if (cl.rx_off < 4096) { return; } else {};
+    var[mut] next: vec[u8] = {};
+    var[mut] i: int = cl.rx_off;
+    loop (i < n) {
+        next.push(cl.rx_buf[i]);
+        i = i + 1;
+    };
+    cl.rx_buf = next;
+    cl.rx_off = 0;
+    return;
+};
+
+pro (RpcServer[mut, bor])accept_pending(): non = {
+    if (self.listen_fd < 0 or self.self_uid < 0) { return; } else {};
+    var[mut] taken: int = 0;
+    loop (taken < RPC_MAX_CLIENTS) {
+        var cfd: int = std::unix::accept(self.listen_fd);
+        if (cfd < 0) { break; } else {};
+        taken = taken + 1;
+        var cred: vec[int] = std::unix::peer_cred(cfd);
+        if (.len(cred) < 2 or cred[1] != self.self_uid) {
+            var _cl: int = std::unix::close(cfd);
+        } else {
+            if (.len(self.clients) >= RPC_MAX_CLIENTS) {
+                var _cl2: int = std::unix::close(cfd);
+            } else {
+                var _nb: int = std::unix::set_nonblock(cfd, true);
+                var[mut] cls: vec[RpcClient] = self.clients;
+                cls.push({ fd = cfd, rx_buf = {}, rx_off = 0, eof = false });
+                self.clients = cls;
+            };
+        };
+    };
+    return;
+};
+
+// Accept verified clients, drain non-blocking reads, and return parsed command requests.
+pro[exp] (RpcServer[mut, bor])poll_requests(): vec[RpcRequest] = {
+    var[mut] reqs: vec[RpcRequest] = {};
+    self.accept_pending();
+    var[mut] cls: vec[RpcClient] = self.clients;
+    var[mut] kept: vec[RpcClient] = {};
+    var[mut] ci: int = 0;
+    loop (ci < .len(cls)) {
+        var[mut] cl: RpcClient = cls[ci];
+        if (cl.fd < 0 or cl.eof) {
+            if (cl.fd >= 0) { var _c0: int = std::unix::close(cl.fd); } else {};
+        } else {
+            var[mut] overflow: bol = false;
+            var[mut] reads: int = 0;
+            loop (not cl.eof and not overflow and reads < 16) {
+                var chunk: vec[u8] = std::unix::read(cl.fd, 4096);
+                if (.len(chunk) == 0) {
+                    var ek: int = std::os::error_kind();
+                    if (ek != std::os::ERR_WOULD_BLOCK and ek != std::os::ERR_INTERRUPTED) {
+                        cl.eof = true;
+                    } else {};
+                    break;
+                } else {
+                    var[mut] j: int = 0;
+                    loop (j < .len(chunk)) {
+                        cl.rx_buf.push(chunk[j]);
+                        j = j + 1;
+                    };
+                    if (.len(cl.rx_buf) - cl.rx_off > RPC_MAX_LINE_BYTES) {
+                        overflow = true;
+                    } else {};
+                    reads = reads + 1;
+                };
+            };
+            var[mut] popped: int = 0;
+            loop (not overflow) {
+                var n: int = .len(cl.rx_buf);
+                var[mut] nl_i: int = 0 - 1;
+                var[mut] k: int = cl.rx_off;
+                loop (k < n) {
+                    var kb: int = .widen(cl.rx_buf[k]);
+                    if (kb == 10) {
+                        nl_i = k;
+                        break;
+                    } else {};
+                    k = k + 1;
+                };
+                if (nl_i < 0) { break; } else {};
+                var[mut] end_i: int = nl_i;
+                if (end_i > cl.rx_off) {
+                    var prev_b: int = .widen(cl.rx_buf[end_i - 1]);
+                    if (prev_b == 13) { end_i = end_i - 1; } else {};
+                } else {};
+                var[mut] line_b: vec[u8] = {};
+                var[mut] m: int = cl.rx_off;
+                loop (m < end_i) {
+                    line_b.push(cl.rx_buf[m]);
+                    m = m + 1;
+                };
+                cl.rx_off = nl_i + 1;
+                compact_rx([mut, bor]cl);
+                var line_s: str = .str_from_bytes(line_b);
+                var req: RpcRequest = parse_rpc_line(cl.fd, line_s);
+                if (.len(req.cmd) > 0) {
+                    reqs.push(req);
+                    popped = popped + 1;
+                } else {};
+            };
+            if (overflow or (cl.eof and popped == 0)) {
+                if (cl.fd >= 0) { var _c: int = std::unix::close(cl.fd); } else {};
+            } else {
+                kept.push(cl);
+            };
+        };
+        ci = ci + 1;
+    };
+    self.clients = kept;
+    return reqs;
+};
+
+pro[exp] (RpcServer[mut, bor])reply(client_fd: int, line: str): non = {
+    if (client_fd < 0) { return; } else {};
+    var nl: str = .byte_to_str(10);
+    var[mut] payload: str = line;
+    if (not std::strn::ends_with(payload, nl)) {
+        payload = payload + nl;
+    } else {};
+    var bs: vec[u8] = .str_bytes(payload);
+    var total: int = .len(bs);
+    var[mut] sent: int = 0;
+    var[mut] attempts: int = 0;
+    loop (sent < total and attempts < 8) {
+        var[mut] n: int = 0;
+        if (sent == 0) {
+            n = std::unix::write(client_fd, bs);
+        } else {
+            var[mut] sl: vec[u8] = {};
+            var[mut] i: int = sent;
+            loop (i < total) {
+                sl.push(bs[i]);
+                i = i + 1;
+            };
+            n = std::unix::write(client_fd, sl);
+        };
+        if (n > 0) {
+            sent = sent + n;
+            attempts = 0;
+        } else {
+            var ek: int = std::os::error_kind();
+            if (ek == std::os::ERR_WOULD_BLOCK) {
+                var _r: vec[int] = std::unix::poll({ client_fd }, { std::unix::POLL_OUT }, 50);
+                attempts = attempts + 1;
+            } else {
+                if (ek == std::os::ERR_INTERRUPTED) {
+                    attempts = attempts + 1;
+                } else {
+                    return;
+                };
+            };
+        };
+    };
+    return;
+};
+
+pro[exp] (RpcServer[mut, bor])close(): non = {
+    var[mut] i: int = 0;
+    loop (i < .len(self.clients)) {
+        if (self.clients[i].fd >= 0) {
+            var _c: int = std::unix::close(self.clients[i].fd);
+        } else {};
+        i = i + 1;
+    };
+    self.clients = {};
+    if (self.listen_fd >= 0) {
+        var _cl: int = std::unix::close(self.listen_fd);
+        self.listen_fd = 0 - 1;
+    } else {};
+    if (.len(self.sock_path) > 0) {
+        var _rm: int = .remove_file(self.sock_path);
+        self.sock_path = "";
+    } else {};
+    return;
+};
