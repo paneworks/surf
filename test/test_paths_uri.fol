@@ -1,0 +1,102 @@
+// Path helpers, directory/file permission setup, and URI normalization/plumb tests.
+
+pro paths_rm_rf(dir: str): int = {
+    var p: int = std::os::spawn("rm", { "-rf", dir });
+    if (p < 0) { return 1; } else {};
+    return std::os::await_child(p);
+};
+
+pro[] run_paths_uri_tests(): int = {
+    var[mut] bad: int = 0;
+
+    var tilde: str = std::strn::from_byte(126);
+    var dot: str = std::strn::from_byte(46);
+
+    // Pure path helpers: expand_tilde, normalize_path_str, and path_basename.
+    bad = bad + expect_true(
+        "paths: expand_tilde, normalize_path_str, and path_basename",
+        paths::expand_tilde(tilde, "/home/alice") == "/home/alice"
+        and paths::expand_tilde("~/notes/a.txt", "/home/alice") == "/home/alice/notes/a.txt"
+        and paths::expand_tilde("/etc/hosts", "/home/alice") == "/etc/hosts"
+        and paths::normalize_path_str("/a//b/./c/../d") == "/a/b/d"
+        and paths::normalize_path_str("x/y/../z") == "x/z"
+        and paths::normalize_path_str("") == dot
+        and paths::path_basename("/usr/share/surf/style.css") == "style.css"
+        and paths::path_basename("plain.js") == "plain.js"
+    );
+
+    // buildpath (0700) and buildfile (0600) permissions verified via std::fs::stat.
+    var dash: str = std::strn::from_byte(45);
+    var tmp_root: str = "/tmp/surf-test-paths-" + std::fmt::int_to_str(std::os::ppid()) + dash + std::fmt::int_to_str(std::time::now_ms());
+    var _rm0: int = paths_rm_rf(tmp_root);
+    var bp: str = paths::buildpath("~/cache/nested", tmp_root);
+    var bf: str = paths::buildfile("~/cookies/cookies.txt", tmp_root);
+
+    var[mut] dir_perm_ok: bol = false;
+    var raw_d: vec[int] = std::fs::stat(bp);
+    if (.len(raw_d) > 0) {
+        var st_d: std::fs::Stat = std::fs::stat_from_vec(raw_d);
+        dir_perm_ok = std::fs::is_dir_mode(st_d.mode) and .bit_and(st_d.mode, 511) == 448;
+    } else {};
+
+    var[mut] file_perm_ok: bol = false;
+    var raw_f: vec[int] = std::fs::stat(bf);
+    if (.len(raw_f) > 0) {
+        var st_f: std::fs::Stat = std::fs::stat_from_vec(raw_f);
+        file_perm_ok = std::fs::is_reg(st_f.mode) and .bit_and(st_f.mode, 511) == 384;
+    } else {};
+
+    var[mut] parent_perm_ok: bol = false;
+    var raw_p: vec[int] = std::fs::stat(std::path::parent(bf));
+    if (.len(raw_p) > 0) {
+        var st_p: std::fs::Stat = std::fs::stat_from_vec(raw_p);
+        parent_perm_ok = std::fs::is_dir_mode(st_p.mode) and .bit_and(st_p.mode, 511) == 448;
+    } else {};
+
+    bad = bad + expect_true(
+        "paths: buildpath creates 0700 dir and buildfile creates 0600 file in 0700 parent",
+        .len(bp) > 0 and .is_dir(bp) and dir_perm_ok
+        and .len(bf) > 0 and .file_exists(bf) and file_perm_ok and parent_perm_ok
+    );
+
+    // URI scheme detection and normalize_uri (known scheme, existing file, bare host, empty).
+    var local_html: str = tmp_root + "/page.html";
+    var _wf: int = std::fs::write_file(local_html, "<html></html>");
+    var norm_file: str = uri::normalize_uri(local_html, tmp_root);
+    bad = bad + expect_true(
+        "uri: has_known_scheme and normalize_uri handle schemes, local files, bare hosts, and empty",
+        uri::has_known_scheme("http://a")
+        and uri::has_known_scheme("https://a")
+        and uri::has_known_scheme("file:///tmp/a")
+        and uri::has_known_scheme("webkit://gpu")
+        and uri::has_known_scheme("about:blank")
+        and (not uri::has_known_scheme("mailto:a@b.com"))
+        and (not uri::has_known_scheme("example.org"))
+        and uri::normalize_uri("https://suckless.org", tmp_root) == "https://suckless.org"
+        and std::strn::starts_with(norm_file, "file://")
+        and std::strn::ends_with(norm_file, "/page.html")
+        and uri::normalize_uri("example.org/docs", tmp_root) == "https://example.org/docs"
+        and uri::normalize_uri("", tmp_root) == ""
+    );
+
+    // HTTPS host extraction, favicon check, and external plumber gating.
+    var non_ascii_bytes: vec[u8] = { 195, 169 };
+    var non_ascii_uri: str = "mailto:caf" + .str_from_bytes(non_ascii_bytes);
+    bad = bad + expect_true(
+        "uri: extract_https_host, is_favicon, and should_plumb",
+        uri::extract_https_host("https://suckless.org/news") == "suckless.org"
+        and uri::extract_https_host("https://sub.example.org") == "sub.example.org"
+        and uri::extract_https_host("http://example.org/") == ""
+        and uri::is_favicon("https://example.org/favicon.ico")
+        and (not uri::is_favicon("https://example.org/index.html"))
+        and uri::should_plumb("mailto:a@b.com", true)
+        and (not uri::should_plumb("https://x", true))
+        and (not uri::should_plumb("data:text/plain,hi", true))
+        and (not uri::should_plumb(non_ascii_uri, true))
+        and (not uri::should_plumb("webkit-pdfjs-viewer://x", true))
+        and uri::should_plumb("webkit-pdfjs-viewer://x", false)
+    );
+
+    var _rm1: int = paths_rm_rf(tmp_root);
+    return bad;
+};

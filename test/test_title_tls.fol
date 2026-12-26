@@ -1,0 +1,69 @@
+// Window title indicator formatting, page TLS status, HTML escaping, and TLS error page tests.
+
+pro[] run_title_tls_tests(): int = {
+    var[mut] bad: int = 0;
+
+    // All 9 toggle indicator characters including X/x (index 7) and T/t (index 8).
+    var cfg: params::Config = params::default_config();
+    var ts_def: str = title::format_togglestats([bor]cfg.params, 0);
+    var[mut] ps_alt: vec[params::ParamEntry] = cfg.params;
+    ps_alt = params::param_set_int(ps_alt, params::P_CERTIFICATE, 1, params::PRIO_CLI);
+    ps_alt = params::param_set_int(ps_alt, params::P_STRICT_TLS, 0, params::PRIO_CLI);
+    ps_alt = params::param_set_int(ps_alt, params::P_JAVASCRIPT, 0, params::PRIO_CLI);
+    var ts_alt: str = title::format_togglestats([bor]ps_alt, 1);
+    bad = bad + expect_true(
+        "title: format_togglestats emits all 9 chars including X/x and T/t",
+        .len(ts_def) == 9 and ts_def == "@cgDISMxT"
+        and .len(ts_alt) == 9 and ts_alt == "AcgDIsMXt"
+    );
+
+    // Page TLS status indicator (-, T, U).
+    var s_dash: str = std::strn::from_byte(45);
+    var s_t: str = std::strn::from_byte(84);
+    var s_u: str = std::strn::from_byte(85);
+    bad = bad + expect_true(
+        "title: format_pagestats handles non-HTTPS (-), valid HTTPS (T), and TLS/insecure errors (U)",
+        title::format_pagestats(false, false, false) == s_dash
+        and title::format_pagestats(true, false, false) == s_t
+        and title::format_pagestats(true, true, false) == s_u
+        and title::format_pagestats(true, false, true) == s_u
+    );
+
+    // Full window title formatting with loading %, 100%, overtitle, and hidden indicators.
+    var wt_load: str = title::format_window_title(true, 42, [bor]cfg.params, 0, true, false, false, "Example", "");
+    var wt_done: str = title::format_window_title(true, 100, [bor]cfg.params, 0, true, false, false, "Example", "");
+    var wt_over: str = title::format_window_title(true, 100, [bor]cfg.params, 0, true, false, false, "Example", "https://link.org");
+    var wt_bare: str = title::format_window_title(false, 42, [bor]cfg.params, 0, true, false, false, "Example", "");
+    var wt_bare_over: str = title::format_window_title(false, 100, [bor]cfg.params, 0, true, false, false, "Example", "https://link.org");
+    bad = bad + expect_true(
+        "title: format_window_title handles loading %, 100%, overtitle, and show_indicators=false",
+        wt_load == "[42%] @cgDISMxT:T | Example"
+        and wt_done == "@cgDISMxT:T | Example"
+        and wt_over == "@cgDISMxT:T | https://link.org"
+        and wt_bare == "Example"
+        and wt_bare_over == "https://link.org"
+    );
+
+    // HTML escaping and TLS certificate error page rendering.
+    var esc_out: str = tls::escape_html("<div id=\"x\" & 'y'>");
+    var flags: int = .bit_or(
+        .bit_or(tls::G_TLS_CERTIFICATE_UNKNOWN_CA, tls::G_TLS_CERTIFICATE_EXPIRED),
+        tls::G_TLS_CERTIFICATE_BAD_IDENTITY,
+    );
+    var nl: str = std::strn::from_byte(10);
+    var pem: str = "-----BEGIN CERTIFICATE-----" + nl + "<raw>&pem" + nl + "-----END CERTIFICATE-----";
+    var html: str = tls::format_tls_error_html("https://bad.test/?a=1&b=<script>", flags, pem);
+    bad = bad + expect_true(
+        "tls: escape_html and format_tls_error_html render error flags and escape URI and PEM",
+        esc_out == "&lt;div id=&quot;x&quot; &amp; &#39;y&#39;&gt;"
+        and std::strn::contains(html, "The signing certificate authority is not known.")
+        and std::strn::contains(html, "The certificate has expired.")
+        and std::strn::contains(html, "The certificate does not match the expected identity")
+        and std::strn::contains(html, "&amp;b=&lt;script&gt;")
+        and std::strn::contains(html, "-----BEGIN CERTIFICATE-----")
+        and std::strn::contains(html, "&lt;raw&gt;&amp;pem")
+        and (not std::strn::contains(html, "<script>"))
+    );
+
+    return bad;
+};
