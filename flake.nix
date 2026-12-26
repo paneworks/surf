@@ -171,6 +171,7 @@
             fi
             makeWrapper "$out/bin/.surf-unwrapped" "$out/bin/surf" \
               --argv0 surf \
+              --prefix PATH : "${lib.makeBinPath [ pkgs.sqlite ]}" \
               --prefix GIO_EXTRA_MODULES : "${gioModulesPath}" \
               --prefix GST_PLUGIN_SYSTEM_PATH_1_0 : "${gstPluginPath}" \
               --prefix LD_LIBRARY_PATH : "$out/lib/surf:${lib.makeLibraryPath runtimeLibs}"
@@ -262,6 +263,7 @@
             pkgs.patchelf
             pkgs.makeWrapper
             pkgs.pkg-config
+            pkgs.sqlite
 
             nixGLAlias
             nixVulkanAlias
