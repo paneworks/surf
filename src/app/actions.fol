@@ -407,6 +407,25 @@ pro[exp] scroll_h(b[bor]: bridge::Bridge, app[bor]: App, idx: int, pct: int): no
     return;
 };
 
+pro[exp] scroll_edge(b[bor]: bridge::Bridge, app[bor]: App, idx: int, to_bottom: bol): non = {
+    if (idx < 0 or idx >= .len(app.clients)) { return; } else {};
+    var[mut] js: str = "window.scrollTo(0, 0);";
+    if (to_bottom) {
+        js = "window.scrollTo(0, Math.max(document.body ? document.body.scrollHeight : 0, document.documentElement ? document.documentElement.scrollHeight : 0));";
+    } else {};
+    bridge::view_eval_js(b, app.clients[idx].cid, js, true);
+    return;
+};
+
+fun zoom_pct_int(z: flt): int = {
+    var scaled: flt = z * 100.0;
+    var[mut] pct: int = 10;
+    loop (pct < 500 and (.int_to_flt(pct) + 0.5) <= scaled) {
+        pct = pct + 1;
+    };
+    return pct;
+};
+
 pro[exp] zoom_client(b[bor]: bridge::Bridge, app[mut, bor]: App, idx: int, dir: int): non = {
     if (idx < 0 or idx >= .len(app.clients)) { return; } else {};
     var[mut] c: ClientState = get_client([bor]app, idx);
@@ -415,10 +434,11 @@ pro[exp] zoom_client(b[bor]: bridge::Bridge, app[mut, bor]: App, idx: int, dir: 
     var[mut] target_z: flt = 1.0;
     if (dir > 0) {
         target_z = cur_z + 0.1;
+        if (target_z > 5.0) { target_z = 5.0; } else {};
     } else {
         if (dir < 0) {
             target_z = cur_z - 0.1;
-            if (target_z < 0.1) { target_z = 0.1; } else {};
+            if (target_z < 0.2) { target_z = 0.2; } else {};
         } else {
             target_z = 1.0;
         };
@@ -427,6 +447,10 @@ pro[exp] zoom_client(b[bor]: bridge::Bridge, app[mut, bor]: App, idx: int, dir: 
     var actual_z: flt = bridge::view_get_zoom(b, c.cid);
     c.cur_params = params::param_set_flt(c.cur_params, params::P_ZOOM_LEVEL, actual_z, c.cur_params[params::P_ZOOM_LEVEL].prio);
     set_client(app, idx, c);
+    if (app.theme_cfg.show_status_pill) {
+        var msg: str = "Zoom: " + std::fmt::int_to_str(zoom_pct_int(actual_z)) + "%";
+        bridge::ui_set_status(b, c.cid, msg, true);
+    } else {};
     return;
 };
 
@@ -437,6 +461,9 @@ pro[exp] clipboard_copy(b[bor]: bridge::Bridge, app[bor]: App, idx: int): non = 
     if (.len(txt) == 0) { txt = get_client_uri(b, app, idx); } else {};
     bridge::clipboard_set(b, txt, true);
     bridge::clipboard_set(b, txt, false);
+    if (app.theme_cfg.show_status_pill and .len(txt) > 0) {
+        bridge::ui_set_status(b, c.cid, "Copied: " + txt, true);
+    } else {};
     return;
 };
 
@@ -514,7 +541,11 @@ pro[exp] toggle_cookie_policy(b[bor]: bridge::Bridge, app[mut, bor]: App, idx: i
 pro[exp] toggle_inspector(b[bor]: bridge::Bridge, app[bor]: App, idx: int): non = {
     if (idx < 0 or idx >= .len(app.clients)) { return; } else {};
     var c: ClientState = app.clients[idx];
-    bridge::view_toggle_inspector(b, c.cid, c.cur_params[params::P_INSPECTOR].ival != 0);
+    var allowed: bol = c.cur_params[params::P_INSPECTOR].ival != 0;
+    bridge::view_toggle_inspector(b, c.cid, allowed);
+    if (not allowed and app.theme_cfg.show_status_pill) {
+        bridge::ui_set_status(b, c.cid, "Inspector disabled (pass -N or set inspector=true)", true);
+    } else {};
     return;
 };
 
@@ -709,6 +740,18 @@ pro[exp] dispatch_key_bind(b[bor]: bridge::Bridge, app[mut, bor]: App, idx: int,
     if (act == binds::ACT_OMNIBAR_OPEN) { open_omnibar(b, app, idx, 0); return; } else {};
     if (act == binds::ACT_FINDBAR_OPEN) { open_omnibar(b, app, idx, 1); return; } else {};
     if (act == binds::ACT_CYCLE_UI_THEME) { cycle_ui_theme(b, app, idx); return; } else {};
+    if (act == binds::ACT_SCROLL_TOP) { scroll_edge(b, [bor]app, idx, false); return; } else {};
+    if (act == binds::ACT_SCROLL_BOTTOM) { scroll_edge(b, [bor]app, idx, true); return; } else {};
+    if (act == binds::ACT_NEW_WINDOW) {
+        var[mut] u: str = "";
+        if (kb.arg_i != 0) { u = get_client_uri(b, [bor]app, idx); } else {};
+        spawn_new_window(app, idx, u);
+        return;
+    } else {};
+    if (act == binds::ACT_CLOSE_WINDOW) {
+        bridge::client_destroy_window(b, app.clients[idx].cid);
+        return;
+    } else {};
     return;
 };
 
