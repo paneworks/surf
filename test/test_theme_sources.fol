@@ -1,0 +1,275 @@
+// Headless tests for built-in themes, GTK CSS skins, search engines, sources, history, and bindings.
+
+pro ts_rm_rf(dir: str): int = {
+    var p: int = std::os::spawn("rm", { "-rf", dir });
+    if (p < 0) { return 1; } else {};
+    return std::os::await_child(p);
+};
+
+fun ts_mk_item(title: str, url: str, subtitle: str, tag: str, score: int): sources::SourceItem = {
+    return { title = title, url = url, subtitle = subtitle, tag = tag, score = score };
+};
+
+fun ts_has_key_bind(
+    keys[bor]: vec[binds::KeyBind],
+    mod_val: int,
+    kv: int,
+    act: int,
+): bol = {
+    var n: int = .len(keys);
+    var[mut] i: int = 0;
+    loop (i < n) {
+        var k: binds::KeyBind = keys[i];
+        if (k.mod == mod_val and k.keyval == kv and k.action == act) {
+            return true;
+        } else {};
+        i = i + 1;
+    };
+    return false;
+};
+
+pro[] run_theme_sources_tests(): int = {
+    var[mut] bad: int = 0;
+
+    // Built-in dark and light theme catalog lookup and normalization.
+    var th_tn: theme::ThemeDef = theme::lookup_builtin_theme("tokyonight");
+    var th_cm: theme::ThemeDef = theme::lookup_builtin_theme("catppuccin-mocha");
+    var th_gd: theme::ThemeDef = theme::lookup_builtin_theme("gruvbox-dark");
+    var th_td: theme::ThemeDef = theme::lookup_builtin_theme("tokyonight-day");
+    var th_cl: theme::ThemeDef = theme::lookup_builtin_theme("catppuccin-latte");
+    var th_miss: theme::ThemeDef = theme::lookup_builtin_theme("unknown-theme-xyz");
+    var th_names: vec[str] = theme::builtin_theme_names();
+    bad = bad + expect_true(
+        "theme: lookup_builtin_theme resolves dark and light built-in themes",
+        .len(th_names) == 15
+        and th_tn.found and th_tn.name == "tokyonight" and (not th_tn.is_light) and th_tn.bg == 0x1a1b26
+        and th_cm.found and th_cm.name == "catppuccin-mocha" and (not th_cm.is_light) and th_cm.bg == 0x1e1e2e
+        and th_gd.found and th_gd.name == "gruvbox-dark" and (not th_gd.is_light) and th_gd.bg == 0x282828
+        and th_td.found and th_td.name == "tokyonight-day" and th_td.is_light and th_td.bg == 0xe1e2e7
+        and th_cl.found and th_cl.name == "catppuccin-latte" and th_cl.is_light and th_cl.bg == 0xeff1f5
+        and (not th_miss.found)
+        and theme::normalize_theme_name("Tokyo Night") == "tokyonight"
+        and theme::normalize_theme_name("gruvbox") == "gruvbox-dark"
+    );
+
+    // Skin parsing, naming, cycling, and hex RGB parsing/formatting.
+    bad = bad + expect_true(
+        "theme: parse_skin_name, skin_name, next_skin, parse_hex_rgb, and rgb_to_hex",
+        theme::parse_skin_name("tsugumori", theme::SKIN_PIXEL) == theme::SKIN_TSUGUMORI
+        and theme::parse_skin_name("pixel", theme::SKIN_TSUGUMORI) == theme::SKIN_PIXEL
+        and theme::parse_skin_name("material", theme::SKIN_TSUGUMORI) == theme::SKIN_MATERIAL
+        and theme::parse_skin_name("m3", theme::SKIN_TSUGUMORI) == theme::SKIN_MATERIAL
+        and theme::parse_skin_name("unknown", theme::SKIN_PIXEL) == theme::SKIN_PIXEL
+        and theme::skin_name(theme::SKIN_TSUGUMORI) == "tsugumori"
+        and theme::skin_name(theme::SKIN_PIXEL) == "pixel"
+        and theme::skin_name(theme::SKIN_MATERIAL) == "material"
+        and theme::next_skin(theme::SKIN_TSUGUMORI) == theme::SKIN_PIXEL
+        and theme::next_skin(theme::SKIN_PIXEL) == theme::SKIN_MATERIAL
+        and theme::next_skin(theme::SKIN_MATERIAL) == theme::SKIN_TSUGUMORI
+        and theme::parse_hex_rgb("#93e189") == 0x93e189
+        and theme::parse_hex_rgb("7aa2f7") == 0x7aa2f7
+        and theme::parse_hex_rgb("#123") < 0
+        and theme::parse_hex_rgb("#zzzzzz") < 0
+        and theme::rgb_to_hex(0x93e189) == "#93e189"
+        and theme::rgb_to_hex(0x1a1b26) == "#1a1b26"
+    );
+
+    // Palette derivation with custom accent and GTK CSS generation across all 3 skins.
+    var[mut] cfg_tsu: theme::ThemeConfig = theme::default_theme_config();
+    cfg_tsu.accent_hex = "#93e189";
+    cfg_tsu.skin = theme::SKIN_TSUGUMORI;
+    var pal_tsu: theme::UiPalette = theme::resolve_palette([bor]cfg_tsu, false);
+    var pal_light: theme::UiPalette = theme::resolve_palette([bor]cfg_tsu, true);
+    var css_tsu: str = theme::build_gtk_css([bor]pal_tsu, [bor]cfg_tsu);
+
+    var[mut] cfg_pix: theme::ThemeConfig = theme::default_theme_config();
+    cfg_pix.accent_hex = "#93e189";
+    cfg_pix.skin = theme::SKIN_PIXEL;
+    var pal_pix: theme::UiPalette = theme::resolve_palette([bor]cfg_pix, false);
+    var css_pix: str = theme::build_gtk_css([bor]pal_pix, [bor]cfg_pix);
+
+    var[mut] cfg_mat: theme::ThemeConfig = theme::default_theme_config();
+    cfg_mat.accent_hex = "#93e189";
+    cfg_mat.skin = theme::SKIN_MATERIAL;
+    var pal_mat: theme::UiPalette = theme::resolve_palette([bor]cfg_mat, false);
+    var css_mat: str = theme::build_gtk_css([bor]pal_mat, [bor]cfg_mat);
+
+    bad = bad + expect_true(
+        "theme: resolve_palette applies accent and build_gtk_css emits rules for all 3 skins",
+        pal_tsu.primary == 0x93e189
+        and pal_tsu.theme_name == "tokyonight"
+        and (not pal_tsu.is_light)
+        and pal_tsu.on_primary == 0x11131a
+        and pal_light.primary == 0x93e189
+        and pal_light.theme_name == "tokyonight-day"
+        and pal_light.is_light
+        and std::strn::contains(css_tsu, ".surf-omnibar")
+        and std::strn::contains(css_tsu, ".surf-omnibar-row")
+        and std::strn::contains(css_tsu, ".surf-status-pill")
+        and std::strn::contains(css_tsu, ".surf-progress")
+        and std::strn::contains(css_tsu, "border-radius: 0px")
+        and std::strn::contains(css_tsu, "#93e189")
+        and std::strn::contains(css_pix, ".surf-omnibar")
+        and std::strn::contains(css_pix, ".surf-omnibar-row")
+        and std::strn::contains(css_pix, ".surf-status-pill")
+        and std::strn::contains(css_pix, ".surf-progress")
+        and std::strn::contains(css_pix, "border-radius: 5px")
+        and std::strn::contains(css_mat, ".surf-omnibar")
+        and std::strn::contains(css_mat, ".surf-omnibar-row")
+        and std::strn::contains(css_mat, ".surf-status-pill")
+        and std::strn::contains(css_mat, ".surf-progress")
+        and std::strn::contains(css_mat, "border-radius: 18px")
+    );
+
+    // Search engines, RFC 3986 URL encoding, and web address classification.
+    var engs: vec[sources::SearchEngine] = sources::default_engines();
+    var gh_eng: sources::SearchEngine = sources::find_engine([bor]engs, "gh");
+    var ddg_eng: sources::SearchEngine = sources::find_engine([bor]engs, "ddg");
+    bad = bad + expect_true(
+        "sources: default_engines (17), url_encode, and is_web_address",
+        .len(engs) == 17
+        and gh_eng.id == "github"
+        and ddg_eng.id == "duckduckgo"
+        and sources::url_encode("hello world&a=1") == "hello%20world%26a%3D1"
+        and sources::is_web_address("https://a.b")
+        and sources::is_web_address("github.com")
+        and sources::is_web_address("localhost:8080")
+        and sources::is_web_address("about:blank")
+        and (not sources::is_web_address("rust book"))
+        and (not sources::is_web_address(""))
+    );
+
+    // Direct omnibar actions for ?bang, bang list, direct URL, and default web search.
+    var qmark: str = std::strn::from_byte(63);
+    var di_gh: vec[sources::SourceItem] = sources::build_direct_items("?gh fol-lang", [bor]engs, "duckduckgo");
+    var di_all: vec[sources::SourceItem] = sources::build_direct_items(qmark, [bor]engs, "duckduckgo");
+    var di_url: vec[sources::SourceItem] = sources::build_direct_items("github.com", [bor]engs, "duckduckgo");
+    var di_web: vec[sources::SourceItem] = sources::build_direct_items("fol language", [bor]engs, "duckduckgo");
+    var[mut] di_gh_ok: bol = false;
+    if (.len(di_gh) == 1) {
+        di_gh_ok = di_gh[0].tag == "BANG"
+        and di_gh[0].url == "https://github.com/search?q=fol-lang"
+        and di_gh[0].score == 10000;
+    } else {};
+    var[mut] di_all_ok: bol = false;
+    if (.len(di_all) == 17) {
+        di_all_ok = di_all[0].tag == "BANG";
+    } else {};
+    var[mut] di_url_ok: bol = false;
+    if (.len(di_url) == 1) {
+        di_url_ok = di_url[0].tag == "URL" and di_url[0].url == "https://github.com";
+    } else {};
+    var[mut] di_web_ok: bol = false;
+    if (.len(di_web) == 1) {
+        di_web_ok = di_web[0].tag == "WEB"
+        and di_web[0].url == "https://duckduckgo.com/?q=fol%20language";
+    } else {};
+    bad = bad + expect_true(
+        "sources: build_direct_items handles ?gh, ?, github.com, and plain search queries",
+        di_gh_ok and di_all_ok and di_url_ok and di_web_ok
+    );
+
+    // Multi-token match scoring, deduplication, descending rank sort, and truncation.
+    var sc_hit: int = sources::score_match("github rust", "GitHub Rust Repo", "https://github.com/rust-lang/rust", 500);
+    var sc_host: int = sources::score_match("github", "GitHub", "https://github.com", 500);
+    var sc_path: int = sources::score_match("github", "Notes", "https://example.org/ref/github", 500);
+    var sc_miss: int = sources::score_match("nomatchxyz", "GitHub", "https://github.com", 500);
+    var raw_items: vec[sources::SourceItem] = {
+        ts_mk_item("Dup Low", "https://dup.example", "", "T1", 400),
+        ts_mk_item("Mid", "https://mid.example", "", "T2", 700),
+        ts_mk_item("Dup High", "https://dup.example", "", "T1", 900),
+        ts_mk_item("Drop Zero", "https://zero.example", "", "T0", 0),
+        ts_mk_item("Tail", "https://tail.example", "", "T3", 600),
+    };
+    var ranked: vec[sources::SourceItem] = sources::rank_and_dedupe([bor]raw_items, 2);
+    var[mut] ranked_ok: bol = false;
+    if (.len(ranked) == 2) {
+        ranked_ok = ranked[0].url == "https://dup.example"
+        and ranked[0].title == "Dup High"
+        and ranked[0].score == 900
+        and ranked[1].url == "https://mid.example"
+        and ranked[1].score == 700;
+    } else {};
+    bad = bad + expect_true(
+        "sources: score_match and rank_and_dedupe score, dedupe, sort, and truncate",
+        sc_hit > 500 and sc_host > sc_path and sc_miss == 0 and ranked_ok
+    );
+
+    // Command output parsing for TSV and plain lines formats.
+    var tab: str = std::strn::from_byte(9);
+    var nl: str = std::strn::from_byte(10);
+    var tsv_raw: str =
+    "Fol Lang" + tab + "https://fol-lang.dev" + tab + "Official site" + nl
+    + "Docs" + tab + "https://docs.rs" + nl;
+    var tsv_items: vec[sources::SourceItem] = sources::parse_source_output(tsv_raw, "tsv", "BM", 750);
+    var lines_raw: str = "https://a.example" + nl + "https://b.example" + nl;
+    var line_items: vec[sources::SourceItem] = sources::parse_source_output(lines_raw, "lines", "LN", 600);
+    var[mut] tsv_ok: bol = false;
+    if (.len(tsv_items) == 2) {
+        tsv_ok = tsv_items[0].title == "Fol Lang"
+        and tsv_items[0].url == "https://fol-lang.dev"
+        and tsv_items[0].subtitle == "Official site"
+        and tsv_items[0].tag == "BM"
+        and tsv_items[0].score == 750
+        and tsv_items[1].title == "Docs"
+        and tsv_items[1].url == "https://docs.rs"
+        and tsv_items[1].subtitle == "https://docs.rs";
+    } else {};
+    var[mut] lines_ok: bol = false;
+    if (.len(line_items) == 2) {
+        lines_ok = line_items[0].title == "https://a.example"
+        and line_items[0].url == "https://a.example"
+        and line_items[0].tag == "LN"
+        and line_items[0].score == 600
+        and line_items[1].url == "https://b.example";
+    } else {};
+    bad = bad + expect_true(
+        "sources: parse_source_output parses tsv and lines outputs",
+        tsv_ok and lines_ok
+    );
+
+    // Local surf history TSV record and load roundtrip.
+    var dash: str = std::strn::from_byte(45);
+    var tmp_dir: str = "/tmp/surf-test-hist-" + std::fmt::int_to_str(std::os::ppid()) + dash + std::fmt::int_to_str(std::time::now_ms());
+    var _rm0: int = ts_rm_rf(tmp_dir);
+    var hist_path: str = tmp_dir + "/history.tsv";
+    sources::record_surf_history(hist_path, "Example Site", "https://example.org");
+    sources::record_surf_history(hist_path, "Fol Lang", "https://fol-lang.dev");
+    sources::record_surf_history(hist_path, "Fol Lang Home", "https://fol-lang.dev");
+    sources::record_surf_history(hist_path, "Blank", "about:blank");
+    var hist: vec[sources::SourceItem] = sources::load_surf_history(hist_path, 10);
+    var[mut] hist_ok: bol = false;
+    if (.len(hist) == 2) {
+        hist_ok = hist[0].url == "https://fol-lang.dev"
+        and hist[0].title == "Fol Lang Home"
+        and hist[0].tag == "HIST"
+        and hist[0].score > hist[1].score
+        and hist[1].url == "https://example.org"
+        and hist[1].title == "Example Site"
+        and hist[1].tag == "HIST";
+    } else {};
+    var _rm1: int = ts_rm_rf(tmp_dir);
+    bad = bad + expect_true(
+        "sources: record_surf_history and load_surf_history roundtrip with visit counts",
+        hist_ok
+    );
+
+    // Omnibar and UI skin cycle keybindings and action names.
+    var dkeys: vec[binds::KeyBind] = binds::default_keys();
+    var ctrl_shift: int = .bit_or(binds::MOD_CTRL, binds::MOD_SHIFT);
+    var act_omni: vec[int] = binds::action_from_name("omnibar");
+    var act_cyc: vec[int] = binds::action_from_name("cycle_ui_theme");
+    var[mut] act_ok: bol = false;
+    if (.len(act_omni) >= 1 and .len(act_cyc) >= 1) {
+        act_ok = act_omni[0] == binds::ACT_OMNIBAR_OPEN
+        and act_cyc[0] == binds::ACT_CYCLE_UI_THEME;
+    } else {};
+    bad = bad + expect_true(
+        "binds: Ctrl+l maps to ACT_OMNIBAR_OPEN, Ctrl+Shift+y to ACT_CYCLE_UI_THEME, and action_from_name matches",
+        ts_has_key_bind([bor]dkeys, binds::MOD_CTRL, binds::GDK_KEY_l, binds::ACT_OMNIBAR_OPEN)
+        and ts_has_key_bind([bor]dkeys, ctrl_shift, binds::GDK_KEY_y, binds::ACT_CYCLE_UI_THEME)
+        and act_ok
+    );
+
+    return bad;
+};

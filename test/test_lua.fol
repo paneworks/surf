@@ -50,6 +50,51 @@ fun lua_has_key(
     return false;
 };
 
+fun lua_has_engine(
+    items[bor]: vec[config::LuaEnginePatch],
+    id: str,
+    bang: str,
+    name: str,
+    url: str,
+): bol = {
+    var n: int = .len(items);
+    var[mut] i: int = 0;
+    loop (i < n) {
+        var e: config::LuaEnginePatch = items[i];
+        if (e.id == id and e.bang == bang and e.name == name and e.url == url) {
+            return true;
+        } else {};
+        i = i + 1;
+    };
+    return false;
+};
+
+fun lua_has_source(
+    items[bor]: vec[config::LuaSourcePatch],
+    name: str,
+    tag: str,
+    prefix: str,
+    priority: int,
+    cmd: str,
+    has_fn: bol,
+): bol = {
+    var n: int = .len(items);
+    var[mut] i: int = 0;
+    loop (i < n) {
+        var s: config::LuaSourcePatch = items[i];
+        if (s.name == name
+            and s.tag == tag
+            and s.prefix == prefix
+            and s.priority == priority
+            and s.cmd == cmd
+            and s.has_fn == has_fn) {
+            return true;
+        } else {};
+        i = i + 1;
+    };
+    return false;
+};
+
 pro[] run_lua_tests(): int = {
     var[mut] bad: int = 0;
 
@@ -146,6 +191,75 @@ pro[] run_lua_tests(): int = {
         and r_miss.ok and (not r_miss.found)
         and config::config_path_from("/xdg/cfg", "/home/u") == "/xdg/cfg/surf/init.lua"
         and config::config_path_from("", "/home/u") == "/home/u/.config/surf/init.lua"
+    );
+
+    // Theme, UI skin, engines, command source, and live Lua source callback extraction.
+    var ui_src: str =
+    "local surf = require('surf')" + nl
+    + "surf.theme = { dark = 'catppuccin-mocha', light = 'catppuccin-latte' }" + nl
+    + "surf.ui = { theme = 'material', accent = '#93e189', font = 'JetBrains Mono', font_size = 14, status_pill = true, progress_bar = false }" + nl
+    + "surf.engines = {" + nl
+    + "  crates = { bang = 'cr', name = 'crates.io', url = 'https://crates.io/search?q={query}' }," + nl
+    + "  custom = 'https://search.example.org/?q={query}'," + nl
+    + " }" + nl
+    + "surf.sources.bookmarks = {" + nl
+    + "  tag = 'BM'," + nl
+    + "  prefix = 'b '," + nl
+    + "  priority = 80," + nl
+    + "  ttl_ms = 5000," + nl
+    + "  format = 'tsv'," + nl
+    + "  cmd = 'cat ~/.surf/bookmarks.tsv'," + nl
+    + " }" + nl
+    + "surf.source('custom_fn', {" + nl
+    + "  tag = 'LUA'," + nl
+    + "  prefix = 'c '," + nl
+    + "  priority = 95," + nl
+    + "  search = function(q)" + nl
+    + "    local enc = surf.url_encode(q)" + nl
+    + "    return { { title = 'Lookup ' .. q, url = 'https://docs.rs/releases/search?query=' .. enc, subtitle = 'enc:' .. enc, tag = 'LUA', score = 99 } }" + nl
+    + "  end," + nl
+    + "})" + nl;
+    var[mut] sr: config::LuaSessionResult = config::eval_lua_session_str(ui_src, "test_ui_sources.lua");
+    bad = bad + expect_true(
+        "lua: surf.theme, surf.ui, surf.engines, surf.sources cmd, and surf.source callback extraction",
+        sr.cfg.ok and sr.cfg.found and .len(sr.cfg.diags) == 0 and sr.session.active
+        and sr.cfg.theme_dark == "catppuccin-mocha"
+        and sr.cfg.theme_light == "catppuccin-latte"
+        and sr.cfg.ui_skin == "material"
+        and sr.cfg.ui_accent == "#93e189"
+        and sr.cfg.ui_font == "JetBrains Mono"
+        and sr.cfg.ui_font_size == 14
+        and sr.cfg.ui_status_pill == 2
+        and sr.cfg.ui_progress_bar == 1
+        and lua_has_engine([bor]sr.cfg.engines, "crates", "cr", "crates.io", "https://crates.io/search?q={query}")
+        and lua_has_engine([bor]sr.cfg.engines, "custom", "", "custom", "https://search.example.org/?q={query}")
+        and lua_has_source([bor]sr.cfg.sources, "bookmarks", "BM", "b ", 80, "cat ~/.surf/bookmarks.tsv", false)
+        and lua_has_source([bor]sr.cfg.sources, "custom_fn", "LUA", "c ", 95, "", true)
+    );
+
+    // Live query_lua_source execution invoking a Lua callback using surf.url_encode.
+    var q_rust: vec[config::LuaQueryItem] = config::query_lua_source([mut, bor]sr.session, "custom_fn", "rust");
+    var q_enc: vec[config::LuaQueryItem] = config::query_lua_source([mut, bor]sr.session, "custom_fn", "rust lang&1");
+    var q_none: vec[config::LuaQueryItem] = config::query_lua_source([mut, bor]sr.session, "missing_src", "rust");
+    var[mut] q_rust_ok: bol = false;
+    if (.len(q_rust) == 1) {
+        q_rust_ok = q_rust[0].title == "Lookup rust"
+        and q_rust[0].url == "https://docs.rs/releases/search?query=rust"
+        and q_rust[0].subtitle == "enc:rust"
+        and q_rust[0].tag == "LUA"
+        and q_rust[0].score == 99;
+    } else {};
+    var[mut] q_enc_ok: bol = false;
+    if (.len(q_enc) == 1) {
+        q_enc_ok = q_enc[0].title == "Lookup rust lang&1"
+        and q_enc[0].url == "https://docs.rs/releases/search?query=rust%20lang%261"
+        and q_enc[0].subtitle == "enc:rust%20lang%261"
+        and q_enc[0].tag == "LUA"
+        and q_enc[0].score == 99;
+    } else {};
+    bad = bad + expect_true(
+        "lua: query_lua_source executes live Lua callback with surf.url_encode",
+        q_rust_ok and q_enc_ok and .len(q_none) == 0
     );
 
     return bad;

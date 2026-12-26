@@ -8,6 +8,8 @@ use uri: loc = {"../src/core/uri"};
 use title: loc = {"../src/core/title"};
 use tls: loc = {"../src/core/tls"};
 use binds: loc = {"../src/core/binds"};
+use theme: loc = {"../src/core/theme"};
+use sources: loc = {"../src/core/sources"};
 use dbus: loc = {"../src/dbus"};
 use cli: loc = {"../src/cli"};
 use config: loc = {"../src/config"};
@@ -36,6 +38,7 @@ pro[] main(): int = {
     bad = bad + run_dbus_tests();
     bad = bad + run_lua_tests();
     bad = bad + run_ipc_tests();
+    bad = bad + run_theme_sources_tests();
 
     std::io::echo_str("failures: " + std::fmt::int_to_str(bad));
     return bad;
