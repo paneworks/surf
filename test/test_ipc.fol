@@ -1,0 +1,38 @@
+// Local Unix socket RPC line parser tests.
+
+pro[] run_ipc_tests(): int = {
+    var[mut] bad: int = 0;
+
+    // Single-word RPC commands.
+    var r_ping: ipc::RpcRequest = ipc::parse_rpc_line(10, "ping");
+    var r_list: ipc::RpcRequest = ipc::parse_rpc_line(11, "list");
+    bad = bad + expect_true(
+        "ipc: parse_rpc_line parses ping and list",
+        r_ping.client_fd == 10 and r_ping.cmd == "ping" and r_ping.id == "" and r_ping.arg == ""
+        and r_list.client_fd == 11 and r_list.cmd == "list" and r_list.id == "" and r_list.arg == ""
+    );
+
+    // Instance-targeted commands with optional and multi-word arguments.
+    var r_uri: ipc::RpcRequest = ipc::parse_rpc_line(12, "uri surf-1");
+    var r_go: ipc::RpcRequest = ipc::parse_rpc_line(13, "go surf-1 https://example.com");
+    var r_find: ipc::RpcRequest = ipc::parse_rpc_line(14, "find surf-1 hello world");
+    var r_eval: ipc::RpcRequest = ipc::parse_rpc_line(15, "eval surf-1 document.title");
+    bad = bad + expect_true(
+        "ipc: parse_rpc_line parses uri, go, find, and eval commands",
+        r_uri.client_fd == 12 and r_uri.cmd == "uri" and r_uri.id == "surf-1" and r_uri.arg == ""
+        and r_go.client_fd == 13 and r_go.cmd == "go" and r_go.id == "surf-1" and r_go.arg == "https://example.com"
+        and r_find.client_fd == 14 and r_find.cmd == "find" and r_find.id == "surf-1" and r_find.arg == "hello world"
+        and r_eval.client_fd == 15 and r_eval.cmd == "eval" and r_eval.id == "surf-1" and r_eval.arg == "document.title"
+    );
+
+    // Case normalization, extra whitespace, and empty input handling.
+    var r_pad: ipc::RpcRequest = ipc::parse_rpc_line(16, "  GO   surf-2   https://fol-lang.dev  ");
+    var r_empty: ipc::RpcRequest = ipc::parse_rpc_line(17, "   ");
+    bad = bad + expect_true(
+        "ipc: parse_rpc_line normalizes command case, trims padding, and handles empty lines",
+        r_pad.cmd == "go" and r_pad.id == "surf-2" and r_pad.arg == "https://fol-lang.dev"
+        and r_empty.cmd == "" and r_empty.id == "" and r_empty.arg == ""
+    );
+
+    return bad;
+};

@@ -1,0 +1,152 @@
+// Embedded Lua 5.4 configuration evaluation, validation diagnostics, and file loading tests.
+
+fun lua_has_int(items[bor]: vec[config::LuaIntSetting], k: str, v: int): bol = {
+    var n: int = .len(items);
+    var[mut] i: int = 0;
+    loop (i < n) {
+        if (items[i].key == k and items[i].value == v) { return true; } else {};
+        i = i + 1;
+    };
+    return false;
+};
+
+fun lua_has_str(items[bor]: vec[config::LuaStrSetting], k: str, v: str): bol = {
+    var n: int = .len(items);
+    var[mut] i: int = 0;
+    loop (i < n) {
+        if (items[i].key == k and items[i].value == v) { return true; } else {};
+        i = i + 1;
+    };
+    return false;
+};
+
+fun lua_has_flt(items[bor]: vec[config::LuaFltSetting], k: str, lo: flt, hi: flt): bol = {
+    var n: int = .len(items);
+    var[mut] i: int = 0;
+    loop (i < n) {
+        if (items[i].key == k and items[i].value > lo and items[i].value < hi) { return true; } else {};
+        i = i + 1;
+    };
+    return false;
+};
+
+fun lua_has_key(
+    items[bor]: vec[config::LuaKeyPatch],
+    spec: str,
+    action: str,
+    arg_i: int,
+    arg_s: str,
+    unbind: bol,
+): bol = {
+    var n: int = .len(items);
+    var[mut] i: int = 0;
+    loop (i < n) {
+        var k: config::LuaKeyPatch = items[i];
+        if (k.spec == spec and k.action == action and k.arg_i == arg_i and k.arg_s == arg_s and k.unbind == unbind) {
+            return true;
+        } else {};
+        i = i + 1;
+    };
+    return false;
+};
+
+pro[] run_lua_tests(): int = {
+    var[mut] bad: int = 0;
+
+    // Full valid Lua config setting options, paths, commands, uri_rules, styles, certs, and keys.
+    var nl: str = std::strn::from_byte(10);
+    var full_src: str =
+    "local surf = require('surf')" + nl
+    + "surf.options.javascript = false" + nl
+    + "surf.options.webgl = true" + nl
+    + "surf.options.dark_mode = 'auto'" + nl
+    + "surf.options.font_size = 16" + nl
+    + "surf.options.zoom_level = 1.25" + nl
+    + "surf.options.cookie_policies = 'Aa@'" + nl
+    + "surf.options.width = 1280" + nl
+    + "surf.options.height = 720" + nl
+    + "surf.paths.scriptfile = '~/.surf/custom.js'" + nl
+    + "surf.paths.cookiefile = '~/.surf/cookies.txt'" + nl
+    + "surf.commands.prompt = 'fuzzel --dmenu'" + nl
+    + "surf.commands.plumb = 'xdg-open'" + nl
+    + "surf.uri_rules = { { match = 'example\\\\.org', javascript = false, zoom_level = 1.5 } }" + nl
+    + "surf.styles = { { match = '.*', file = 'dark.css' } }" + nl
+    + "surf.certs = { { match = '://corp\\\\.local/', file = 'corp.pem' } }" + nl
+    + "surf.keys['ctrl+g'] = 'prompt_go'" + nl
+    + "surf.keys['ctrl+p'] = false" + nl
+    + "surf.keys['ctrl+shift+r'] = { action = 'reload', arg = true }" + nl
+    + "surf.keys['ctrl+shift+s'] = { action = 'toggle', arg = 'javascript' }" + nl;
+    var r_full: config::LuaConfigResult = config::eval_lua_config_str(full_src, "test_full.lua");
+    var[mut] rule_ok: bol = false;
+    if (.len(r_full.uri_rules) == 1) {
+        var r0: config::LuaRulePatch = r_full.uri_rules[0];
+        rule_ok = r0.pattern == "example\\.org"
+        and lua_has_int([bor]r0.ints, "javascript", 0)
+        and lua_has_flt([bor]r0.flts, "zoom_level", 1.49, 1.51);
+    } else {};
+    var[mut] site_ok: bol = false;
+    if (.len(r_full.styles) == 1 and .len(r_full.certs) == 1) {
+        site_ok = r_full.styles[0].pattern == ".*" and r_full.styles[0].file == "dark.css"
+        and r_full.certs[0].pattern == "://corp\\.local/" and r_full.certs[0].file == "corp.pem";
+    } else {};
+    bad = bad + expect_true(
+        "lua: eval_lua_config_str extracts options, paths, commands, uri_rules, styles, certs, and keys",
+        r_full.ok and r_full.found and .len(r_full.diags) == 0
+        and lua_has_int([bor]r_full.ints, "javascript", 0)
+        and lua_has_int([bor]r_full.ints, "webgl", 1)
+        and lua_has_int([bor]r_full.ints, "dark_mode", 2)
+        and lua_has_int([bor]r_full.ints, "font_size", 16)
+        and lua_has_int([bor]r_full.ints, "width", 1280)
+        and lua_has_int([bor]r_full.ints, "height", 720)
+        and lua_has_flt([bor]r_full.flts, "zoom_level", 1.24, 1.26)
+        and lua_has_str([bor]r_full.strs, "cookie_policies", "Aa@")
+        and lua_has_str([bor]r_full.strs, "scriptfile", "~/.surf/custom.js")
+        and lua_has_str([bor]r_full.strs, "cookiefile", "~/.surf/cookies.txt")
+        and lua_has_str([bor]r_full.strs, "prompt", "fuzzel --dmenu")
+        and lua_has_str([bor]r_full.strs, "plumb", "xdg-open")
+        and rule_ok and site_ok
+        and lua_has_key([bor]r_full.keys, "ctrl+g", "prompt_go", 0, "", false)
+        and lua_has_key([bor]r_full.keys, "ctrl+p", "", 0, "", true)
+        and lua_has_key([bor]r_full.keys, "ctrl+shift+r", "reload", 1, "", false)
+        and lua_has_key([bor]r_full.keys, "ctrl+shift+s", "toggle", 0, "javascript", false)
+    );
+
+    // Syntax error and runtime error return ok=false with diagnostics.
+    var r_syn: config::LuaConfigResult = config::eval_lua_config_str("local broken = (" + nl, "syn.lua");
+    var r_run: config::LuaConfigResult = config::eval_lua_config_str("error('boom_runtime')" + nl, "run.lua");
+    var[mut] run_diag_ok: bol = false;
+    if (.len(r_run.diags) >= 1) {
+        run_diag_ok = std::strn::contains(r_run.diags[0].message, "boom_runtime");
+    } else {};
+    bad = bad + expect_true(
+        "lua: syntax and runtime errors return ok=false with non-empty diags",
+        (not r_syn.ok) and .len(r_syn.diags) >= 1
+        and (not r_run.ok) and .len(r_run.diags) >= 1 and run_diag_ok
+    );
+
+    // Unknown option key emits a validation diagnostic.
+    var unk_src: str = "local surf = require('surf')" + nl + "surf.options.bogus_option = true" + nl;
+    var r_unk: config::LuaConfigResult = config::eval_lua_config_str(unk_src, "unk.lua");
+    var[mut] unk_diag_ok: bol = false;
+    if (.len(r_unk.diags) >= 1) {
+        unk_diag_ok = std::strn::contains(r_unk.diags[0].message, "bogus_option");
+    } else {};
+    bad = bad + expect_true(
+        "lua: unknown option key produces validation diagnostic",
+        (not r_unk.ok) and .len(r_unk.diags) >= 1 and unk_diag_ok
+    );
+
+    // Loading shipped config/init.lua succeeds cleanly and missing files report found=false.
+    var r_file: config::LuaConfigResult = config::load_lua_config("config/init.lua");
+    var r_miss: config::LuaConfigResult = config::load_lua_config("/tmp/surf-does-not-exist-987654.lua");
+    bad = bad + expect_true(
+        "lua: load_lua_config parses config/init.lua cleanly and handles missing files",
+        r_file.ok and r_file.found and .len(r_file.diags) == 0
+        and .len(r_file.ints) > 0 and .len(r_file.keys) > 0
+        and r_miss.ok and (not r_miss.found)
+        and config::config_path_from("/xdg/cfg", "/home/u") == "/xdg/cfg/surf/init.lua"
+        and config::config_path_from("", "/home/u") == "/home/u/.config/surf/init.lua"
+    );
+
+    return bad;
+};

@@ -1,0 +1,42 @@
+// Headless test suite runner for surf core, CLI, D-Bus, Lua config, and IPC modules.
+
+use std: pkg = {"std"};
+use regex: loc = {"../src/core/regex"};
+use paths: loc = {"../src/core/paths"};
+use params: loc = {"../src/core/params"};
+use uri: loc = {"../src/core/uri"};
+use title: loc = {"../src/core/title"};
+use tls: loc = {"../src/core/tls"};
+use binds: loc = {"../src/core/binds"};
+use dbus: loc = {"../src/dbus"};
+use cli: loc = {"../src/cli"};
+use config: loc = {"../src/config"};
+use ipc: loc = {"../src/ipc"};
+
+pro[] expect_true(label: str, ok: bol): int = {
+    when(ok) {
+        case(true) {
+            std::io::echo_str("ok   " + label);
+            return 0;
+        }
+        * {
+            std::io::echo_str("FAIL " + label);
+            return 1;
+        }
+    }
+};
+
+pro[] main(): int = {
+    var[mut] bad: int = 0;
+
+    bad = bad + run_cli_tests();
+    bad = bad + run_params_tests();
+    bad = bad + run_paths_uri_tests();
+    bad = bad + run_title_tls_tests();
+    bad = bad + run_dbus_tests();
+    bad = bad + run_lua_tests();
+    bad = bad + run_ipc_tests();
+
+    std::io::echo_str("failures: " + std::fmt::int_to_str(bad));
+    return bad;
+};
