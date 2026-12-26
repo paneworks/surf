@@ -1,0 +1,69 @@
+// Window title, toggle indicator string, and page TLS status formatting.
+
+use std: pkg = {"std"};
+use params: loc = {"../params"};
+
+fun title_i_u8(v: int): u8 = {
+    var b: u8 = .narrow(.bit_and(v, 255)) || 0;
+    return b;
+};
+
+fun param_is_on(ps[bor]: vec[params::ParamEntry], idx: int): bol = {
+    if (idx < 0 or idx >= .len(ps)) { return false; } else {};
+    return ps[idx].ival != 0;
+};
+
+fun flag_byte(enabled: bol, upper: int, lower: int): u8 = {
+    if (enabled) { return title_i_u8(upper); } else {};
+    return title_i_u8(lower);
+};
+
+// Build the 9-character browser feature indicator string.
+fun[exp] format_togglestats(ps[bor]: vec[params::ParamEntry], cookie_idx: int): str = {
+    var[mut] cpols: str = "@Aa";
+    if (params::P_COOKIE_POLICIES < .len(ps)) {
+        cpols = ps[params::P_COOKIE_POLICIES].sval;
+    } else {};
+    var[mut] out: vec[u8] = {};
+    out.push(title_i_u8(params::cookie_policy_char(cpols, cookie_idx)));
+    out.push(flag_byte(param_is_on(ps, params::P_CARET_BROWSING), 67, 99));
+    out.push(flag_byte(param_is_on(ps, params::P_GEOLOCATION), 71, 103));
+    out.push(flag_byte(param_is_on(ps, params::P_DISK_CACHE), 68, 100));
+    out.push(flag_byte(param_is_on(ps, params::P_LOAD_IMAGES), 73, 105));
+    out.push(flag_byte(param_is_on(ps, params::P_JAVASCRIPT), 83, 115));
+    out.push(flag_byte(param_is_on(ps, params::P_STYLE), 77, 109));
+    out.push(flag_byte(param_is_on(ps, params::P_CERTIFICATE), 88, 120));
+    out.push(flag_byte(param_is_on(ps, params::P_STRICT_TLS), 84, 116));
+    return .str_from_bytes(out);
+};
+
+fun[exp] format_pagestats(is_https: bol, has_tls_err: bol, is_insecure: bol): str = {
+    if (is_https) {
+        if (has_tls_err or is_insecure) { return std::strn::from_byte(85); } else {};
+        return std::strn::from_byte(84);
+    } else {};
+    return std::strn::from_byte(45);
+};
+
+fun[exp] format_window_title(
+    show_indicators: bol,
+    progress: int,
+    ps[bor]: vec[params::ParamEntry],
+    cookie_idx: int,
+    is_https: bol,
+    has_tls_err: bol,
+    is_insecure: bol,
+    title: str,
+    overtitle: str,
+): str = {
+    var[mut] name: str = title;
+    if (.len(overtitle) > 0) { name = overtitle; } else {};
+    if (not show_indicators) { return name; } else {};
+    var ts: str = format_togglestats(ps, cookie_idx);
+    var pg: str = format_pagestats(is_https, has_tls_err, is_insecure);
+    var colon: str = std::strn::from_byte(58);
+    if (progress != 100) {
+        return std::strn::from_byte(91) + std::fmt::int_to_str(progress) + "%] " + ts + colon + pg + " | " + name;
+    } else {};
+    return ts + colon + pg + " | " + name;
+};
