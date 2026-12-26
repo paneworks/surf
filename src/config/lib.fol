@@ -1,0 +1,166 @@
+// Embedded Lua 5.4 config loader, patch types, validation, and inotify watcher.
+
+use std: pkg = {"std"};
+use lheap: pkg = {"luna/heap"};
+use lval: pkg = {"luna/value"};
+use lcmp: pkg = {"luna/compiler"};
+use lvm: pkg = {"luna/vm"};
+use lstd: pkg = {"luna/stdlib"};
+
+con[exp] DIAG_WARN: int = 1;
+con[exp] DIAG_ERROR: int = 2;
+
+typ[exp] ConfigDiag: rec = {
+    level: int,
+    file: str,
+    line: int,
+    message: str,
+};
+
+typ[exp] LuaIntSetting: rec = {
+    key: str,
+    value: int,
+};
+
+typ[exp] LuaStrSetting: rec = {
+    key: str,
+    value: str,
+};
+
+typ[exp] LuaFltSetting: rec = {
+    key: str,
+    value: flt,
+};
+
+typ[exp] LuaKeyPatch: rec = {
+    spec: str,
+    action: str,
+    arg_i: int,
+    arg_s: str,
+    unbind: bol,
+};
+
+typ[exp] LuaRulePatch: rec = {
+    pattern: str,
+    ints: vec[LuaIntSetting],
+    strs: vec[LuaStrSetting],
+    flts: vec[LuaFltSetting],
+};
+
+typ[exp] LuaSitePatch: rec = {
+    pattern: str,
+    file: str,
+};
+
+typ[exp] LuaConfigResult: rec = {
+    ok: bol,
+    found: bol,
+    path: str,
+    ints: vec[LuaIntSetting],
+    strs: vec[LuaStrSetting],
+    flts: vec[LuaFltSetting],
+    keys: vec[LuaKeyPatch],
+    uri_rules: vec[LuaRulePatch],
+    styles: vec[LuaSitePatch],
+    certs: vec[LuaSitePatch],
+    diags: vec[ConfigDiag],
+};
+
+fun[exp] empty_lua_config_result(path: str, found: bol): LuaConfigResult = {
+    return {
+        ok = true,
+        found = found,
+        path = path,
+        ints = {},
+        strs = {},
+        flts = {},
+        keys = {},
+        uri_rules = {},
+        styles = {},
+        certs = {},
+        diags = {},
+    };
+};
+
+fun[exp] config_path_from(xdg_config: str, home: str): str = {
+    if (.len(xdg_config) > 0) {
+        return std::path::join(std::path::join(xdg_config, "surf"), "init.lua");
+    } else {};
+    if (.len(home) > 0) {
+        return std::path::join(std::path::join(std::path::join(home, ".config"), "surf"), "init.lua");
+    } else {};
+    return "";
+};
+
+pro[exp] default_config_path(): str = {
+    return config_path_from(std::os::env("XDG_CONFIG_HOME"), std::os::env("HOME"));
+};
+
+pro[exp] eval_lua_config_str(source: str, label: str): LuaConfigResult = {
+    var bytes: vec[u8] = .str_bytes(source);
+    return eval_surf_lua_bytes([bor]bytes, label, true);
+};
+
+pro[exp] load_lua_config(path: str): LuaConfigResult = {
+    if (.len(path) == 0 or not .file_exists(path)) {
+        return empty_lua_config_result(path, false);
+    } else {};
+    var bytes: vec[u8] = .read_bytes(path);
+    return eval_surf_lua_bytes([bor]bytes, path, true);
+};
+
+pro[exp] open_config_watcher(cfg_path: str): int = {
+    if (.len(cfg_path) == 0) { return 0 - 1; } else {};
+    var dir: str = std::path::parent(cfg_path);
+    if (.len(dir) == 0 or not .is_dir(dir)) { return 0 - 1; } else {};
+    var ino: int = std::fs::inotify_open();
+    if (ino < 0) { return 0 - 1; } else {};
+    var _nb: int = std::unix::set_nonblock(ino, true);
+    var mask: int = std::fs::IN_CLOSE_WRITE + std::fs::IN_MOVED_TO + std::fs::IN_CREATE;
+    var wd: int = std::fs::inotify_watch(ino, dir, mask);
+    if (wd < 0) {
+        var _cl: int = std::unix::close(ino);
+        return 0 - 1;
+    } else {};
+    return ino;
+};
+
+pro[exp] poll_config_watcher(ino_fd: int): bol = {
+    if (ino_fd < 0) { return false; } else {};
+    var changed: vec[str] = std::fs::inotify_read(ino_fd);
+    var n: int = .len(changed);
+    var[mut] i: int = 0;
+    loop (i < n) {
+        var name: str = std::strn::trim(changed[i]);
+        if (std::strn::ends_with(name, ".lua")) {
+            return true;
+        } else {};
+        i = i + 1;
+    };
+    return false;
+};
+
+pro[exp] validate_config_file(path: str): int = {
+    var nl: str = .byte_to_str(10);
+    var colon: str = .byte_to_str(58);
+    if (.len(path) == 0 or not .file_exists(path)) {
+        std::io::write_err("surf: config file not found: " + path + nl);
+        return 1;
+    } else {};
+    var res: LuaConfigResult = load_lua_config(path);
+    var ds: vec[ConfigDiag] = res.diags;
+    var dn: int = .len(ds);
+    var[mut] i: int = 0;
+    loop (i < dn) {
+        var d: ConfigDiag = ds[i];
+        var[mut] sev: str = "warn";
+        if (d.level == DIAG_ERROR) { sev = "error"; } else {};
+        std::io::write_err(d.file + colon + std::fmt::int_to_str(d.line) + ": [" + sev + "] " + d.message + nl);
+        i = i + 1;
+    };
+    if (not res.ok) {
+        return 1;
+    } else {};
+    std::io::echo_str("ok: " + path);
+    return 0;
+};
