@@ -9,7 +9,7 @@ con[exp] MOD_CTRL: int = 4;
 con[exp] MOD_ALT: int = 8;
 con[exp] MOD_SUPER: int = 67108864;
 con[exp] MODKEY: int = 4;
-con[exp] CLEANMASK_BITS: int = 5;
+con[exp] CLEANMASK_BITS: int = 13;
 
 con[exp] GDK_KEY_space: int = 0x20;
 con[exp] GDK_KEY_plus: int = 0x2b;
@@ -98,6 +98,9 @@ con[exp] ACT_CLICK_NAVIGATE: int = 18;
 con[exp] ACT_CLICK_NEW_WINDOW: int = 19;
 con[exp] ACT_CLICK_EXTERN_PLAYER: int = 20;
 con[exp] ACT_SPAWN: int = 21;
+con[exp] ACT_OMNIBAR_OPEN: int = 22;
+con[exp] ACT_FINDBAR_OPEN: int = 23;
+con[exp] ACT_CYCLE_UI_THEME: int = 24;
 
 typ[exp] KeyBind: rec = {
     mod: int,
@@ -128,15 +131,19 @@ fun bb(t: int, m: int, b: int, act: int, ai: int, as_s: str, stop: bol): ButtonB
 fun[exp] default_keys(): vec[KeyBind] = {
     var ms: int = .bit_or(MODKEY, MOD_SHIFT);
     return {
-        kb(MODKEY, GDK_KEY_g, ACT_PROMPT_GO, 0, "Go:"),
-        kb(MODKEY, GDK_KEY_f, ACT_PROMPT_FIND, 0, "Find:"),
-        kb(MODKEY, GDK_KEY_slash, ACT_PROMPT_FIND, 0, "Find:"),
+        kb(ms, GDK_KEY_g, ACT_PROMPT_GO, 0, "Go:"),
+        kb(MODKEY, GDK_KEY_l, ACT_OMNIBAR_OPEN, 0, ""),
+        kb(MODKEY, GDK_KEY_g, ACT_OMNIBAR_OPEN, 0, ""),
+        kb(MODKEY, GDK_KEY_f, ACT_FINDBAR_OPEN, 0, ""),
+        kb(MODKEY, GDK_KEY_slash, ACT_FINDBAR_OPEN, 0, ""),
         kb(MOD_NONE, GDK_KEY_Escape, ACT_STOP, 0, ""),
         kb(MODKEY, GDK_KEY_c, ACT_STOP, 0, ""),
         kb(ms, GDK_KEY_r, ACT_RELOAD, 1, ""),
         kb(MODKEY, GDK_KEY_r, ACT_RELOAD, 0, ""),
-        kb(MODKEY, GDK_KEY_l, ACT_NAVIGATE, 1, ""),
+        kb(ms, GDK_KEY_l, ACT_NAVIGATE, 1, ""),
+        kb(MOD_ALT, GDK_KEY_Right, ACT_NAVIGATE, 1, ""),
         kb(MODKEY, GDK_KEY_h, ACT_NAVIGATE, 0 - 1, ""),
+        kb(MOD_ALT, GDK_KEY_Left, ACT_NAVIGATE, 0 - 1, ""),
         kb(MODKEY, GDK_KEY_j, ACT_SCROLL_V, 10, ""),
         kb(MODKEY, GDK_KEY_k, ACT_SCROLL_V, 0 - 10, ""),
         kb(MODKEY, GDK_KEY_space, ACT_SCROLL_V, 50, ""),
@@ -158,13 +165,13 @@ fun[exp] default_keys(): vec[KeyBind] = {
         kb(MOD_NONE, GDK_KEY_F11, ACT_TOGGLE_FULLSCREEN, 0, ""),
         kb(ms, GDK_KEY_o, ACT_TOGGLE_INSPECTOR, 0, ""),
         kb(ms, GDK_KEY_c, ACT_TOGGLE_PARAM, params::P_CARET_BROWSING, ""),
-        kb(ms, GDK_KEY_g, ACT_TOGGLE_PARAM, params::P_GEOLOCATION, ""),
         kb(ms, GDK_KEY_s, ACT_TOGGLE_PARAM, params::P_JAVASCRIPT, ""),
         kb(ms, GDK_KEY_i, ACT_TOGGLE_PARAM, params::P_LOAD_IMAGES, ""),
         kb(ms, GDK_KEY_b, ACT_TOGGLE_PARAM, params::P_SCROLL_BARS, ""),
         kb(ms, GDK_KEY_t, ACT_TOGGLE_PARAM, params::P_STRICT_TLS, ""),
         kb(ms, GDK_KEY_m, ACT_TOGGLE_PARAM, params::P_STYLE, ""),
         kb(ms, GDK_KEY_d, ACT_TOGGLE_PARAM, params::P_DARK_MODE, ""),
+        kb(ms, GDK_KEY_y, ACT_CYCLE_UI_THEME, 0, ""),
         kb(MODKEY, GDK_KEY_F1, ACT_SHOW_XID, 0, ""),
     };
 };
@@ -310,5 +317,8 @@ fun[exp] action_from_name(name: str): vec[int] = {
     if (k == "toggle_certificate") { return { ACT_TOGGLE_PARAM, params::P_CERTIFICATE }; } else {};
     if (k == "toggle_indicators") { return { ACT_TOGGLE_PARAM, params::P_SHOW_INDICATORS }; } else {};
     if (k == "spawn") { return { ACT_SPAWN, 0 }; } else {};
+    if (k == "omnibar" or k == "url_bar") { return { ACT_OMNIBAR_OPEN, 0 }; } else {};
+    if (k == "findbar") { return { ACT_FINDBAR_OPEN, 0 }; } else {};
+    if (k == "cycle_ui_theme" or k == "cycle_theme") { return { ACT_CYCLE_UI_THEME, 0 }; } else {};
     return { ACT_NONE, 0 };
 };
