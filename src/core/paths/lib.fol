@@ -1,0 +1,278 @@
+// Path normalization, tilde and user home expansion, directory/file setup, and Lua file discovery.
+
+use std: pkg = {"std"};
+
+fun paths_u8_i(b: u8): int = {
+    var v: int = .widen(b);
+    return v;
+};
+
+fun[exp] expand_tilde(path: str, home_dir: str): str = {
+    if (.len(home_dir) == 0 or .len(path) == 0) { return path; } else {};
+    if (.len(path) == 1 and std::strn::byte_at(path, 0) == 126) { return home_dir; } else {};
+    if (std::strn::starts_with(path, "~/")) {
+        if (.len(path) == 2) { return home_dir; } else {};
+        return std::path::join(home_dir, std::strn::sub(path, 2, .len(path) - 2));
+    } else {};
+    return path;
+};
+
+fun str_in_vec(v[bor]: vec[str], target: str): bol = {
+    var n: int = .len(v);
+    var[mut] i: int = 0;
+    loop (i < n) {
+        if (v[i] == target) { return true; } else {};
+        i = i + 1;
+    };
+    return false;
+};
+
+fun str_less(a: str, b: str): bol = {
+    var ab: vec[u8] = .str_bytes(a);
+    var bb: vec[u8] = .str_bytes(b);
+    var na: int = .len(ab);
+    var nb: int = .len(bb);
+    var lim: int = .min(na, nb);
+    var[mut] i: int = 0;
+    loop (i < lim) {
+        var av: int = paths_u8_i(ab[i]);
+        var bv: int = paths_u8_i(bb[i]);
+        if (av != bv) { return av < bv; } else {};
+        i = i + 1;
+    };
+    return na < nb;
+};
+
+fun[exp] sort_strs(items: vec[str]): vec[str] = {
+    var[mut] out: vec[str] = items;
+    var n: int = .len(out);
+    var[mut] i: int = 1;
+    loop (i < n) {
+        var key: str = out[i];
+        var[mut] j: int = i - 1;
+        loop (j >= 0 and str_less(key, out[j])) {
+            out[j + 1] = out[j];
+            j = j - 1;
+        };
+        out[j + 1] = key;
+        i = i + 1;
+    };
+    return out;
+};
+
+fun[exp] normalize_path_str(raw: str): str = {
+    var slash: str = std::strn::from_byte(47);
+    var dot: str = std::strn::from_byte(46);
+    var is_abs: bol = .len(raw) > 0 and std::strn::byte_at(raw, 0) == 47;
+    var bs: vec[u8] = .str_bytes(raw);
+    var n: int = .len(bs);
+    var[mut] segs: vec[str] = {};
+    var[mut] i: int = 0;
+    loop (i < n) {
+        loop (i < n and paths_u8_i(bs[i]) == 47) { i = i + 1; };
+        var start: int = i;
+        loop (i < n and paths_u8_i(bs[i]) != 47) { i = i + 1; };
+        if (i > start) {
+            var seg: str = std::strn::sub(raw, start, i - start);
+            if (seg == dot) {
+            } else {
+                if (seg == "..") {
+                    if (.len(segs) > 0 and segs[.len(segs) - 1] != "..") {
+                        segs.pop();
+                    } else {
+                        if (not is_abs) { segs.push(".."); } else {};
+                    };
+                } else {
+                    segs.push(seg);
+                };
+            };
+        } else {};
+    };
+    var[mut] out: str = "";
+    if (is_abs) { out = slash; } else {};
+    var sn: int = .len(segs);
+    var[mut] si: int = 0;
+    loop (si < sn) {
+        if (si > 0) { out = out + slash; } else {};
+        out = out + segs[si];
+        si = si + 1;
+    };
+    if (.len(out) == 0) { return dot; } else {};
+    return out;
+};
+
+fun[exp] path_basename(p: str): str = {
+    var bs: vec[u8] = .str_bytes(p);
+    var n: int = .len(bs);
+    var[mut] i: int = n - 1;
+    loop (i >= 0) {
+        var b: int = paths_u8_i(bs[i]);
+        if (b == 47) {
+            return std::strn::sub(p, i + 1, n - i - 1);
+        } else {};
+        i = i - 1;
+    };
+    return p;
+};
+
+// Recursively collect sorted *.lua files and visited directories under `dir`.
+pro[exp] collect_lua_files_rec(
+    dir: str,
+    depth: int,
+    out_files[mut, bor]: vec[str],
+    out_dirs[mut, bor]: vec[str],
+): non = {
+    if (depth > 8 or .len(dir) == 0 or not .is_dir(dir)) { return; } else {};
+    var slash: str = std::strn::from_byte(47);
+    var norm_d: str = normalize_path_str(dir);
+    if (not str_in_vec([bor]out_dirs, norm_d)) { out_dirs.push(norm_d); } else {};
+    var entries: vec[str] = sort_strs(std::strn::lines(std::fs::dir_list(norm_d)));
+    var en: int = .len(entries);
+    var[mut] i: int = 0;
+    loop (i < en) {
+        var raw: str = std::strn::trim(entries[i]);
+        if (.len(raw) > 0) {
+            var is_sub: bol = std::strn::ends_with(raw, slash);
+            var[mut] name: str = raw;
+            if (is_sub and .len(raw) > 1) {
+                name = std::strn::sub(raw, 0, .len(raw) - 1);
+            } else {};
+            var full: str = std::path::join(norm_d, name);
+            if (is_sub or .is_dir(full)) {
+                collect_lua_files_rec(full, depth + 1, out_files, out_dirs);
+            } else {
+                if (std::strn::ends_with(name, ".lua") and .file_exists(full)) {
+                    out_files.push(normalize_path_str(full));
+                } else {};
+            };
+        } else {};
+        i = i + 1;
+    };
+    return;
+};
+
+// Look up a login user's home directory from /etc/passwd.
+pro[exp] lookup_user_home(user: str): str = {
+    if (.len(user) == 0 or not .file_exists("/etc/passwd")) { return ""; } else {};
+    var colon: str = std::strn::from_byte(58);
+    var lines: vec[str] = std::strn::lines(std::fs::read_file("/etc/passwd"));
+    var n: int = .len(lines);
+    var[mut] i: int = 0;
+    loop (i < n) {
+        var ln: str = lines[i];
+        if (.len(ln) > 0) {
+            var parts: vec[str] = std::strn::split(ln, colon);
+            if (.len(parts) >= 6 and parts[0] == user) {
+                return parts[5];
+            } else {};
+        } else {};
+        i = i + 1;
+    };
+    return "";
+};
+
+pro[exp] current_home_dir(): str = {
+    var env_home: str = std::os::env("HOME");
+    if (.len(env_home) > 0) { return env_home; } else {};
+    var env_user: str = std::os::env("USER");
+    if (.len(env_user) > 0) {
+        var uh: str = lookup_user_home(env_user);
+        if (.len(uh) > 0) { return uh; } else {};
+    } else {};
+    return "";
+};
+
+// Expand ~, ~/rest, ~user, and ~user/rest using home_dir or /etc/passwd.
+pro[exp] expand_tilde_ex(path: str, home_dir: str): str = {
+    var plen: int = .len(path);
+    if (plen == 0 or std::strn::byte_at(path, 0) != 126) { return path; } else {};
+    if (plen == 1 or std::strn::byte_at(path, 1) == 47) {
+        var[mut] base: str = home_dir;
+        if (.len(base) == 0) { base = current_home_dir(); } else {};
+        if (.len(base) == 0) { return path; } else {};
+        if (plen <= 2) { return base; } else {};
+        return std::path::join(base, std::strn::sub(path, 2, plen - 2));
+    } else {};
+    var slash: str = std::strn::from_byte(47);
+    var tail: str = std::strn::sub(path, 1, plen - 1);
+    var sl: int = std::strn::find(tail, slash);
+    var[mut] uname: str = tail;
+    var[mut] rest: str = "";
+    if (sl >= 0) {
+        uname = std::strn::sub(tail, 0, sl);
+        rest = std::strn::sub(tail, sl + 1, .len(tail) - sl - 1);
+    } else {};
+    var uhome: str = lookup_user_home(uname);
+    if (.len(uhome) == 0) { return path; } else {};
+    if (.len(rest) == 0) { return uhome; } else {};
+    return std::path::join(uhome, rest);
+};
+
+// Create path and any missing parent directories, applying `mode` to newly created dirs.
+pro[exp] mkdir_p(path: str, mode: int): bol = {
+    if (.len(path) == 0) { return false; } else {};
+    var target: str = normalize_path_str(path);
+    if (.is_dir(target)) { return true; } else {};
+    var slash: str = std::strn::from_byte(47);
+    var is_abs: bol = .len(target) > 0 and std::strn::byte_at(target, 0) == 47;
+    var parts: vec[str] = std::strn::split(target, slash);
+    var[mut] missing: vec[str] = {};
+    var[mut] cur: str = "";
+    if (is_abs) { cur = slash; } else {};
+    var[mut] i: int = 0;
+    loop (i < .len(parts)) {
+        var seg: str = parts[i];
+        if (.len(seg) > 0) {
+            if (.len(cur) == 0) {
+                cur = seg;
+            } else {
+                if (cur == slash) { cur = slash + seg; } else { cur = cur + slash + seg; };
+            };
+            if (not .is_dir(cur)) { missing.push(cur); } else {};
+        } else {};
+        i = i + 1;
+    };
+    var mh: int = std::os::spawn("mkdir", { "-p", target });
+    if (mh >= 0) {
+        var _rc: int = std::os::await_child(mh);
+    } else {};
+    if (not .is_dir(target)) { return false; } else {};
+    var[mut] mi: int = 0;
+    loop (mi < .len(missing)) {
+        var _cm: int = std::fs::chmod(missing[mi], mode);
+        mi = mi + 1;
+    };
+    return true;
+};
+
+// Tilde-expand `path`, create directory recursively with 0o700, and resolve its canonical path.
+pro[exp] buildpath(path: str, home_dir: str): str = {
+    var expanded: str = expand_tilde_ex(path, home_dir);
+    if (.len(expanded) == 0) { return ""; } else {};
+    if (not mkdir_p(expanded, 448)) { return ""; } else {};
+    var resolved: str = std::fs::resolve(expanded);
+    if (.len(resolved) > 0) { return resolved; } else {};
+    return normalize_path_str(expanded);
+};
+
+// Ensure parent directory (0o700) and file (0o600) exist, returning the canonicalized path.
+pro[exp] buildfile(path: str, home_dir: str): str = {
+    var expanded: str = expand_tilde_ex(path, home_dir);
+    if (.len(expanded) == 0) { return ""; } else {};
+    var parent: str = std::path::parent(expanded);
+    var base: str = path_basename(expanded);
+    if (.len(base) == 0) { return ""; } else {};
+    var[mut] bpath: str = "";
+    if (.len(parent) > 0) {
+        bpath = buildpath(parent, home_dir);
+        if (.len(bpath) == 0) { return ""; } else {};
+    } else {
+        bpath = std::fs::resolve(std::strn::from_byte(46));
+    };
+    var fpath: str = std::path::join(bpath, base);
+    var fd: int = std::fs::open_append(fpath);
+    if (fd < 0) { return ""; } else {};
+    var _cl: int = std::fs::close(fd);
+    var _cm: int = std::fs::chmod(fpath, 384);
+    return fpath;
+};
