@@ -1,0 +1,314 @@
+// GDK keysym and modifier constants, default key/button bindings, and key spec parsing.
+
+use std: pkg = {"std"};
+use params: loc = {"../params"};
+
+con[exp] MOD_NONE: int = 0;
+con[exp] MOD_SHIFT: int = 1;
+con[exp] MOD_CTRL: int = 4;
+con[exp] MOD_ALT: int = 8;
+con[exp] MOD_SUPER: int = 67108864;
+con[exp] MODKEY: int = 4;
+con[exp] CLEANMASK_BITS: int = 5;
+
+con[exp] GDK_KEY_space: int = 0x20;
+con[exp] GDK_KEY_plus: int = 0x2b;
+con[exp] GDK_KEY_minus: int = 0x2d;
+con[exp] GDK_KEY_slash: int = 0x2f;
+con[exp] GDK_KEY_equal: int = 0x3d;
+con[exp] GDK_KEY_a: int = 97;
+con[exp] GDK_KEY_b: int = 98;
+con[exp] GDK_KEY_c: int = 99;
+con[exp] GDK_KEY_d: int = 100;
+con[exp] GDK_KEY_e: int = 101;
+con[exp] GDK_KEY_f: int = 102;
+con[exp] GDK_KEY_g: int = 103;
+con[exp] GDK_KEY_h: int = 104;
+con[exp] GDK_KEY_i: int = 105;
+con[exp] GDK_KEY_j: int = 106;
+con[exp] GDK_KEY_k: int = 107;
+con[exp] GDK_KEY_l: int = 108;
+con[exp] GDK_KEY_m: int = 109;
+con[exp] GDK_KEY_n: int = 110;
+con[exp] GDK_KEY_o: int = 111;
+con[exp] GDK_KEY_p: int = 112;
+con[exp] GDK_KEY_q: int = 113;
+con[exp] GDK_KEY_r: int = 114;
+con[exp] GDK_KEY_s: int = 115;
+con[exp] GDK_KEY_t: int = 116;
+con[exp] GDK_KEY_u: int = 117;
+con[exp] GDK_KEY_v: int = 118;
+con[exp] GDK_KEY_w: int = 119;
+con[exp] GDK_KEY_x: int = 120;
+con[exp] GDK_KEY_y: int = 121;
+con[exp] GDK_KEY_z: int = 122;
+con[exp] GDK_KEY_BackSpace: int = 0xff08;
+con[exp] GDK_KEY_Tab: int = 0xff09;
+con[exp] GDK_KEY_Return: int = 0xff0d;
+con[exp] GDK_KEY_Escape: int = 0xff1b;
+con[exp] GDK_KEY_Home: int = 0xff50;
+con[exp] GDK_KEY_Left: int = 0xff51;
+con[exp] GDK_KEY_Up: int = 0xff52;
+con[exp] GDK_KEY_Right: int = 0xff53;
+con[exp] GDK_KEY_Down: int = 0xff54;
+con[exp] GDK_KEY_Page_Up: int = 0xff55;
+con[exp] GDK_KEY_Page_Down: int = 0xff56;
+con[exp] GDK_KEY_End: int = 0xff57;
+con[exp] GDK_KEY_F1: int = 0xffbe;
+con[exp] GDK_KEY_F2: int = 0xffbf;
+con[exp] GDK_KEY_F3: int = 0xffc0;
+con[exp] GDK_KEY_F4: int = 0xffc1;
+con[exp] GDK_KEY_F5: int = 0xffc2;
+con[exp] GDK_KEY_F6: int = 0xffc3;
+con[exp] GDK_KEY_F7: int = 0xffc4;
+con[exp] GDK_KEY_F8: int = 0xffc5;
+con[exp] GDK_KEY_F9: int = 0xffc6;
+con[exp] GDK_KEY_F10: int = 0xffc7;
+con[exp] GDK_KEY_F11: int = 0xffc8;
+con[exp] GDK_KEY_F12: int = 0xffc9;
+
+con[exp] ON_DOC: int = 2;
+con[exp] ON_LINK: int = 4;
+con[exp] ON_IMG: int = 8;
+con[exp] ON_MEDIA: int = 16;
+con[exp] ON_EDIT: int = 32;
+con[exp] ON_BAR: int = 64;
+con[exp] ON_SEL: int = 128;
+con[exp] ON_ANY: int = 254;
+
+con[exp] ACT_NONE: int = 0;
+con[exp] ACT_PROMPT_GO: int = 1;
+con[exp] ACT_PROMPT_FIND: int = 2;
+con[exp] ACT_STOP: int = 3;
+con[exp] ACT_RELOAD: int = 4;
+con[exp] ACT_NAVIGATE: int = 5;
+con[exp] ACT_SCROLL_V: int = 6;
+con[exp] ACT_SCROLL_H: int = 7;
+con[exp] ACT_ZOOM: int = 8;
+con[exp] ACT_CLIPBOARD: int = 9;
+con[exp] ACT_FIND_STEP: int = 10;
+con[exp] ACT_PRINT: int = 11;
+con[exp] ACT_SHOW_CERT: int = 12;
+con[exp] ACT_TOGGLE_COOKIE: int = 13;
+con[exp] ACT_TOGGLE_FULLSCREEN: int = 14;
+con[exp] ACT_TOGGLE_INSPECTOR: int = 15;
+con[exp] ACT_TOGGLE_PARAM: int = 16;
+con[exp] ACT_SHOW_XID: int = 17;
+con[exp] ACT_CLICK_NAVIGATE: int = 18;
+con[exp] ACT_CLICK_NEW_WINDOW: int = 19;
+con[exp] ACT_CLICK_EXTERN_PLAYER: int = 20;
+con[exp] ACT_SPAWN: int = 21;
+
+typ[exp] KeyBind: rec = {
+    mod: int,
+    keyval: int,
+    action: int,
+    arg_i: int,
+    arg_s: str,
+};
+
+typ[exp] ButtonBind: rec = {
+    target: int,
+    mask: int,
+    button: int,
+    action: int,
+    arg_i: int,
+    arg_s: str,
+    stop_event: bol,
+};
+
+fun kb(m: int, k: int, act: int, ai: int, as_s: str): KeyBind = {
+    return { mod = m, keyval = k, action = act, arg_i = ai, arg_s = as_s };
+};
+
+fun bb(t: int, m: int, b: int, act: int, ai: int, as_s: str, stop: bol): ButtonBind = {
+    return { target = t, mask = m, button = b, action = act, arg_i = ai, arg_s = as_s, stop_event = stop };
+};
+
+fun[exp] default_keys(): vec[KeyBind] = {
+    var ms: int = .bit_or(MODKEY, MOD_SHIFT);
+    return {
+        kb(MODKEY, GDK_KEY_g, ACT_PROMPT_GO, 0, "Go:"),
+        kb(MODKEY, GDK_KEY_f, ACT_PROMPT_FIND, 0, "Find:"),
+        kb(MODKEY, GDK_KEY_slash, ACT_PROMPT_FIND, 0, "Find:"),
+        kb(MOD_NONE, GDK_KEY_Escape, ACT_STOP, 0, ""),
+        kb(MODKEY, GDK_KEY_c, ACT_STOP, 0, ""),
+        kb(ms, GDK_KEY_r, ACT_RELOAD, 1, ""),
+        kb(MODKEY, GDK_KEY_r, ACT_RELOAD, 0, ""),
+        kb(MODKEY, GDK_KEY_l, ACT_NAVIGATE, 1, ""),
+        kb(MODKEY, GDK_KEY_h, ACT_NAVIGATE, 0 - 1, ""),
+        kb(MODKEY, GDK_KEY_j, ACT_SCROLL_V, 10, ""),
+        kb(MODKEY, GDK_KEY_k, ACT_SCROLL_V, 0 - 10, ""),
+        kb(MODKEY, GDK_KEY_space, ACT_SCROLL_V, 50, ""),
+        kb(MODKEY, GDK_KEY_b, ACT_SCROLL_V, 0 - 50, ""),
+        kb(MODKEY, GDK_KEY_i, ACT_SCROLL_H, 10, ""),
+        kb(MODKEY, GDK_KEY_u, ACT_SCROLL_H, 0 - 10, ""),
+        kb(ms, GDK_KEY_j, ACT_ZOOM, 0 - 1, ""),
+        kb(ms, GDK_KEY_k, ACT_ZOOM, 1, ""),
+        kb(ms, GDK_KEY_q, ACT_ZOOM, 0, ""),
+        kb(MODKEY, GDK_KEY_minus, ACT_ZOOM, 0 - 1, ""),
+        kb(MODKEY, GDK_KEY_plus, ACT_ZOOM, 1, ""),
+        kb(MODKEY, GDK_KEY_p, ACT_CLIPBOARD, 1, ""),
+        kb(MODKEY, GDK_KEY_y, ACT_CLIPBOARD, 0, ""),
+        kb(MODKEY, GDK_KEY_n, ACT_FIND_STEP, 1, ""),
+        kb(ms, GDK_KEY_n, ACT_FIND_STEP, 0 - 1, ""),
+        kb(ms, GDK_KEY_p, ACT_PRINT, 0, ""),
+        kb(MODKEY, GDK_KEY_t, ACT_SHOW_CERT, 0, ""),
+        kb(ms, GDK_KEY_a, ACT_TOGGLE_COOKIE, 0, ""),
+        kb(MOD_NONE, GDK_KEY_F11, ACT_TOGGLE_FULLSCREEN, 0, ""),
+        kb(ms, GDK_KEY_o, ACT_TOGGLE_INSPECTOR, 0, ""),
+        kb(ms, GDK_KEY_c, ACT_TOGGLE_PARAM, params::P_CARET_BROWSING, ""),
+        kb(ms, GDK_KEY_g, ACT_TOGGLE_PARAM, params::P_GEOLOCATION, ""),
+        kb(ms, GDK_KEY_s, ACT_TOGGLE_PARAM, params::P_JAVASCRIPT, ""),
+        kb(ms, GDK_KEY_i, ACT_TOGGLE_PARAM, params::P_LOAD_IMAGES, ""),
+        kb(ms, GDK_KEY_b, ACT_TOGGLE_PARAM, params::P_SCROLL_BARS, ""),
+        kb(ms, GDK_KEY_t, ACT_TOGGLE_PARAM, params::P_STRICT_TLS, ""),
+        kb(ms, GDK_KEY_m, ACT_TOGGLE_PARAM, params::P_STYLE, ""),
+        kb(ms, GDK_KEY_d, ACT_TOGGLE_PARAM, params::P_DARK_MODE, ""),
+        kb(MODKEY, GDK_KEY_F1, ACT_SHOW_XID, 0, ""),
+    };
+};
+
+fun[exp] default_buttons(): vec[ButtonBind] = {
+    return {
+        bb(ON_LINK, MOD_NONE, 2, ACT_CLICK_NEW_WINDOW, 0, "", true),
+        bb(ON_LINK, MODKEY, 2, ACT_CLICK_NEW_WINDOW, 1, "", true),
+        bb(ON_LINK, MODKEY, 1, ACT_CLICK_NEW_WINDOW, 1, "", true),
+        bb(ON_ANY, MOD_NONE, 8, ACT_CLICK_NAVIGATE, 0 - 1, "", true),
+        bb(ON_ANY, MOD_NONE, 9, ACT_CLICK_NAVIGATE, 1, "", true),
+        bb(ON_MEDIA, MODKEY, 1, ACT_CLICK_EXTERN_PLAYER, 0, "", true),
+    };
+};
+
+fun keyval_from_token(tok: str): int = {
+    var n: int = .len(tok);
+    if (n == 0) { return 0; } else {};
+    if (n == 1) {
+        var b: int = std::strn::byte_at(tok, 0);
+        if (b >= 65 and b <= 90) { return b + 32; } else {};
+        if (b >= 32 and b <= 126) { return b; } else {};
+        return 0;
+    } else {};
+    if (tok == "escape" or tok == "esc") { return GDK_KEY_Escape; } else {};
+    if (tok == "space") { return GDK_KEY_space; } else {};
+    if (tok == "return" or tok == "enter") { return GDK_KEY_Return; } else {};
+    if (tok == "tab") { return GDK_KEY_Tab; } else {};
+    if (tok == "backspace") { return GDK_KEY_BackSpace; } else {};
+    if (tok == "slash") { return GDK_KEY_slash; } else {};
+    if (tok == "minus") { return GDK_KEY_minus; } else {};
+    if (tok == "plus") { return GDK_KEY_plus; } else {};
+    if (tok == "equal") { return GDK_KEY_equal; } else {};
+    if (tok == "home") { return GDK_KEY_Home; } else {};
+    if (tok == "end") { return GDK_KEY_End; } else {};
+    if (tok == "left") { return GDK_KEY_Left; } else {};
+    if (tok == "right") { return GDK_KEY_Right; } else {};
+    if (tok == "up") { return GDK_KEY_Up; } else {};
+    if (tok == "down") { return GDK_KEY_Down; } else {};
+    if (tok == "page_up" or tok == "pageup") { return GDK_KEY_Page_Up; } else {};
+    if (tok == "page_down" or tok == "pagedown") { return GDK_KEY_Page_Down; } else {};
+    if (tok == "f1") { return GDK_KEY_F1; } else {};
+    if (tok == "f2") { return GDK_KEY_F2; } else {};
+    if (tok == "f3") { return GDK_KEY_F3; } else {};
+    if (tok == "f4") { return GDK_KEY_F4; } else {};
+    if (tok == "f5") { return GDK_KEY_F5; } else {};
+    if (tok == "f6") { return GDK_KEY_F6; } else {};
+    if (tok == "f7") { return GDK_KEY_F7; } else {};
+    if (tok == "f8") { return GDK_KEY_F8; } else {};
+    if (tok == "f9") { return GDK_KEY_F9; } else {};
+    if (tok == "f10") { return GDK_KEY_F10; } else {};
+    if (tok == "f11") { return GDK_KEY_F11; } else {};
+    if (tok == "f12") { return GDK_KEY_F12; } else {};
+    return 0;
+};
+
+fun mod_from_token(tok: str): int = {
+    if (tok == "ctrl" or tok == "control") { return MOD_CTRL; } else {};
+    if (tok == "shift") { return MOD_SHIFT; } else {};
+    if (tok == "alt" or tok == "mod1") { return MOD_ALT; } else {};
+    if (tok == "super" or tok == "mod4" or tok == "meta") { return MOD_SUPER; } else {};
+    return 0;
+};
+
+// Parse a key spec such as "ctrl+shift+r" or "ctrl++" into { ok, mod, keyval }.
+fun[exp] parse_key_spec(spec: str): vec[int] = {
+    var s: str = std::strn::to_lower(std::strn::trim(spec));
+    var n: int = .len(s);
+    if (n == 0) { return { 0, 0, 0 }; } else {};
+    var[mut] toks: vec[str] = {};
+    var[mut] start: int = 0;
+    var[mut] i: int = 0;
+    loop (i < n) {
+        if (std::strn::byte_at(s, i) == 43) {
+            if (i == n - 1 and (i == start or std::strn::byte_at(s, i - 1) == 43)) {
+                toks.push("plus");
+                start = n;
+                break;
+            } else {};
+            if (i > start) {
+                toks.push(std::strn::trim(std::strn::sub(s, start, i - start)));
+            } else {};
+            start = i + 1;
+        } else {};
+        i = i + 1;
+    };
+    if (start < n) {
+        toks.push(std::strn::trim(std::strn::sub(s, start, n - start)));
+    } else {};
+    var tn: int = .len(toks);
+    if (tn == 0) { return { 0, 0, 0 }; } else {};
+    var[mut] mods: int = 0;
+    var[mut] ti: int = 0;
+    loop (ti < tn - 1) {
+        var mb: int = mod_from_token(toks[ti]);
+        if (mb == 0) { return { 0, 0, 0 }; } else {};
+        mods = .bit_or(mods, mb);
+        ti = ti + 1;
+    };
+    var kv: int = keyval_from_token(toks[tn - 1]);
+    if (kv == 0) { return { 0, 0, 0 }; } else {};
+    return { 1, mods, kv };
+};
+
+// Map a named action string to { action, arg_i }.
+fun[exp] action_from_name(name: str): vec[int] = {
+    var k: str = std::strn::to_lower(std::strn::trim(name));
+    if (k == "prompt_go" or k == "go") { return { ACT_PROMPT_GO, 0 }; } else {};
+    if (k == "prompt_find" or k == "find") { return { ACT_PROMPT_FIND, 0 }; } else {};
+    if (k == "stop") { return { ACT_STOP, 0 }; } else {};
+    if (k == "reload") { return { ACT_RELOAD, 0 }; } else {};
+    if (k == "reload_nocache" or k == "reload_hard") { return { ACT_RELOAD, 1 }; } else {};
+    if (k == "back" or k == "navigate_back") { return { ACT_NAVIGATE, 0 - 1 }; } else {};
+    if (k == "forward" or k == "navigate_forward") { return { ACT_NAVIGATE, 1 }; } else {};
+    if (k == "scroll_down") { return { ACT_SCROLL_V, 10 }; } else {};
+    if (k == "scroll_up") { return { ACT_SCROLL_V, 0 - 10 }; } else {};
+    if (k == "scroll_page_down") { return { ACT_SCROLL_V, 50 }; } else {};
+    if (k == "scroll_page_up") { return { ACT_SCROLL_V, 0 - 50 }; } else {};
+    if (k == "scroll_right") { return { ACT_SCROLL_H, 10 }; } else {};
+    if (k == "scroll_left") { return { ACT_SCROLL_H, 0 - 10 }; } else {};
+    if (k == "zoom_in") { return { ACT_ZOOM, 1 }; } else {};
+    if (k == "zoom_out") { return { ACT_ZOOM, 0 - 1 }; } else {};
+    if (k == "zoom_reset") { return { ACT_ZOOM, 0 }; } else {};
+    if (k == "clipboard_paste" or k == "paste") { return { ACT_CLIPBOARD, 1 }; } else {};
+    if (k == "clipboard_copy" or k == "copy") { return { ACT_CLIPBOARD, 0 }; } else {};
+    if (k == "find_next") { return { ACT_FIND_STEP, 1 }; } else {};
+    if (k == "find_prev") { return { ACT_FIND_STEP, 0 - 1 }; } else {};
+    if (k == "print") { return { ACT_PRINT, 0 }; } else {};
+    if (k == "show_cert" or k == "cert") { return { ACT_SHOW_CERT, 0 }; } else {};
+    if (k == "toggle_cookie" or k == "toggle_cookie_policy") { return { ACT_TOGGLE_COOKIE, 0 }; } else {};
+    if (k == "toggle_fullscreen" or k == "fullscreen") { return { ACT_TOGGLE_FULLSCREEN, 0 }; } else {};
+    if (k == "toggle_inspector" or k == "inspector") { return { ACT_TOGGLE_INSPECTOR, 0 }; } else {};
+    if (k == "show_xid" or k == "show_instance_id") { return { ACT_SHOW_XID, 0 }; } else {};
+    if (k == "toggle_caret" or k == "toggle_caret_browsing") { return { ACT_TOGGLE_PARAM, params::P_CARET_BROWSING }; } else {};
+    if (k == "toggle_geolocation") { return { ACT_TOGGLE_PARAM, params::P_GEOLOCATION }; } else {};
+    if (k == "toggle_javascript" or k == "toggle_js") { return { ACT_TOGGLE_PARAM, params::P_JAVASCRIPT }; } else {};
+    if (k == "toggle_images" or k == "toggle_load_images") { return { ACT_TOGGLE_PARAM, params::P_LOAD_IMAGES }; } else {};
+    if (k == "toggle_scrollbars") { return { ACT_TOGGLE_PARAM, params::P_SCROLL_BARS }; } else {};
+    if (k == "toggle_tls" or k == "toggle_strict_tls") { return { ACT_TOGGLE_PARAM, params::P_STRICT_TLS }; } else {};
+    if (k == "toggle_style") { return { ACT_TOGGLE_PARAM, params::P_STYLE }; } else {};
+    if (k == "toggle_dark_mode" or k == "toggle_dark") { return { ACT_TOGGLE_PARAM, params::P_DARK_MODE }; } else {};
+    if (k == "toggle_disk_cache") { return { ACT_TOGGLE_PARAM, params::P_DISK_CACHE }; } else {};
+    if (k == "toggle_certificate") { return { ACT_TOGGLE_PARAM, params::P_CERTIFICATE }; } else {};
+    if (k == "toggle_indicators") { return { ACT_TOGGLE_PARAM, params::P_SHOW_INDICATORS }; } else {};
+    if (k == "spawn") { return { ACT_SPAWN, 0 }; } else {};
+    return { ACT_NONE, 0 };
+};
