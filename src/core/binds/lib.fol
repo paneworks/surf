@@ -15,7 +15,11 @@ con[exp] GDK_KEY_space: int = 0x20;
 con[exp] GDK_KEY_plus: int = 0x2b;
 con[exp] GDK_KEY_minus: int = 0x2d;
 con[exp] GDK_KEY_slash: int = 0x2f;
+con[exp] GDK_KEY_0: int = 0x30;
 con[exp] GDK_KEY_equal: int = 0x3d;
+con[exp] GDK_KEY_bracketleft: int = 0x5b;
+con[exp] GDK_KEY_bracketright: int = 0x5d;
+con[exp] GDK_KEY_underscore: int = 0x5f;
 con[exp] GDK_KEY_a: int = 97;
 con[exp] GDK_KEY_b: int = 98;
 con[exp] GDK_KEY_c: int = 99;
@@ -66,6 +70,17 @@ con[exp] GDK_KEY_F9: int = 0xffc6;
 con[exp] GDK_KEY_F10: int = 0xffc7;
 con[exp] GDK_KEY_F11: int = 0xffc8;
 con[exp] GDK_KEY_F12: int = 0xffc9;
+con[exp] GDK_KEY_KP_Add: int = 0xffab;
+con[exp] GDK_KEY_KP_Subtract: int = 0xffad;
+con[exp] GDK_KEY_KP_0: int = 0xffb0;
+con[exp] GDK_KEY_KP_Equal: int = 0xffbd;
+con[exp] GDK_KEY_XF86Back: int = 0x1008ff26;
+con[exp] GDK_KEY_XF86Forward: int = 0x1008ff27;
+con[exp] GDK_KEY_XF86Stop: int = 0x1008ff28;
+con[exp] GDK_KEY_XF86Refresh: int = 0x1008ff29;
+con[exp] GDK_KEY_XF86Reload: int = 0x1008ff73;
+con[exp] GDK_KEY_XF86ZoomIn: int = 0x1008ff8b;
+con[exp] GDK_KEY_XF86ZoomOut: int = 0x1008ff8c;
 
 con[exp] ON_DOC: int = 2;
 con[exp] ON_LINK: int = 4;
@@ -101,6 +116,10 @@ con[exp] ACT_SPAWN: int = 21;
 con[exp] ACT_OMNIBAR_OPEN: int = 22;
 con[exp] ACT_FINDBAR_OPEN: int = 23;
 con[exp] ACT_CYCLE_UI_THEME: int = 24;
+con[exp] ACT_SCROLL_TOP: int = 25;
+con[exp] ACT_SCROLL_BOTTOM: int = 26;
+con[exp] ACT_NEW_WINDOW: int = 27;
+con[exp] ACT_CLOSE_WINDOW: int = 28;
 
 typ[exp] KeyBind: rec = {
     mod: int,
@@ -130,39 +149,90 @@ fun bb(t: int, m: int, b: int, act: int, ai: int, as_s: str, stop: bol): ButtonB
 
 fun[exp] default_keys(): vec[KeyBind] = {
     var ms: int = .bit_or(MODKEY, MOD_SHIFT);
+    var ma: int = .bit_or(MODKEY, MOD_ALT);
+    var sa: int = .bit_or(MOD_SHIFT, MOD_ALT);
     return {
+        // Omnibar, prompts, and find.
         kb(ms, GDK_KEY_g, ACT_PROMPT_GO, 0, "Go:"),
         kb(MODKEY, GDK_KEY_l, ACT_OMNIBAR_OPEN, 0, ""),
         kb(MODKEY, GDK_KEY_g, ACT_OMNIBAR_OPEN, 0, ""),
+        kb(MOD_ALT, GDK_KEY_d, ACT_OMNIBAR_OPEN, 0, ""),
+        kb(MOD_NONE, GDK_KEY_F6, ACT_OMNIBAR_OPEN, 0, ""),
         kb(MODKEY, GDK_KEY_f, ACT_FINDBAR_OPEN, 0, ""),
         kb(MODKEY, GDK_KEY_slash, ACT_FINDBAR_OPEN, 0, ""),
+        kb(ms, GDK_KEY_f, ACT_PROMPT_FIND, 0, "Find:"),
+        kb(MODKEY, GDK_KEY_n, ACT_FIND_STEP, 1, ""),
+        kb(MOD_NONE, GDK_KEY_F3, ACT_FIND_STEP, 1, ""),
+        kb(ms, GDK_KEY_n, ACT_FIND_STEP, 0 - 1, ""),
+        kb(MOD_SHIFT, GDK_KEY_F3, ACT_FIND_STEP, 0 - 1, ""),
+
+        // Stop, reload, and history navigation.
         kb(MOD_NONE, GDK_KEY_Escape, ACT_STOP, 0, ""),
-        kb(MODKEY, GDK_KEY_c, ACT_STOP, 0, ""),
-        kb(ms, GDK_KEY_r, ACT_RELOAD, 1, ""),
+        kb(MOD_NONE, GDK_KEY_XF86Stop, ACT_STOP, 0, ""),
         kb(MODKEY, GDK_KEY_r, ACT_RELOAD, 0, ""),
-        kb(ms, GDK_KEY_l, ACT_NAVIGATE, 1, ""),
-        kb(MOD_ALT, GDK_KEY_Right, ACT_NAVIGATE, 1, ""),
+        kb(MOD_NONE, GDK_KEY_F5, ACT_RELOAD, 0, ""),
+        kb(MOD_NONE, GDK_KEY_XF86Reload, ACT_RELOAD, 0, ""),
+        kb(MOD_NONE, GDK_KEY_XF86Refresh, ACT_RELOAD, 0, ""),
+        kb(ms, GDK_KEY_r, ACT_RELOAD, 1, ""),
+        kb(MODKEY, GDK_KEY_F5, ACT_RELOAD, 1, ""),
+        kb(MOD_SHIFT, GDK_KEY_F5, ACT_RELOAD, 1, ""),
         kb(MODKEY, GDK_KEY_h, ACT_NAVIGATE, 0 - 1, ""),
         kb(MOD_ALT, GDK_KEY_Left, ACT_NAVIGATE, 0 - 1, ""),
+        kb(MODKEY, GDK_KEY_bracketleft, ACT_NAVIGATE, 0 - 1, ""),
+        kb(MOD_NONE, GDK_KEY_XF86Back, ACT_NAVIGATE, 0 - 1, ""),
+        kb(ms, GDK_KEY_l, ACT_NAVIGATE, 1, ""),
+        kb(MOD_ALT, GDK_KEY_Right, ACT_NAVIGATE, 1, ""),
+        kb(MODKEY, GDK_KEY_bracketright, ACT_NAVIGATE, 1, ""),
+        kb(MOD_NONE, GDK_KEY_XF86Forward, ACT_NAVIGATE, 1, ""),
+
+        // Vertical, horizontal, and page-boundary scrolling.
         kb(MODKEY, GDK_KEY_j, ACT_SCROLL_V, 10, ""),
         kb(MODKEY, GDK_KEY_k, ACT_SCROLL_V, 0 - 10, ""),
+        kb(MODKEY, GDK_KEY_d, ACT_SCROLL_V, 50, ""),
         kb(MODKEY, GDK_KEY_space, ACT_SCROLL_V, 50, ""),
         kb(MODKEY, GDK_KEY_b, ACT_SCROLL_V, 0 - 50, ""),
+        kb(ms, GDK_KEY_space, ACT_SCROLL_V, 0 - 50, ""),
+        kb(MODKEY, GDK_KEY_Page_Down, ACT_SCROLL_V, 80, ""),
+        kb(MODKEY, GDK_KEY_Page_Up, ACT_SCROLL_V, 0 - 80, ""),
+        kb(MODKEY, GDK_KEY_Home, ACT_SCROLL_TOP, 0, ""),
+        kb(MODKEY, GDK_KEY_End, ACT_SCROLL_BOTTOM, 0, ""),
+        kb(MOD_ALT, GDK_KEY_g, ACT_SCROLL_TOP, 0, ""),
+        kb(sa, GDK_KEY_g, ACT_SCROLL_BOTTOM, 0, ""),
         kb(MODKEY, GDK_KEY_i, ACT_SCROLL_H, 10, ""),
         kb(MODKEY, GDK_KEY_u, ACT_SCROLL_H, 0 - 10, ""),
-        kb(ms, GDK_KEY_j, ACT_ZOOM, 0 - 1, ""),
-        kb(ms, GDK_KEY_k, ACT_ZOOM, 1, ""),
-        kb(ms, GDK_KEY_q, ACT_ZOOM, 0, ""),
-        kb(MODKEY, GDK_KEY_minus, ACT_ZOOM, 0 - 1, ""),
+
+        // Zoom controls across standard, shifted, numpad, and media keys.
+        kb(MODKEY, GDK_KEY_equal, ACT_ZOOM, 1, ""),
+        kb(ms, GDK_KEY_equal, ACT_ZOOM, 1, ""),
         kb(MODKEY, GDK_KEY_plus, ACT_ZOOM, 1, ""),
+        kb(ms, GDK_KEY_plus, ACT_ZOOM, 1, ""),
+        kb(MODKEY, GDK_KEY_KP_Add, ACT_ZOOM, 1, ""),
+        kb(ms, GDK_KEY_k, ACT_ZOOM, 1, ""),
+        kb(MOD_NONE, GDK_KEY_XF86ZoomIn, ACT_ZOOM, 1, ""),
+        kb(MODKEY, GDK_KEY_minus, ACT_ZOOM, 0 - 1, ""),
+        kb(ms, GDK_KEY_minus, ACT_ZOOM, 0 - 1, ""),
+        kb(ms, GDK_KEY_underscore, ACT_ZOOM, 0 - 1, ""),
+        kb(MODKEY, GDK_KEY_KP_Subtract, ACT_ZOOM, 0 - 1, ""),
+        kb(ms, GDK_KEY_j, ACT_ZOOM, 0 - 1, ""),
+        kb(MOD_NONE, GDK_KEY_XF86ZoomOut, ACT_ZOOM, 0 - 1, ""),
+        kb(MODKEY, GDK_KEY_0, ACT_ZOOM, 0, ""),
+        kb(MODKEY, GDK_KEY_KP_0, ACT_ZOOM, 0, ""),
+        kb(MODKEY, GDK_KEY_KP_Equal, ACT_ZOOM, 0, ""),
+        kb(ms, GDK_KEY_q, ACT_ZOOM, 0, ""),
+
+        // Window lifecycle, clipboard, print, inspector, and toggles.
+        kb(MODKEY, GDK_KEY_t, ACT_NEW_WINDOW, 0, ""),
+        kb(ms, GDK_KEY_e, ACT_NEW_WINDOW, 1, ""),
+        kb(MODKEY, GDK_KEY_w, ACT_CLOSE_WINDOW, 0, ""),
+        kb(MODKEY, GDK_KEY_q, ACT_CLOSE_WINDOW, 0, ""),
         kb(MODKEY, GDK_KEY_p, ACT_CLIPBOARD, 1, ""),
         kb(MODKEY, GDK_KEY_y, ACT_CLIPBOARD, 0, ""),
-        kb(MODKEY, GDK_KEY_n, ACT_FIND_STEP, 1, ""),
-        kb(ms, GDK_KEY_n, ACT_FIND_STEP, 0 - 1, ""),
         kb(ms, GDK_KEY_p, ACT_PRINT, 0, ""),
-        kb(MODKEY, GDK_KEY_t, ACT_SHOW_CERT, 0, ""),
+        kb(ma, GDK_KEY_t, ACT_SHOW_CERT, 0, ""),
+        kb(MOD_ALT, GDK_KEY_i, ACT_SHOW_CERT, 0, ""),
         kb(ms, GDK_KEY_a, ACT_TOGGLE_COOKIE, 0, ""),
         kb(MOD_NONE, GDK_KEY_F11, ACT_TOGGLE_FULLSCREEN, 0, ""),
+        kb(MOD_NONE, GDK_KEY_F12, ACT_TOGGLE_INSPECTOR, 0, ""),
         kb(ms, GDK_KEY_o, ACT_TOGGLE_INSPECTOR, 0, ""),
         kb(ms, GDK_KEY_c, ACT_TOGGLE_PARAM, params::P_CARET_BROWSING, ""),
         kb(ms, GDK_KEY_s, ACT_TOGGLE_PARAM, params::P_JAVASCRIPT, ""),
@@ -205,6 +275,20 @@ fun keyval_from_token(tok: str): int = {
     if (tok == "minus") { return GDK_KEY_minus; } else {};
     if (tok == "plus") { return GDK_KEY_plus; } else {};
     if (tok == "equal") { return GDK_KEY_equal; } else {};
+    if (tok == "underscore") { return GDK_KEY_underscore; } else {};
+    if (tok == "bracketleft" or tok == "lbracket") { return GDK_KEY_bracketleft; } else {};
+    if (tok == "bracketright" or tok == "rbracket") { return GDK_KEY_bracketright; } else {};
+    if (tok == "kp_add") { return GDK_KEY_KP_Add; } else {};
+    if (tok == "kp_subtract") { return GDK_KEY_KP_Subtract; } else {};
+    if (tok == "kp_0") { return GDK_KEY_KP_0; } else {};
+    if (tok == "kp_equal") { return GDK_KEY_KP_Equal; } else {};
+    if (tok == "xf86back") { return GDK_KEY_XF86Back; } else {};
+    if (tok == "xf86forward") { return GDK_KEY_XF86Forward; } else {};
+    if (tok == "xf86stop") { return GDK_KEY_XF86Stop; } else {};
+    if (tok == "xf86refresh") { return GDK_KEY_XF86Refresh; } else {};
+    if (tok == "xf86reload") { return GDK_KEY_XF86Reload; } else {};
+    if (tok == "xf86zoomin") { return GDK_KEY_XF86ZoomIn; } else {};
+    if (tok == "xf86zoomout") { return GDK_KEY_XF86ZoomOut; } else {};
     if (tok == "home") { return GDK_KEY_Home; } else {};
     if (tok == "end") { return GDK_KEY_End; } else {};
     if (tok == "left") { return GDK_KEY_Left; } else {};
@@ -320,5 +404,10 @@ fun[exp] action_from_name(name: str): vec[int] = {
     if (k == "omnibar" or k == "url_bar") { return { ACT_OMNIBAR_OPEN, 0 }; } else {};
     if (k == "findbar") { return { ACT_FINDBAR_OPEN, 0 }; } else {};
     if (k == "cycle_ui_theme" or k == "cycle_theme") { return { ACT_CYCLE_UI_THEME, 0 }; } else {};
+    if (k == "scroll_top" or k == "top") { return { ACT_SCROLL_TOP, 0 }; } else {};
+    if (k == "scroll_bottom" or k == "bottom") { return { ACT_SCROLL_BOTTOM, 0 }; } else {};
+    if (k == "new_window") { return { ACT_NEW_WINDOW, 0 }; } else {};
+    if (k == "clone_window" or k == "duplicate_window") { return { ACT_NEW_WINDOW, 1 }; } else {};
+    if (k == "close_window" or k == "close" or k == "quit") { return { ACT_CLOSE_WINDOW, 0 }; } else {};
     return { ACT_NONE, 0 };
 };
