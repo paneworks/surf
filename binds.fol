@@ -51,6 +51,10 @@ pro[] attach(app: Artifact): non = {
                     "surf_clipboard_request",
                     "surf_policy_respond",
                     "surf_permission_respond",
+                    "surf_ui_set_progress",
+                    "surf_ui_omnibar_close",
+                    "surf_ui_omnibar_clear_items",
+                    "surf_ui_omnibar_is_open",
                 },
             },
         },
@@ -128,6 +132,22 @@ pro[] attach(app: Artifact): non = {
             surf_clipboard_set = {
                 handle_borrows = { "rt" },
                 string = { "text" },
+            },
+            surf_ui_apply_css = {
+                handle_borrows = { "rt" },
+                string = { "css" },
+            },
+            surf_ui_set_status = {
+                handle_borrows = { "rt" },
+                string = { "text" },
+            },
+            surf_ui_omnibar_open = {
+                handle_borrows = { "rt" },
+                string = { "initial_text", "badge_text", "hint_text" },
+            },
+            surf_ui_omnibar_add_item = {
+                handle_borrows = { "rt" },
+                string = { "tag", "title", "subtitle" },
             },
         },
     });

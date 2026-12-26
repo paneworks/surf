@@ -26,6 +26,9 @@ con[exp] EV_WINDOW_STATE: int        = 17;
 con[exp] EV_ENTER_NOTIFY: int        = 18;
 con[exp] EV_LEAVE_NOTIFY: int        = 19;
 con[exp] EV_CLIPBOARD_TEXT: int      = 20;
+con[exp] EV_OMNIBAR_CHANGED: int     = 21;
+con[exp] EV_OMNIBAR_SUBMIT: int      = 22;
+con[exp] EV_OMNIBAR_CANCEL: int      = 23;
 
 // Setting identifiers matching SurfSettingId.
 con[exp] SET_CARET_BROWSING: int         = 1;
@@ -635,4 +638,95 @@ pro[exp] permission_respond(b[bor]: Bridge, perm_id: int, allow: bol): non = {
         * {}
     };
     return;
+};
+
+// Overlay UI, omnibar, and styling.
+
+pro[exp] ui_apply_css(b[bor]: Bridge, css: str): non = {
+    when (b.rt) {
+        on (r) {
+            var s: str = css;
+            webkit::surf_ui_apply_css([bor]r, [bor]s);
+        }
+        * {}
+    };
+    return;
+};
+
+pro[exp] ui_set_progress(b[bor]: Bridge, cid: int, pct: int): non = {
+    when (b.rt) {
+        on (r) { webkit::surf_ui_set_progress([bor]r, to_u64(cid), to_i32(pct)); }
+        * {}
+    };
+    return;
+};
+
+pro[exp] ui_set_status(b[bor]: Bridge, cid: int, text: str, visible: bol): non = {
+    when (b.rt) {
+        on (r) {
+            var t: str = text;
+            webkit::surf_ui_set_status([bor]r, to_u64(cid), [bor]t, bol_u32(visible));
+        }
+        * {}
+    };
+    return;
+};
+
+pro[exp] ui_omnibar_open(
+    b[bor]: Bridge,
+    cid: int,
+    initial_text: str,
+    badge_text: str,
+    hint_text: str,
+    mode: int,
+): non = {
+    when (b.rt) {
+        on (r) {
+            var init_t: str = initial_text;
+            var badge_t: str = badge_text;
+            var hint_t: str = hint_text;
+            webkit::surf_ui_omnibar_open(
+                [bor]r, to_u64(cid), [bor]init_t, [bor]badge_t, [bor]hint_t, to_u32(mode),
+            );
+        }
+        * {}
+    };
+    return;
+};
+
+pro[exp] ui_omnibar_close(b[bor]: Bridge, cid: int): non = {
+    when (b.rt) { on (r) { webkit::surf_ui_omnibar_close([bor]r, to_u64(cid)); } * {} };
+    return;
+};
+
+pro[exp] ui_omnibar_clear_items(b[bor]: Bridge, cid: int): non = {
+    when (b.rt) { on (r) { webkit::surf_ui_omnibar_clear_items([bor]r, to_u64(cid)); } * {} };
+    return;
+};
+
+pro[exp] ui_omnibar_add_item(
+    b[bor]: Bridge,
+    cid: int,
+    tag: str,
+    title: str,
+    subtitle: str,
+): non = {
+    when (b.rt) {
+        on (r) {
+            var tg: str = tag;
+            var ti: str = title;
+            var su: str = subtitle;
+            webkit::surf_ui_omnibar_add_item([bor]r, to_u64(cid), [bor]tg, [bor]ti, [bor]su);
+        }
+        * {}
+    };
+    return;
+};
+
+pro[exp] ui_omnibar_is_open(b[bor]: Bridge, cid: int): bol = {
+    when (b.rt) {
+        on (r) { return webkit::surf_ui_omnibar_is_open([bor]r, to_u64(cid)) != 0; }
+        * {}
+    };
+    return false;
 };
