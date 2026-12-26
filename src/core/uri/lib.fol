@@ -1,0 +1,66 @@
+// URI scheme classification, local path normalization, HTTPS host extraction, and plumb detection.
+
+use std: pkg = {"std"};
+use paths: loc = {"../paths"};
+
+fun[exp] has_known_scheme(uri: str): bol = {
+    return std::strn::starts_with(uri, "http://")
+    or std::strn::starts_with(uri, "https://")
+    or std::strn::starts_with(uri, "file://")
+    or std::strn::starts_with(uri, "webkit://")
+    or std::strn::starts_with(uri, "about:");
+};
+
+// Normalize raw input into a navigable URI, promoting existing local files to file://.
+pro[exp] normalize_uri(raw: str, home_dir: str): str = {
+    if (.len(raw) == 0) { return ""; } else {};
+    if (has_known_scheme(raw)) { return raw; } else {};
+    var apath: str = paths::expand_tilde_ex(raw, home_dir);
+    if (.file_exists(apath) or .is_dir(apath)) {
+        var resolved: str = std::fs::resolve(apath);
+        if (.len(resolved) > 0) { return "file://" + resolved; } else {};
+        return "file://" + paths::normalize_path_str(apath);
+    } else {};
+    return "https://" + raw;
+};
+
+fun[exp] extract_https_host(uri: str): str = {
+    var pos: int = std::strn::find(uri, "https://");
+    if (pos < 0) { return ""; } else {};
+    var start: int = pos + 8;
+    if (start >= .len(uri)) { return ""; } else {};
+    var tail: str = std::strn::sub(uri, start, .len(uri) - start);
+    var sl: int = std::strn::find(tail, std::strn::from_byte(47));
+    if (sl >= 0) { return std::strn::sub(tail, 0, sl); } else {};
+    return tail;
+};
+
+fun[exp] is_favicon(uri: str): bol = {
+    return std::strn::ends_with(uri, "/favicon.ico");
+};
+
+// Check whether a resource URI should be dispatched to the external plumber command.
+fun[exp] should_plumb(uri: str, pdfjs: bol): bol = {
+    if (.len(uri) == 0) { return false; } else {};
+    if (std::strn::starts_with(uri, "http://")
+        or std::strn::starts_with(uri, "https://")
+        or std::strn::starts_with(uri, "about:")
+        or std::strn::starts_with(uri, "file://")
+        or std::strn::starts_with(uri, "webkit://")
+        or std::strn::starts_with(uri, "data:")
+        or std::strn::starts_with(uri, "blob:")) {
+        return false;
+    } else {};
+    if (pdfjs and std::strn::starts_with(uri, "webkit-pdfjs-viewer://")) {
+        return false;
+    } else {};
+    var bs: vec[u8] = .str_bytes(uri);
+    var n: int = .len(bs);
+    var[mut] i: int = 0;
+    loop (i < n) {
+        var b: int = .widen(bs[i]);
+        if (b < 32 or b > 126) { return false; } else {};
+        i = i + 1;
+    };
+    return true;
+};
