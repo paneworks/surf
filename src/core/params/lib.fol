@@ -1,0 +1,330 @@
+// Browser parameter definitions, 3-tier priority rules, and cookie policy helpers.
+
+use std: pkg = {"std"};
+use regex: loc = {"../regex"};
+
+con[exp] P_ACCESS_MICROPHONE: int = 0;
+con[exp] P_ACCESS_WEBCAM: int = 1;
+con[exp] P_CARET_BROWSING: int = 2;
+con[exp] P_CERTIFICATE: int = 3;
+con[exp] P_COOKIE_POLICIES: int = 4;
+con[exp] P_DARK_MODE: int = 5;
+con[exp] P_DISK_CACHE: int = 6;
+con[exp] P_DEFAULT_CHARSET: int = 7;
+con[exp] P_DNS_PREFETCH: int = 8;
+con[exp] P_EPHEMERAL: int = 9;
+con[exp] P_FILE_URLS_CROSS_ACCESS: int = 10;
+con[exp] P_FONT_SIZE: int = 11;
+con[exp] P_GEOLOCATION: int = 12;
+con[exp] P_HIDE_BACKGROUND: int = 13;
+con[exp] P_INSPECTOR: int = 14;
+con[exp] P_JAVASCRIPT: int = 15;
+con[exp] P_KIOSK_MODE: int = 16;
+con[exp] P_LOAD_IMAGES: int = 17;
+con[exp] P_MEDIA_MANUAL_PLAY: int = 18;
+con[exp] P_PDFJS_VIEWER: int = 19;
+con[exp] P_PREFERRED_LANGUAGES: int = 20;
+con[exp] P_RUN_IN_FULLSCREEN: int = 21;
+con[exp] P_SCROLL_BARS: int = 22;
+con[exp] P_SHOW_INDICATORS: int = 23;
+con[exp] P_SITE_QUIRKS: int = 24;
+con[exp] P_SMOOTH_SCROLLING: int = 25;
+con[exp] P_SPELL_CHECKING: int = 26;
+con[exp] P_SPELL_LANGUAGES: int = 27;
+con[exp] P_STRICT_TLS: int = 28;
+con[exp] P_STYLE: int = 29;
+con[exp] P_WEBGL: int = 30;
+con[exp] P_ZOOM_LEVEL: int = 31;
+con[exp] P_LAST: int = 32;
+
+con[exp] PRIO_DEFAULT: int = 0;
+con[exp] PRIO_URI: int = 1;
+con[exp] PRIO_CLI: int = 2;
+
+con[exp] COOKIE_ACCEPT_ALWAYS: int = 0;
+con[exp] COOKIE_ACCEPT_NEVER: int = 1;
+con[exp] COOKIE_ACCEPT_NO_THIRD_PARTY: int = 2;
+
+con[exp] LOAD_TRANSIENT: int = 0;
+con[exp] LOAD_COMMITTED: int = 1;
+con[exp] LOAD_FINISHED: int = 2;
+
+typ[exp] ParamEntry: rec = {
+    ival: int,
+    fval: flt,
+    sval: str,
+    lval: vec[str],
+    prio: int,
+};
+
+typ[exp] UriRule: rec = {
+    pattern: str,
+    prog: regex::RegexProg,
+    entries: vec[ParamEntry],
+    valid: bol,
+};
+
+typ[exp] SiteSpecific: rec = {
+    pattern: str,
+    file: str,
+    prog: regex::RegexProg,
+    valid: bol,
+};
+
+typ[exp] Config: rec = {
+    params: vec[ParamEntry],
+    uri_rules: vec[UriRule],
+    styles: vec[SiteSpecific],
+    certs: vec[SiteSpecific],
+    surf_useragent: bol,
+    full_useragent: str,
+    scriptfile: str,
+    styledir: str,
+    stylefile: str,
+    certdir: str,
+    cachedir: str,
+    cookiefile: str,
+    winsize_w: int,
+    winsize_h: int,
+    backend_hint: str,
+    instance_id: str,
+    show_xid: bol,
+    dark_mode_auto: bol,
+    prompt_cmd: str,
+    download_cmd: str,
+    plumb_cmd: str,
+    video_cmd: str,
+    strict_disable_js: bol,
+    keys_custom: bol,
+};
+
+fun[exp] empty_param(): ParamEntry = {
+    return { ival = 0, fval = 0.0, sval = "", lval = {}, prio = 0 };
+};
+
+fun[exp] empty_params(): vec[ParamEntry] = {
+    var[mut] out: vec[ParamEntry] = {};
+    var[mut] i: int = 0;
+    loop (i < P_LAST) {
+        out.push(empty_param());
+        i = i + 1;
+    };
+    return out;
+};
+
+fun[exp] load_transient_params(): vec[int] = {
+    return {
+        P_CERTIFICATE,
+        P_COOKIE_POLICIES,
+        P_DISK_CACHE,
+        P_DNS_PREFETCH,
+        P_FILE_URLS_CROSS_ACCESS,
+        P_JAVASCRIPT,
+        P_LOAD_IMAGES,
+        P_PREFERRED_LANGUAGES,
+        P_SHOW_INDICATORS,
+        P_STRICT_TLS,
+    };
+};
+
+fun[exp] load_committed_params(): vec[int] = {
+    return {
+        P_CARET_BROWSING,
+        P_DARK_MODE,
+        P_DEFAULT_CHARSET,
+        P_FONT_SIZE,
+        P_GEOLOCATION,
+        P_HIDE_BACKGROUND,
+        P_INSPECTOR,
+        P_MEDIA_MANUAL_PLAY,
+        P_PDFJS_VIEWER,
+        P_RUN_IN_FULLSCREEN,
+        P_SCROLL_BARS,
+        P_SITE_QUIRKS,
+        P_SMOOTH_SCROLLING,
+        P_SPELL_CHECKING,
+        P_SPELL_LANGUAGES,
+        P_STYLE,
+        P_ZOOM_LEVEL,
+    };
+};
+
+fun[exp] load_finished_params(): vec[int] = {
+    return {};
+};
+
+fun[exp] load_params_for(stage: int): vec[int] = {
+    if (stage == LOAD_TRANSIENT) { return load_transient_params(); } else {};
+    if (stage == LOAD_COMMITTED) { return load_committed_params(); } else {};
+    return load_finished_params();
+};
+
+fun[exp] param_set_int(ps: vec[ParamEntry], idx: int, val: int, prio: int): vec[ParamEntry] = {
+    var[mut] out: vec[ParamEntry] = ps;
+    if (idx >= 0 and idx < .len(out)) {
+        var[mut] e: ParamEntry = out[idx];
+        e.ival = val;
+        e.prio = prio;
+        out[idx] = e;
+    } else {};
+    return out;
+};
+
+fun[exp] param_set_flt(ps: vec[ParamEntry], idx: int, val: flt, prio: int): vec[ParamEntry] = {
+    var[mut] out: vec[ParamEntry] = ps;
+    if (idx >= 0 and idx < .len(out)) {
+        var[mut] e: ParamEntry = out[idx];
+        e.fval = val;
+        e.prio = prio;
+        out[idx] = e;
+    } else {};
+    return out;
+};
+
+fun[exp] param_set_str(ps: vec[ParamEntry], idx: int, val: str, prio: int): vec[ParamEntry] = {
+    var[mut] out: vec[ParamEntry] = ps;
+    if (idx >= 0 and idx < .len(out)) {
+        var[mut] e: ParamEntry = out[idx];
+        e.sval = val;
+        e.prio = prio;
+        out[idx] = e;
+    } else {};
+    return out;
+};
+
+fun[exp] param_set_list(ps: vec[ParamEntry], idx: int, val: vec[str], prio: int): vec[ParamEntry] = {
+    var[mut] out: vec[ParamEntry] = ps;
+    if (idx >= 0 and idx < .len(out)) {
+        var[mut] e: ParamEntry = out[idx];
+        e.lval = val;
+        e.prio = prio;
+        out[idx] = e;
+    } else {};
+    return out;
+};
+
+// Compile URI, style, and cert regexes and merge defconfig entries by priority.
+fun[exp] compile_rules(cfg: Config): Config = {
+    var[mut] out: Config = cfg;
+    var[mut] rules: vec[UriRule] = out.uri_rules;
+    var rn: int = .len(rules);
+    var[mut] ri: int = 0;
+    loop (ri < rn) {
+        var[mut] r: UriRule = rules[ri];
+        var prog: regex::RegexProg = regex::regex_compile(r.pattern, false);
+        var ok: bol = prog.valid;
+        r.prog = prog;
+        r.valid = ok;
+        if (r.valid) {
+            var[mut] ents: vec[ParamEntry] = r.entries;
+            loop (.len(ents) < P_LAST) { ents.push(empty_param()); };
+            var[mut] j: int = 0;
+            loop (j < P_LAST and j < .len(out.params)) {
+                if (out.params[j].prio >= ents[j].prio) {
+                    ents[j] = out.params[j];
+                } else {};
+                j = j + 1;
+            };
+            r.entries = ents;
+        } else {};
+        rules[ri] = r;
+        ri = ri + 1;
+    };
+    out.uri_rules = rules;
+
+    var[mut] styles: vec[SiteSpecific] = out.styles;
+    var sn: int = .len(styles);
+    var[mut] si: int = 0;
+    loop (si < sn) {
+        var[mut] s: SiteSpecific = styles[si];
+        var sp: regex::RegexProg = regex::regex_compile(s.pattern, false);
+        var sok: bol = sp.valid;
+        s.prog = sp;
+        s.valid = sok;
+        styles[si] = s;
+        si = si + 1;
+    };
+    out.styles = styles;
+
+    var[mut] certs: vec[SiteSpecific] = out.certs;
+    var cn: int = .len(certs);
+    var[mut] ci: int = 0;
+    loop (ci < cn) {
+        var[mut] c: SiteSpecific = certs[ci];
+        var cp: regex::RegexProg = regex::regex_compile(c.pattern, false);
+        var cok: bol = cp.valid;
+        c.prog = cp;
+        c.valid = cok;
+        certs[ci] = c;
+        ci = ci + 1;
+    };
+    out.certs = certs;
+    return out;
+};
+
+fun[exp] match_uri_config(cfg[bor]: Config, uri: str): vec[ParamEntry] = {
+    var n: int = .len(cfg.uri_rules);
+    var[mut] i: int = 0;
+    loop (i < n) {
+        if (cfg.uri_rules[i].valid and regex::regex_matches([bor]cfg.uri_rules[i].prog, uri)) {
+            return cfg.uri_rules[i].entries;
+        } else {};
+        i = i + 1;
+    };
+    return cfg.params;
+};
+
+fun[exp] match_style_file(cfg[bor]: Config, uri: str): str = {
+    if (.len(cfg.stylefile) > 0) { return cfg.stylefile; } else {};
+    var n: int = .len(cfg.styles);
+    var[mut] i: int = 0;
+    loop (i < n) {
+        if (cfg.styles[i].valid and regex::regex_matches([bor]cfg.styles[i].prog, uri)) {
+            var f: str = cfg.styles[i].file;
+            if (.len(f) > 0 and std::strn::byte_at(f, 0) == 47) { return f; } else {};
+            if (.len(cfg.styledir) > 0) { return std::path::join(cfg.styledir, f); } else {};
+            return f;
+        } else {};
+        i = i + 1;
+    };
+    return "";
+};
+
+fun[exp] match_cert_file(cfg[bor]: Config, uri: str): str = {
+    var n: int = .len(cfg.certs);
+    var[mut] i: int = 0;
+    loop (i < n) {
+        if (cfg.certs[i].valid and regex::regex_matches([bor]cfg.certs[i].prog, uri)) {
+            var f: str = cfg.certs[i].file;
+            if (.len(f) > 0 and std::strn::byte_at(f, 0) == 47) { return f; } else {};
+            if (.len(cfg.certdir) > 0) { return std::path::join(cfg.certdir, f); } else {};
+            return f;
+        } else {};
+        i = i + 1;
+    };
+    return "";
+};
+
+fun[exp] cookie_policy_char(policies: str, idx: int): int = {
+    var n: int = .len(policies);
+    if (n == 0) { return 65; } else {};
+    var[mut] p: int = idx % n;
+    if (p < 0) { p = p + n; } else {};
+    var ch: int = std::strn::byte_at(policies, p);
+    if (ch == 97) { return 97; } else {};
+    if (ch == 64) { return 64; } else {};
+    return 65;
+};
+
+fun[exp] cookie_policy_code(policies: str, idx: int): int = {
+    var ch: int = cookie_policy_char(policies, idx);
+    if (ch == 97) { return COOKIE_ACCEPT_NEVER; } else {};
+    if (ch == 64) { return COOKIE_ACCEPT_NO_THIRD_PARTY; } else {};
+    return COOKIE_ACCEPT_ALWAYS;
+};
+
+fun[exp] next_cookie_policy_idx(policies: str, idx: int): int = {
+    var n: int = .len(policies);
+    if (n <= 0) { return 0; } else {};
+    return (idx + 1) % n;
+};
