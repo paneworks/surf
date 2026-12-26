@@ -1,0 +1,3 @@
+// Shared standard library import for the core module.
+
+use std: pkg = {"std"};

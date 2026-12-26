@@ -1,8 +1,5 @@
 // URI scheme classification, local path normalization, HTTPS host extraction, and plumb detection.
 
-use std: pkg = {"std"};
-use paths: loc = {"../paths"};
-
 fun[exp] has_known_scheme(uri: str): bol = {
     return std::strn::starts_with(uri, "http://")
     or std::strn::starts_with(uri, "https://")
@@ -15,11 +12,11 @@ fun[exp] has_known_scheme(uri: str): bol = {
 pro[exp] normalize_uri(raw: str, home_dir: str): str = {
     if (.len(raw) == 0) { return ""; } else {};
     if (has_known_scheme(raw)) { return raw; } else {};
-    var apath: str = paths::expand_tilde_ex(raw, home_dir);
+    var apath: str = expand_tilde_ex(raw, home_dir);
     if (.file_exists(apath) or .is_dir(apath)) {
         var resolved: str = std::fs::resolve(apath);
         if (.len(resolved) > 0) { return "file://" + resolved; } else {};
-        return "file://" + paths::normalize_path_str(apath);
+        return "file://" + normalize_path_str(apath);
     } else {};
     return "https://" + raw;
 };

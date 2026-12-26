@@ -1,7 +1,5 @@
 // TLS certificate error flag constants, HTML escaping, and diagnostic error page rendering.
 
-use std: pkg = {"std"};
-
 con[exp] G_TLS_CERTIFICATE_UNKNOWN_CA: int = 1;
 con[exp] G_TLS_CERTIFICATE_BAD_IDENTITY: int = 2;
 con[exp] G_TLS_CERTIFICATE_NOT_ACTIVATED: int = 4;

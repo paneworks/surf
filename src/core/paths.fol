@@ -1,7 +1,5 @@
 // Path normalization, tilde and user home expansion, directory/file setup, and Lua file discovery.
 
-use std: pkg = {"std"};
-
 fun paths_u8_i(b: u8): int = {
     var v: int = .widen(b);
     return v;

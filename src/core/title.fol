@@ -1,14 +1,11 @@
 // Window title, toggle indicator string, and page TLS status formatting.
 
-use std: pkg = {"std"};
-use params: loc = {"../params"};
-
 fun title_i_u8(v: int): u8 = {
     var b: u8 = .narrow(.bit_and(v, 255)) || 0;
     return b;
 };
 
-fun param_is_on(ps[bor]: vec[params::ParamEntry], idx: int): bol = {
+fun param_is_on(ps[bor]: vec[ParamEntry], idx: int): bol = {
     if (idx < 0 or idx >= .len(ps)) { return false; } else {};
     return ps[idx].ival != 0;
 };
@@ -19,21 +16,21 @@ fun flag_byte(enabled: bol, upper: int, lower: int): u8 = {
 };
 
 // Build the 9-character browser feature indicator string.
-fun[exp] format_togglestats(ps[bor]: vec[params::ParamEntry], cookie_idx: int): str = {
+fun[exp] format_togglestats(ps[bor]: vec[ParamEntry], cookie_idx: int): str = {
     var[mut] cpols: str = "@Aa";
-    if (params::P_COOKIE_POLICIES < .len(ps)) {
-        cpols = ps[params::P_COOKIE_POLICIES].sval;
+    if (P_COOKIE_POLICIES < .len(ps)) {
+        cpols = ps[P_COOKIE_POLICIES].sval;
     } else {};
     var[mut] out: vec[u8] = {};
-    out.push(title_i_u8(params::cookie_policy_char(cpols, cookie_idx)));
-    out.push(flag_byte(param_is_on(ps, params::P_CARET_BROWSING), 67, 99));
-    out.push(flag_byte(param_is_on(ps, params::P_GEOLOCATION), 71, 103));
-    out.push(flag_byte(param_is_on(ps, params::P_DISK_CACHE), 68, 100));
-    out.push(flag_byte(param_is_on(ps, params::P_LOAD_IMAGES), 73, 105));
-    out.push(flag_byte(param_is_on(ps, params::P_JAVASCRIPT), 83, 115));
-    out.push(flag_byte(param_is_on(ps, params::P_STYLE), 77, 109));
-    out.push(flag_byte(param_is_on(ps, params::P_CERTIFICATE), 88, 120));
-    out.push(flag_byte(param_is_on(ps, params::P_STRICT_TLS), 84, 116));
+    out.push(title_i_u8(cookie_policy_char(cpols, cookie_idx)));
+    out.push(flag_byte(param_is_on(ps, P_CARET_BROWSING), 67, 99));
+    out.push(flag_byte(param_is_on(ps, P_GEOLOCATION), 71, 103));
+    out.push(flag_byte(param_is_on(ps, P_DISK_CACHE), 68, 100));
+    out.push(flag_byte(param_is_on(ps, P_LOAD_IMAGES), 73, 105));
+    out.push(flag_byte(param_is_on(ps, P_JAVASCRIPT), 83, 115));
+    out.push(flag_byte(param_is_on(ps, P_STYLE), 77, 109));
+    out.push(flag_byte(param_is_on(ps, P_CERTIFICATE), 88, 120));
+    out.push(flag_byte(param_is_on(ps, P_STRICT_TLS), 84, 116));
     return .str_from_bytes(out);
 };
 
@@ -48,7 +45,7 @@ fun[exp] format_pagestats(is_https: bol, has_tls_err: bol, is_insecure: bol): st
 fun[exp] format_window_title(
     show_indicators: bol,
     progress: int,
-    ps[bor]: vec[params::ParamEntry],
+    ps[bor]: vec[ParamEntry],
     cookie_idx: int,
     is_https: bol,
     has_tls_err: bol,

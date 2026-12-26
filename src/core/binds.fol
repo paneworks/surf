@@ -1,8 +1,5 @@
 // GDK keysym and modifier constants, default key/button bindings, and key spec parsing.
 
-use std: pkg = {"std"};
-use params: loc = {"../params"};
-
 con[exp] MOD_NONE: int = 0;
 con[exp] MOD_SHIFT: int = 1;
 con[exp] MOD_CTRL: int = 4;
@@ -234,13 +231,13 @@ fun[exp] default_keys(): vec[KeyBind] = {
         kb(MOD_NONE, GDK_KEY_F11, ACT_TOGGLE_FULLSCREEN, 0, ""),
         kb(MOD_NONE, GDK_KEY_F12, ACT_TOGGLE_INSPECTOR, 0, ""),
         kb(ms, GDK_KEY_o, ACT_TOGGLE_INSPECTOR, 0, ""),
-        kb(ms, GDK_KEY_c, ACT_TOGGLE_PARAM, params::P_CARET_BROWSING, ""),
-        kb(ms, GDK_KEY_s, ACT_TOGGLE_PARAM, params::P_JAVASCRIPT, ""),
-        kb(ms, GDK_KEY_i, ACT_TOGGLE_PARAM, params::P_LOAD_IMAGES, ""),
-        kb(ms, GDK_KEY_b, ACT_TOGGLE_PARAM, params::P_SCROLL_BARS, ""),
-        kb(ms, GDK_KEY_t, ACT_TOGGLE_PARAM, params::P_STRICT_TLS, ""),
-        kb(ms, GDK_KEY_m, ACT_TOGGLE_PARAM, params::P_STYLE, ""),
-        kb(ms, GDK_KEY_d, ACT_TOGGLE_PARAM, params::P_DARK_MODE, ""),
+        kb(ms, GDK_KEY_c, ACT_TOGGLE_PARAM, P_CARET_BROWSING, ""),
+        kb(ms, GDK_KEY_s, ACT_TOGGLE_PARAM, P_JAVASCRIPT, ""),
+        kb(ms, GDK_KEY_i, ACT_TOGGLE_PARAM, P_LOAD_IMAGES, ""),
+        kb(ms, GDK_KEY_b, ACT_TOGGLE_PARAM, P_SCROLL_BARS, ""),
+        kb(ms, GDK_KEY_t, ACT_TOGGLE_PARAM, P_STRICT_TLS, ""),
+        kb(ms, GDK_KEY_m, ACT_TOGGLE_PARAM, P_STYLE, ""),
+        kb(ms, GDK_KEY_d, ACT_TOGGLE_PARAM, P_DARK_MODE, ""),
         kb(ms, GDK_KEY_y, ACT_CYCLE_UI_THEME, 0, ""),
         kb(MODKEY, GDK_KEY_F1, ACT_SHOW_XID, 0, ""),
     };
@@ -389,17 +386,17 @@ fun[exp] action_from_name(name: str): vec[int] = {
     if (k == "toggle_fullscreen" or k == "fullscreen") { return { ACT_TOGGLE_FULLSCREEN, 0 }; } else {};
     if (k == "toggle_inspector" or k == "inspector") { return { ACT_TOGGLE_INSPECTOR, 0 }; } else {};
     if (k == "show_xid" or k == "show_instance_id") { return { ACT_SHOW_XID, 0 }; } else {};
-    if (k == "toggle_caret" or k == "toggle_caret_browsing") { return { ACT_TOGGLE_PARAM, params::P_CARET_BROWSING }; } else {};
-    if (k == "toggle_geolocation") { return { ACT_TOGGLE_PARAM, params::P_GEOLOCATION }; } else {};
-    if (k == "toggle_javascript" or k == "toggle_js") { return { ACT_TOGGLE_PARAM, params::P_JAVASCRIPT }; } else {};
-    if (k == "toggle_images" or k == "toggle_load_images") { return { ACT_TOGGLE_PARAM, params::P_LOAD_IMAGES }; } else {};
-    if (k == "toggle_scrollbars") { return { ACT_TOGGLE_PARAM, params::P_SCROLL_BARS }; } else {};
-    if (k == "toggle_tls" or k == "toggle_strict_tls") { return { ACT_TOGGLE_PARAM, params::P_STRICT_TLS }; } else {};
-    if (k == "toggle_style") { return { ACT_TOGGLE_PARAM, params::P_STYLE }; } else {};
-    if (k == "toggle_dark_mode" or k == "toggle_dark") { return { ACT_TOGGLE_PARAM, params::P_DARK_MODE }; } else {};
-    if (k == "toggle_disk_cache") { return { ACT_TOGGLE_PARAM, params::P_DISK_CACHE }; } else {};
-    if (k == "toggle_certificate") { return { ACT_TOGGLE_PARAM, params::P_CERTIFICATE }; } else {};
-    if (k == "toggle_indicators") { return { ACT_TOGGLE_PARAM, params::P_SHOW_INDICATORS }; } else {};
+    if (k == "toggle_caret" or k == "toggle_caret_browsing") { return { ACT_TOGGLE_PARAM, P_CARET_BROWSING }; } else {};
+    if (k == "toggle_geolocation") { return { ACT_TOGGLE_PARAM, P_GEOLOCATION }; } else {};
+    if (k == "toggle_javascript" or k == "toggle_js") { return { ACT_TOGGLE_PARAM, P_JAVASCRIPT }; } else {};
+    if (k == "toggle_images" or k == "toggle_load_images") { return { ACT_TOGGLE_PARAM, P_LOAD_IMAGES }; } else {};
+    if (k == "toggle_scrollbars") { return { ACT_TOGGLE_PARAM, P_SCROLL_BARS }; } else {};
+    if (k == "toggle_tls" or k == "toggle_strict_tls") { return { ACT_TOGGLE_PARAM, P_STRICT_TLS }; } else {};
+    if (k == "toggle_style") { return { ACT_TOGGLE_PARAM, P_STYLE }; } else {};
+    if (k == "toggle_dark_mode" or k == "toggle_dark") { return { ACT_TOGGLE_PARAM, P_DARK_MODE }; } else {};
+    if (k == "toggle_disk_cache") { return { ACT_TOGGLE_PARAM, P_DISK_CACHE }; } else {};
+    if (k == "toggle_certificate") { return { ACT_TOGGLE_PARAM, P_CERTIFICATE }; } else {};
+    if (k == "toggle_indicators") { return { ACT_TOGGLE_PARAM, P_SHOW_INDICATORS }; } else {};
     if (k == "spawn") { return { ACT_SPAWN, 0 }; } else {};
     if (k == "omnibar" or k == "url_bar") { return { ACT_OMNIBAR_OPEN, 0 }; } else {};
     if (k == "findbar") { return { ACT_FINDBAR_OPEN, 0 }; } else {};

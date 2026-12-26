@@ -1,7 +1,5 @@
 // Async Wayland/X11 menu prompt launcher and non-blocking stdout collector.
 
-use std: pkg = {"std"};
-
 con[exp] PROMPT_KIND_GO: int = 1;
 con[exp] PROMPT_KIND_FIND: int = 2;
 

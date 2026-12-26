@@ -1,0 +1,368 @@
+// Omnibar source types, built-in search engines, URL encoding, and direct query routing.
+
+typ[exp] SourceItem: rec = {
+    title: str,
+    url: str,
+    subtitle: str,
+    tag: str,
+    score: int,
+};
+
+typ[exp] SearchEngine: rec = {
+    id: str,
+    bang: str,
+    name: str,
+    url_tpl: str,
+};
+
+typ[exp] SourceDef: rec = {
+    name: str,
+    tag: str,
+    prefix: str,
+    priority: int,
+    ttl_ms: int,
+    format: str,
+    cmd: str,
+    is_lua: bol,
+    cached_at_ms: int,
+    cached: vec[SourceItem],
+};
+
+fun src_i_u8(v: int): u8 = {
+    var b: u8 = .narrow(.bit_and(v, 255)) || 0;
+    return b;
+};
+
+fun src_hex_upper(n: int): u8 = {
+    if (n < 10) { return src_i_u8(48 + n); } else {};
+    return src_i_u8(55 + n);
+};
+
+fun make_engine(id: str, bang: str, name: str, url_tpl: str): SearchEngine = {
+    return { id = id, bang = bang, name = name, url_tpl = url_tpl };
+};
+
+fun[exp] default_engines(): vec[SearchEngine] = {
+    return {
+        make_engine("duckduckgo", std::strn::from_byte(100), "DuckDuckGo", "https://duckduckgo.com/?q={query}"),
+        make_engine("google", std::strn::from_byte(103), "Google", "https://www.google.com/search?q={query}"),
+        make_engine("github", "gh", "GitHub", "https://github.com/search?q={query}"),
+        make_engine("youtube", "yt", "YouTube", "https://www.youtube.com/results?search_query={query}"),
+        make_engine("wikipedia", std::strn::from_byte(119), "Wikipedia", "https://en.wikipedia.org/w/index.php?search={query}"),
+        make_engine("archwiki", "aw", "ArchWiki", "https://wiki.archlinux.org/index.php?search={query}"),
+        make_engine("aur", "aur", "AUR", "https://aur.archlinux.org/packages?K={query}"),
+        make_engine("arch", "arch", "Arch Packages", "https://archlinux.org/packages/?q={query}"),
+        make_engine("crates", "cr", "crates.io", "https://crates.io/search?q={query}"),
+        make_engine("docsrs", "rs", "docs.rs", "https://docs.rs/releases/search?query={query}"),
+        make_engine("nixpkgs", "nix", "Nix Packages", "https://search.nixos.org/packages?query={query}"),
+        make_engine("flathub", "fh", "Flathub", "https://flathub.org/apps/search?q={query}"),
+        make_engine("stackoverflow", "so", "Stack Overflow", "https://stackoverflow.com/search?q={query}"),
+        make_engine("reddit", std::strn::from_byte(114), "Reddit", "https://www.reddit.com/search/?q={query}"),
+        make_engine("pkgs", "pkg", "pkgs.org", "https://pkgs.org/search/?q={query}"),
+        make_engine("maps", std::strn::from_byte(109), "Maps", "https://www.openstreetmap.org/search?query={query}"),
+        make_engine("translate", "tr", "Translate", "https://translate.google.com/?sl=auto&tl=en&text={query}"),
+    };
+};
+
+// Percent-encode a string for URL query parameters per RFC 3986.
+fun[exp] url_encode(s: str): str = {
+    var bs: vec[u8] = .str_bytes(s);
+    var n: int = .len(bs);
+    var[mut] out: vec[u8] = {};
+    var[mut] i: int = 0;
+    loop (i < n) {
+        var b: int = .widen(bs[i]);
+        var unres: bol = (b >= 65 and b <= 90)
+        or (b >= 97 and b <= 122)
+        or (b >= 48 and b <= 57)
+        or b == 45 or b == 95 or b == 46 or b == 126;
+        if (unres) {
+            out.push(bs[i]);
+        } else {
+            out.push(src_i_u8(37));
+            out.push(src_hex_upper(.bit_and(.shr(b, 4), 15)));
+            out.push(src_hex_upper(.bit_and(b, 15)));
+        };
+        i = i + 1;
+    };
+    return .str_from_bytes(out);
+};
+
+fun str_replace_all(hay: str, needle: str, rep: str): str = {
+    var nlen: int = .len(needle);
+    if (nlen == 0) { return hay; } else {};
+    var[mut] rest: str = hay;
+    var[mut] out: str = "";
+    loop (true) {
+        var pos: int = std::strn::find(rest, needle);
+        if (pos < 0) {
+            out = out + rest;
+            break;
+        } else {};
+        out = out + std::strn::sub(rest, 0, pos) + rep;
+        rest = std::strn::sub(rest, pos + nlen, .len(rest) - pos - nlen);
+    };
+    return out;
+};
+
+fun has_ws_byte(s: str): bol = {
+    var bs: vec[u8] = .str_bytes(s);
+    var n: int = .len(bs);
+    var[mut] i: int = 0;
+    loop (i < n) {
+        var b: int = .widen(bs[i]);
+        if (b == 32 or b == 9 or b == 10 or b == 13) { return true; } else {};
+        i = i + 1;
+    };
+    return false;
+};
+
+// Classify whether text looks like a direct URL, local path, localhost, or domain.tld address.
+fun[exp] is_web_address(text: str): bol = {
+    var s: str = std::strn::trim(text);
+    var n: int = .len(s);
+    if (n == 0 or has_ws_byte(s)) { return false; } else {};
+    if (std::strn::starts_with(s, "http://")
+        or std::strn::starts_with(s, "https://")
+        or std::strn::starts_with(s, "file://")
+        or std::strn::starts_with(s, "about:")
+        or std::strn::starts_with(s, "webkit://")
+        or std::strn::starts_with(s, "data:")) {
+        return true;
+    } else {};
+    if (std::strn::byte_at(s, 0) == 47 or std::strn::starts_with(s, "~/")) {
+        return true;
+    } else {};
+    var low: str = std::strn::to_lower(s);
+    if (low == "localhost"
+        or std::strn::starts_with(low, "localhost:")
+        or std::strn::starts_with(low, "localhost/")
+        or std::strn::starts_with(low, "127.")
+        or std::strn::starts_with(low, "[::1]")) {
+        return true;
+    } else {};
+
+    var[mut] host_end: int = n;
+    var bs: vec[u8] = .str_bytes(low);
+    var[mut] i: int = 0;
+    loop (i < n) {
+        var b: int = .widen(bs[i]);
+        if (b == 47 or b == 63 or b == 35) {
+            host_end = i;
+            break;
+        } else {};
+        i = i + 1;
+    };
+    if (host_end < 3) { return false; } else {};
+
+    var[mut] colon_pos: int = host_end;
+    var[mut] last_dot: int = 0 - 1;
+    var[mut] prev_dot: bol = false;
+    var[mut] j: int = 0;
+    loop (j < host_end) {
+        var b: int = .widen(bs[j]);
+        if (b == 58) {
+            if (colon_pos == host_end) { colon_pos = j; } else { return false; };
+        } else {
+            if (colon_pos < host_end) {
+                if (b < 48 or b > 57) { return false; } else {};
+            } else {
+                var ok_ch: bol = (b >= 97 and b <= 122)
+                or (b >= 48 and b <= 57)
+                or b == 45 or b == 46;
+                if (not ok_ch) { return false; } else {};
+                if (b == 46) {
+                    if (j == 0 or prev_dot) { return false; } else {};
+                    last_dot = j;
+                    prev_dot = true;
+                } else {
+                    prev_dot = false;
+                };
+            };
+        };
+        j = j + 1;
+    };
+    if (last_dot <= 0 or last_dot >= colon_pos - 1) { return false; } else {};
+    var tld_len: int = colon_pos - last_dot - 1;
+    var[mut] all_alpha: bol = true;
+    var[mut] all_digit: bol = true;
+    var[mut] k: int = last_dot + 1;
+    loop (k < colon_pos) {
+        var b: int = .widen(bs[k]);
+        if (b < 97 or b > 122) { all_alpha = false; } else {};
+        if (b < 48 or b > 57) { all_digit = false; } else {};
+        k = k + 1;
+    };
+    if (all_digit and tld_len >= 1) { return true; } else {};
+    return all_alpha and tld_len >= 2;
+};
+
+fun[exp] format_search_url(engine[bor]: SearchEngine, query: str): str = {
+    var enc: str = url_encode(std::strn::trim(query));
+    if (std::strn::contains(engine.url_tpl, "{query}")) {
+        return str_replace_all(engine.url_tpl, "{query}", enc);
+    } else {};
+    return engine.url_tpl + enc;
+};
+
+fun[exp] find_engine(engines[bor]: vec[SearchEngine], id_or_bang: str): SearchEngine = {
+    var[mut] key: str = std::strn::to_lower(std::strn::trim(id_or_bang));
+    if (key == "ddg") { key = "duckduckgo"; } else {};
+    var n: int = .len(engines);
+    var[mut] i: int = 0;
+    loop (i < n) {
+        var e: SearchEngine = engines[i];
+        if (std::strn::to_lower(e.bang) == key or std::strn::to_lower(e.id) == key) {
+            return e;
+        } else {};
+        i = i + 1;
+    };
+    var[mut] j: int = 0;
+    loop (j < n) {
+        var e: SearchEngine = engines[j];
+        if (std::strn::to_lower(e.name) == key) {
+            return e;
+        } else {};
+        j = j + 1;
+    };
+    return { id = "", bang = "", name = "", url_tpl = "" };
+};
+
+fun resolve_default_engine(engines[bor]: vec[SearchEngine], default_engine_id: str): SearchEngine = {
+    if (.len(default_engine_id) > 0) {
+        var matched: SearchEngine = find_engine(engines, default_engine_id);
+        if (.len(matched.url_tpl) > 0) { return matched; } else {};
+    } else {};
+    if (.len(engines) > 0) { return engines[0]; } else {};
+    return make_engine("duckduckgo", std::strn::from_byte(100), "DuckDuckGo", "https://duckduckgo.com/?q={query}");
+};
+
+fun direct_target_url(q: str): str = {
+    if (std::strn::starts_with(q, "http://")
+        or std::strn::starts_with(q, "https://")
+        or std::strn::starts_with(q, "file://")
+        or std::strn::starts_with(q, "about:")
+        or std::strn::starts_with(q, "webkit://")
+        or std::strn::starts_with(q, "data:")
+        or std::strn::byte_at(q, 0) == 47
+        or std::strn::starts_with(q, "~/")) {
+        return q;
+    } else {};
+    var low: str = std::strn::to_lower(q);
+    if (low == "localhost"
+        or std::strn::starts_with(low, "localhost:")
+        or std::strn::starts_with(low, "localhost/")
+        or std::strn::starts_with(low, "127.")
+        or std::strn::starts_with(low, "[::1]")) {
+        return "http://" + q;
+    } else {};
+    return "https://" + q;
+};
+
+// Generate top-level omnibar actions for ?bang queries, direct URLs, and default web search.
+fun[exp] build_direct_items(
+    query: str,
+    engines[bor]: vec[SearchEngine],
+    default_engine_id: str,
+): vec[SourceItem] = {
+    var q: str = std::strn::trim(query);
+    var qlen: int = .len(q);
+    var[mut] out: vec[SourceItem] = {};
+    if (qlen == 0) { return out; } else {};
+    var qmark: str = std::strn::from_byte(63);
+    var sp: str = std::strn::from_byte(32);
+
+    if (std::strn::byte_at(q, 0) == 63) {
+        var rest: str = std::strn::trim(std::strn::sub(q, 1, qlen - 1));
+        if (.len(rest) == 0) {
+            var en: int = .len(engines);
+            var[mut] ei: int = 0;
+            loop (ei < en) {
+                var e: SearchEngine = engines[ei];
+                out.push({
+                    title = qmark + e.bang + "  " + e.name,
+                    url = format_search_url([bor]e, ""),
+                    subtitle = e.url_tpl,
+                    tag = "BANG",
+                    score = 900 - ei,
+                });
+                ei = ei + 1;
+            };
+            return out;
+        } else {};
+
+        var sp_pos: int = std::strn::find(rest, sp);
+        var[mut] bang_tok: str = rest;
+        var[mut] term: str = "";
+        if (sp_pos >= 0) {
+            bang_tok = std::strn::sub(rest, 0, sp_pos);
+            term = std::strn::trim(std::strn::sub(rest, sp_pos + 1, .len(rest) - sp_pos - 1));
+        } else {};
+
+        var eng: SearchEngine = find_engine(engines, bang_tok);
+        if (.len(eng.url_tpl) > 0) {
+            var burl: str = format_search_url([bor]eng, term);
+            if (.len(term) > 0) {
+                out.push({
+                    title = "Search " + eng.name + ": " + term,
+                    url = burl,
+                    subtitle = burl,
+                    tag = "BANG",
+                    score = 10000,
+                });
+                return out;
+            } else {
+                out.push({
+                    title = qmark + eng.bang + "  " + eng.name,
+                    url = burl,
+                    subtitle = "Type query after " + qmark + eng.bang,
+                    tag = "BANG",
+                    score = 9500,
+                });
+                return out;
+            };
+        } else {};
+
+        var blow: str = std::strn::to_lower(bang_tok);
+        var en2: int = .len(engines);
+        var[mut] ej: int = 0;
+        loop (ej < en2) {
+            var e2: SearchEngine = engines[ej];
+            if (std::strn::starts_with(std::strn::to_lower(e2.bang), blow)
+                or std::strn::contains(std::strn::to_lower(e2.name), blow)) {
+                out.push({
+                    title = qmark + e2.bang + "  " + e2.name,
+                    url = format_search_url([bor]e2, term),
+                    subtitle = e2.url_tpl,
+                    tag = "BANG",
+                    score = 9000 - ej,
+                });
+            } else {};
+            ej = ej + 1;
+        };
+        if (.len(out) > 0) { return out; } else {};
+    } else {};
+
+    if (is_web_address(q)) {
+        var target: str = direct_target_url(q);
+        out.push({
+            title = "Open " + target,
+            url = target,
+            subtitle = target,
+            tag = "URL",
+            score = 10000,
+        });
+        return out;
+    } else {};
+
+    var def_eng: SearchEngine = resolve_default_engine(engines, default_engine_id);
+    var surl: str = format_search_url([bor]def_eng, q);
+    out.push({
+        title = "Search " + def_eng.name + ": " + q,
+        url = surl,
+        subtitle = surl,
+        tag = "WEB",
+        score = 500,
+    });
+    return out;
+};

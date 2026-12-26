@@ -1,8 +1,5 @@
 // Browser parameter definitions, 3-tier priority rules, and cookie policy helpers.
 
-use std: pkg = {"std"};
-use regex: loc = {"../regex"};
-
 con[exp] P_ACCESS_MICROPHONE: int = 0;
 con[exp] P_ACCESS_WEBCAM: int = 1;
 con[exp] P_CARET_BROWSING: int = 2;
@@ -59,7 +56,7 @@ typ[exp] ParamEntry: rec = {
 
 typ[exp] UriRule: rec = {
     pattern: str,
-    prog: regex::RegexProg,
+    prog: RegexProg,
     entries: vec[ParamEntry],
     valid: bol,
 };
@@ -67,7 +64,7 @@ typ[exp] UriRule: rec = {
 typ[exp] SiteSpecific: rec = {
     pattern: str,
     file: str,
-    prog: regex::RegexProg,
+    prog: RegexProg,
     valid: bol,
 };
 
@@ -211,7 +208,7 @@ fun[exp] compile_rules(cfg: Config): Config = {
     var[mut] ri: int = 0;
     loop (ri < rn) {
         var[mut] r: UriRule = rules[ri];
-        var prog: regex::RegexProg = regex::regex_compile(r.pattern, false);
+        var prog: RegexProg = regex_compile(r.pattern, false);
         var ok: bol = prog.valid;
         r.prog = prog;
         r.valid = ok;
@@ -237,7 +234,7 @@ fun[exp] compile_rules(cfg: Config): Config = {
     var[mut] si: int = 0;
     loop (si < sn) {
         var[mut] s: SiteSpecific = styles[si];
-        var sp: regex::RegexProg = regex::regex_compile(s.pattern, false);
+        var sp: RegexProg = regex_compile(s.pattern, false);
         var sok: bol = sp.valid;
         s.prog = sp;
         s.valid = sok;
@@ -251,7 +248,7 @@ fun[exp] compile_rules(cfg: Config): Config = {
     var[mut] ci: int = 0;
     loop (ci < cn) {
         var[mut] c: SiteSpecific = certs[ci];
-        var cp: regex::RegexProg = regex::regex_compile(c.pattern, false);
+        var cp: RegexProg = regex_compile(c.pattern, false);
         var cok: bol = cp.valid;
         c.prog = cp;
         c.valid = cok;
@@ -266,7 +263,7 @@ fun[exp] match_uri_config(cfg[bor]: Config, uri: str): vec[ParamEntry] = {
     var n: int = .len(cfg.uri_rules);
     var[mut] i: int = 0;
     loop (i < n) {
-        if (cfg.uri_rules[i].valid and regex::regex_matches([bor]cfg.uri_rules[i].prog, uri)) {
+        if (cfg.uri_rules[i].valid and regex_matches([bor]cfg.uri_rules[i].prog, uri)) {
             return cfg.uri_rules[i].entries;
         } else {};
         i = i + 1;
@@ -279,7 +276,7 @@ fun[exp] match_style_file(cfg[bor]: Config, uri: str): str = {
     var n: int = .len(cfg.styles);
     var[mut] i: int = 0;
     loop (i < n) {
-        if (cfg.styles[i].valid and regex::regex_matches([bor]cfg.styles[i].prog, uri)) {
+        if (cfg.styles[i].valid and regex_matches([bor]cfg.styles[i].prog, uri)) {
             var f: str = cfg.styles[i].file;
             if (.len(f) > 0 and std::strn::byte_at(f, 0) == 47) { return f; } else {};
             if (.len(cfg.styledir) > 0) { return std::path::join(cfg.styledir, f); } else {};
@@ -294,7 +291,7 @@ fun[exp] match_cert_file(cfg[bor]: Config, uri: str): str = {
     var n: int = .len(cfg.certs);
     var[mut] i: int = 0;
     loop (i < n) {
-        if (cfg.certs[i].valid and regex::regex_matches([bor]cfg.certs[i].prog, uri)) {
+        if (cfg.certs[i].valid and regex_matches([bor]cfg.certs[i].prog, uri)) {
             var f: str = cfg.certs[i].file;
             if (.len(f) > 0 and std::strn::byte_at(f, 0) == 47) { return f; } else {};
             if (.len(cfg.certdir) > 0) { return std::path::join(cfg.certdir, f); } else {};

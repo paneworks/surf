@@ -22,7 +22,7 @@ fun[exp] default_config(): Config = {
     suckless_ents = param_set_int(suckless_ents, P_JAVASCRIPT, 0, PRIO_URI);
     var suckless_rule: UriRule = {
         pattern = "(://|\\.)suckless\\.org(/|$)",
-        prog = regex::empty_regex_prog(),
+        prog = empty_regex_prog(),
         entries = suckless_ents,
         valid = false,
     };
@@ -30,14 +30,14 @@ fun[exp] default_config(): Config = {
     var def_style: SiteSpecific = {
         pattern = ".*",
         file = "default.css",
-        prog = regex::empty_regex_prog(),
+        prog = empty_regex_prog(),
         valid = false,
     };
 
     var def_cert: SiteSpecific = {
         pattern = "://suckless\\.org/",
         file = "suckless.org.crt",
-        prog = regex::empty_regex_prog(),
+        prog = empty_regex_prog(),
         valid = false,
     };
 
