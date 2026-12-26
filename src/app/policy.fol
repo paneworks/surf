@@ -1,0 +1,114 @@
+// WebKit navigation/resource policy, permission request, and TLS failure handlers.
+
+// Decide navigation, new-window, and response policies for WebKit policy decisions.
+pro[exp] handle_decide_policy(
+    b[bor]: bridge::Bridge,
+    app[mut, bor]: App,
+    ev[bor]: bridge::BridgeEvent,
+): non = {
+    var decision_id: int = ev.aux_id;
+    var idx: int = find_client_idx_by_cid([bor]app, ev.client_id);
+    if (idx < 0) {
+        bridge::policy_respond(b, decision_id, false);
+        return;
+    } else {};
+
+    if (ev.code == bridge::POLICY_NAVIGATION) {
+        var has_frame: bol = .bit_and(ev.flags, bridge::POLICY_FLAG_HAS_FRAME_NAME) != 0;
+        if (has_frame) {
+            bridge::policy_respond(b, decision_id, false);
+        } else {
+            bridge::policy_respond(b, decision_id, true);
+        };
+        return;
+    } else {};
+
+    if (ev.code == bridge::POLICY_NEW_WINDOW) {
+        var nt: int = ev.ival;
+        var allow_spawn: bol = (nt == bridge::NAV_LINK_CLICKED)
+        or (nt == bridge::NAV_FORM_SUBMITTED)
+        or (nt == bridge::NAV_BACK_FORWARD)
+        or (nt == bridge::NAV_RELOAD)
+        or (nt == bridge::NAV_FORM_RESUBMITTED);
+        if (allow_spawn and .len(ev.str0) > 0) {
+            spawn_new_window(app, idx, ev.str0);
+        } else {};
+        bridge::policy_respond(b, decision_id, false);
+        return;
+    } else {};
+
+    if (ev.code == bridge::POLICY_RESPONSE) {
+        var res_uri: str = ev.str0;
+        if (uri::is_favicon(res_uri)) {
+            bridge::policy_respond(b, decision_id, false);
+            return;
+        } else {};
+        var pdfjs: bol = app.clients[idx].cur_params[params::P_PDFJS_VIEWER].ival != 0;
+        if (uri::should_plumb(res_uri, pdfjs)) {
+            plumb_uri(app, res_uri);
+            bridge::policy_respond(b, decision_id, false);
+            return;
+        } else {};
+        var mime_ok: bol = .bit_and(ev.flags, bridge::POLICY_FLAG_MIME_SUPPORTED) != 0;
+        if (mime_ok) {
+            bridge::policy_respond(b, decision_id, true);
+        } else {
+            bridge::policy_respond(b, decision_id, false);
+            var ref_uri: str = get_client_uri(b, [bor]app, idx);
+            download_uri(app, res_uri, ref_uri);
+        };
+        return;
+    } else {};
+
+    bridge::policy_respond(b, decision_id, false);
+    return;
+};
+
+// Respond to WebKit geolocation, microphone, and webcam permission requests.
+pro[exp] handle_permission_request(
+    b[bor]: bridge::Bridge,
+    app[bor]: App,
+    ev[bor]: bridge::BridgeEvent,
+): non = {
+    var perm_id: int = ev.aux_id;
+    var idx: int = find_client_idx_by_cid(app, ev.client_id);
+    if (idx < 0) {
+        bridge::permission_respond(b, perm_id, false);
+        return;
+    } else {};
+
+    var[mut] allow: bol = false;
+    var ps: vec[params::ParamEntry] = app.clients[idx].cur_params;
+    if (ev.code == bridge::PERM_GEOLOCATION) {
+        allow = ps[params::P_GEOLOCATION].ival != 0;
+    } else {
+        if (ev.code == bridge::PERM_AUDIO) {
+            allow = ps[params::P_ACCESS_MICROPHONE].ival != 0;
+        } else {
+            if (ev.code == bridge::PERM_VIDEO) {
+                allow = ps[params::P_ACCESS_WEBCAM].ival != 0;
+            } else {};
+        };
+    };
+    bridge::permission_respond(b, perm_id, allow);
+    return;
+};
+
+// Record TLS certificate failure details and load the alternate diagnostic HTML page.
+pro[exp] handle_tls_failed(
+    b[bor]: bridge::Bridge,
+    app[mut, bor]: App,
+    ev[bor]: bridge::BridgeEvent,
+): non = {
+    var idx: int = find_client_idx_by_cid([bor]app, ev.client_id);
+    if (idx < 0) { return; } else {};
+    var[mut] c: ClientState = get_client([bor]app, idx);
+    c.tls_err = ev.flags;
+    c.errorpage = true;
+    set_client(app, idx, c);
+
+    var html: str = tls::format_tls_error_html(ev.str0, ev.flags, ev.str1);
+    bridge::view_load_alternate_html(b, c.cid, html, ev.str0);
+    update_title(b, [bor]app, idx);
+    return;
+};
