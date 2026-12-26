@@ -1,0 +1,114 @@
+// Dynamic C bridge library resolution across exe-relative, Linux, and Nix paths.
+
+use std: pkg = {"std"};
+use webkit: pkg = {"webkit"};
+
+fun dl_u8_i(b: u8): int = {
+    var v: int = .widen(b);
+    return v;
+};
+
+fun dl_slice_str(bs[bor]: vec[u8], start: int, end: int): str = {
+    var[mut] out: vec[u8] = {};
+    var[mut] i: int = start;
+    loop (i < end) {
+        out.push(bs[i]);
+        i = i + 1;
+    };
+    return .str_from_bytes(out);
+};
+
+fun dl_split_colon(raw: str): vec[str] = {
+    var bs: vec[u8] = .str_bytes(raw);
+    var n: int = .len(bs);
+    var[mut] out: vec[str] = {};
+    var[mut] start: int = 0;
+    var[mut] i: int = 0;
+    loop (i <= n) {
+        if (i == n or dl_u8_i(bs[i]) == 58) {
+            if (i > start) { out.push(dl_slice_str([bor]bs, start, i)); } else {};
+            start = i + 1;
+        } else {};
+        i = i + 1;
+    };
+    return out;
+};
+
+pro dl_try_dirs(dirs[bor]: vec[str], soname: str): str = {
+    var n: int = .len(dirs);
+    var[mut] i: int = 0;
+    loop (i < n) {
+        var full: str = dirs[i] + "/" + soname;
+        if (.file_exists(full)) { return full; } else {};
+        i = i + 1;
+    };
+    return "";
+};
+
+// Locate a shared library in standard runtime and Nix profile library directories.
+pro[exp] find_library(soname: str): str = {
+    var[mut] dirs: vec[str] = dl_split_colon(std::os::env("LD_LIBRARY_PATH"));
+    var nix_ld: vec[str] = dl_split_colon(std::os::env("NIX_LD_LIBRARY_PATH"));
+    var nn: int = .len(nix_ld);
+    var[mut] ni: int = 0;
+    loop (ni < nn) {
+        dirs.push(nix_ld[ni]);
+        ni = ni + 1;
+    };
+    dirs.push("/run/current-system/sw/lib");
+    dirs.push("/run/opengl-driver/lib");
+    var user: str = std::os::env("USER");
+    if (.len(user) > 0) { dirs.push("/etc/profiles/per-user/" + user + "/lib"); } else {};
+    var home: str = std::os::env("HOME");
+    if (.len(home) > 0) {
+        dirs.push(home + "/.nix-profile/lib");
+        dirs.push(home + "/.local/state/nix/profiles/home-manager/home-path/lib");
+        dirs.push(home + "/.local/lib/surf");
+        dirs.push(home + "/.local/lib");
+    } else {};
+    dirs.push("/usr/lib/surf");
+    dirs.push("/usr/lib");
+    dirs.push("/usr/lib64");
+    dirs.push("/usr/lib/x86_64-linux-gnu");
+    dirs.push("/lib/x86_64-linux-gnu");
+    return dl_try_dirs([bor]dirs, soname);
+};
+
+// Probe executable-relative locations before falling back to system library paths.
+pro[exp] find_bridge_library(soname: str): str = {
+    var exe: str = std::fs::resolve("/proc/self/exe");
+    var[mut] dirs: vec[str] = {};
+    if (.len(exe) > 0 and exe != "/proc/self/exe") {
+        var exe_dir: str = std::path::parent(exe);
+        if (.len(exe_dir) > 0) {
+            var p1: str = std::path::parent(exe_dir);
+            if (.len(p1) > 0) {
+                dirs.push(p1 + "/lib/surf");
+                dirs.push(p1 + "/lib");
+                var p2: str = std::path::parent(p1);
+                if (.len(p2) > 0) {
+                    var p3: str = std::path::parent(p2);
+                    if (.len(p3) > 0) { dirs.push(p3 + "/native"); } else {};
+                } else {};
+            } else {};
+            dirs.push(exe_dir);
+        } else {};
+    } else {};
+    dirs.push("native");
+    var hit: str = dl_try_dirs([bor]dirs, soname);
+    if (.len(hit) > 0) { return hit; } else {};
+    return find_library(soname);
+};
+
+pro[exp] ensure_webkit(): bol = {
+    if (webkit::available()) { return true; } else {};
+    var p: str = find_bridge_library("libsurf_webkit.so");
+    if (.len(p) > 0 and webkit::load([bor]p)) { return true; } else {};
+    var bare: str = "libsurf_webkit.so";
+    if (webkit::load([bor]bare)) { return true; } else {};
+    return false;
+};
+
+pro[exp] webkit_load_error(): str = {
+    return webkit::load_error();
+};
