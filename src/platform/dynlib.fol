@@ -1,8 +1,5 @@
 // Dynamic C bridge library resolution across exe-relative, Linux, and Nix paths.
 
-use std: pkg = {"std"};
-use webkit: pkg = {"webkit"};
-
 fun dl_u8_i(b: u8): int = {
     var v: int = .widen(b);
     return v;

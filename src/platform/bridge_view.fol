@@ -1,0 +1,358 @@
+// View navigation, settings, TLS, clipboard, policy, and overlay UI bridge calls.
+
+pro[exp] view_load_uri(b[bor]: Bridge, cid: int, uri: str): non = {
+    when (b.rt) {
+        on (r) {
+            var u: str = uri;
+            webkit::surf_view_load_uri([bor]r, to_u64(cid), [bor]u);
+        }
+        * {}
+    };
+    return;
+};
+
+pro[exp] view_load_alternate_html(b[bor]: Bridge, cid: int, html: str, content_uri: str): non = {
+    when (b.rt) {
+        on (r) {
+            var h: str = html;
+            var u: str = content_uri;
+            webkit::surf_view_load_alternate_html([bor]r, to_u64(cid), [bor]h, [bor]u);
+        }
+        * {}
+    };
+    return;
+};
+
+pro[exp] view_get_uri(b[bor]: Bridge, cid: int): str = {
+    when (b.rt) { on (r) { return webkit::surf_view_get_uri([bor]r, to_u64(cid)); } * {} };
+    return "";
+};
+
+pro[exp] view_reload(b[bor]: Bridge, cid: int, bypass_cache: bol): non = {
+    when (b.rt) { on (r) { webkit::surf_view_reload([bor]r, to_u64(cid), bol_u32(bypass_cache)); } * {} };
+    return;
+};
+
+pro[exp] view_stop_loading(b[bor]: Bridge, cid: int): non = {
+    when (b.rt) { on (r) { webkit::surf_view_stop_loading([bor]r, to_u64(cid)); } * {} };
+    return;
+};
+
+pro[exp] view_go_back(b[bor]: Bridge, cid: int): non = {
+    when (b.rt) { on (r) { webkit::surf_view_go_back([bor]r, to_u64(cid)); } * {} };
+    return;
+};
+
+pro[exp] view_go_forward(b[bor]: Bridge, cid: int): non = {
+    when (b.rt) { on (r) { webkit::surf_view_go_forward([bor]r, to_u64(cid)); } * {} };
+    return;
+};
+
+pro[exp] view_set_zoom(b[bor]: Bridge, cid: int, level: flt): non = {
+    when (b.rt) { on (r) { webkit::surf_view_set_zoom([bor]r, to_u64(cid), level); } * {} };
+    return;
+};
+
+pro[exp] view_get_zoom(b[bor]: Bridge, cid: int): flt = {
+    when (b.rt) { on (r) { return webkit::surf_view_get_zoom([bor]r, to_u64(cid)); } * {} };
+    return 1.0;
+};
+
+pro[exp] view_eval_js(b[bor]: Bridge, cid: int, script: str, isolated_world: bol): non = {
+    when (b.rt) {
+        on (r) {
+            var s: str = script;
+            webkit::surf_view_eval_js([bor]r, to_u64(cid), [bor]s, bol_u32(isolated_world));
+        }
+        * {}
+    };
+    return;
+};
+
+pro[exp] view_clear_styles(b[bor]: Bridge, cid: int): non = {
+    when (b.rt) { on (r) { webkit::surf_view_clear_styles([bor]r, to_u64(cid)); } * {} };
+    return;
+};
+
+pro[exp] view_add_style(b[bor]: Bridge, cid: int, css: str): non = {
+    when (b.rt) {
+        on (r) {
+            var s: str = css;
+            webkit::surf_view_add_style([bor]r, to_u64(cid), [bor]s);
+        }
+        * {}
+    };
+    return;
+};
+
+pro[exp] view_find_search(b[bor]: Bridge, cid: int, text: str, opts: int): non = {
+    when (b.rt) {
+        on (r) {
+            var t: str = text;
+            webkit::surf_view_find_search([bor]r, to_u64(cid), [bor]t, to_u32(opts));
+        }
+        * {}
+    };
+    return;
+};
+
+pro[exp] view_find_next(b[bor]: Bridge, cid: int): non = {
+    when (b.rt) { on (r) { webkit::surf_view_find_next([bor]r, to_u64(cid)); } * {} };
+    return;
+};
+
+pro[exp] view_find_prev(b[bor]: Bridge, cid: int): non = {
+    when (b.rt) { on (r) { webkit::surf_view_find_prev([bor]r, to_u64(cid)); } * {} };
+    return;
+};
+
+pro[exp] view_find_finish(b[bor]: Bridge, cid: int): non = {
+    when (b.rt) { on (r) { webkit::surf_view_find_finish([bor]r, to_u64(cid)); } * {} };
+    return;
+};
+
+pro[exp] view_find_text(b[bor]: Bridge, cid: int): str = {
+    when (b.rt) { on (r) { return webkit::surf_view_find_text([bor]r, to_u64(cid)); } * {} };
+    return "";
+};
+
+pro[exp] view_print(b[bor]: Bridge, cid: int): non = {
+    when (b.rt) { on (r) { webkit::surf_view_print([bor]r, to_u64(cid)); } * {} };
+    return;
+};
+
+pro[exp] view_toggle_inspector(b[bor]: Bridge, cid: int, allowed: bol): non = {
+    when (b.rt) { on (r) { webkit::surf_view_toggle_inspector([bor]r, to_u64(cid), bol_u32(allowed)); } * {} };
+    return;
+};
+
+// Settings, context, cookies, TLS, certificates, clipboard.
+
+pro[exp] set_bool_setting(b[bor]: Bridge, cid: int, setting_id: int, val: bol): non = {
+    when (b.rt) {
+        on (r) { webkit::surf_set_bool_setting([bor]r, to_u64(cid), to_u32(setting_id), bol_u32(val)); }
+        * {}
+    };
+    return;
+};
+
+pro[exp] set_int_setting(b[bor]: Bridge, cid: int, setting_id: int, val: int): non = {
+    when (b.rt) {
+        on (r) { webkit::surf_set_int_setting([bor]r, to_u64(cid), to_u32(setting_id), to_i32(val)); }
+        * {}
+    };
+    return;
+};
+
+pro[exp] set_str_setting(b[bor]: Bridge, cid: int, setting_id: int, val: str): non = {
+    when (b.rt) {
+        on (r) {
+            var v: str = val;
+            webkit::surf_set_str_setting([bor]r, to_u64(cid), to_u32(setting_id), [bor]v);
+        }
+        * {}
+    };
+    return;
+};
+
+pro[exp] set_str_list_setting(b[bor]: Bridge, cid: int, setting_id: int, joined_csv: str): non = {
+    when (b.rt) {
+        on (r) {
+            var csv: str = joined_csv;
+            webkit::surf_set_str_list_setting([bor]r, to_u64(cid), to_u32(setting_id), [bor]csv);
+        }
+        * {}
+    };
+    return;
+};
+
+pro[exp] set_user_agent(b[bor]: Bridge, cid: int, full_ua: str, append_surf_ua: bol, version: str): str = {
+    when (b.rt) {
+        on (r) {
+            var ua: str = full_ua;
+            var ver: str = version;
+            return webkit::surf_set_user_agent([bor]r, to_u64(cid), [bor]ua, bol_u32(append_surf_ua), [bor]ver);
+        }
+        * {}
+    };
+    return "";
+};
+
+pro[exp] set_dark_mode(b[bor]: Bridge, enabled: bol): non = {
+    when (b.rt) { on (r) { webkit::surf_set_dark_mode([bor]r, bol_u32(enabled)); } * {} };
+    return;
+};
+
+pro[exp] set_cookie_policy(b[bor]: Bridge, cid: int, policy: int): non = {
+    when (b.rt) { on (r) { webkit::surf_set_cookie_policy([bor]r, to_u64(cid), to_u32(policy)); } * {} };
+    return;
+};
+
+pro[exp] set_tls_strict(b[bor]: Bridge, cid: int, strict: bol): non = {
+    when (b.rt) { on (r) { webkit::surf_set_tls_strict([bor]r, to_u64(cid), bol_u32(strict)); } * {} };
+    return;
+};
+
+pro[exp] set_cache_model(b[bor]: Bridge, cid: int, disk_cache: bol): non = {
+    when (b.rt) { on (r) { webkit::surf_set_cache_model([bor]r, to_u64(cid), bol_u32(disk_cache)); } * {} };
+    return;
+};
+
+pro[exp] allow_tls_cert_file(b[bor]: Bridge, cid: int, cert_path: str, host: str): bol = {
+    when (b.rt) {
+        on (r) {
+            var cp: str = cert_path;
+            var h: str = host;
+            return webkit::surf_allow_tls_cert_file([bor]r, to_u64(cid), [bor]cp, [bor]h) != 0;
+        }
+        * {}
+    };
+    return false;
+};
+
+pro[exp] get_tls_info(b[bor]: Bridge, cid: int): TlsInfo = {
+    when (b.rt) {
+        on (r) {
+            var[mut] out_err: vec[u32] = { 0 };
+            var ok: u32 = webkit::surf_get_tls_info([bor]r, to_u64(cid), [mut, bor]out_err);
+            return { is_https = ok != 0, err_flags = .widen(out_err[0]) };
+        }
+        * {}
+    };
+    return { is_https = false, err_flags = 0 };
+};
+
+pro[exp] clear_failed_cert(b[bor]: Bridge, cid: int): non = {
+    when (b.rt) { on (r) { webkit::surf_clear_failed_cert([bor]r, to_u64(cid)); } * {} };
+    return;
+};
+
+pro[exp] show_cert_dialog(b[bor]: Bridge, cid: int): non = {
+    when (b.rt) { on (r) { webkit::surf_show_cert_dialog([bor]r, to_u64(cid)); } * {} };
+    return;
+};
+
+pro[exp] clipboard_set(b[bor]: Bridge, text: str, primary_selection: bol): non = {
+    when (b.rt) {
+        on (r) {
+            var t: str = text;
+            webkit::surf_clipboard_set([bor]r, [bor]t, bol_u32(primary_selection));
+        }
+        * {}
+    };
+    return;
+};
+
+pro[exp] clipboard_request(b[bor]: Bridge, cid: int, primary_selection: bol): non = {
+    when (b.rt) { on (r) { webkit::surf_clipboard_request([bor]r, to_u64(cid), bol_u32(primary_selection)); } * {} };
+    return;
+};
+
+// Async policy and permission responses.
+
+pro[exp] policy_respond(b[bor]: Bridge, decision_id: int, use_decision: bol): non = {
+    when (b.rt) {
+        on (r) { webkit::surf_policy_respond([bor]r, to_u64(decision_id), bol_u32(use_decision)); }
+        * {}
+    };
+    return;
+};
+
+pro[exp] permission_respond(b[bor]: Bridge, perm_id: int, allow: bol): non = {
+    when (b.rt) {
+        on (r) { webkit::surf_permission_respond([bor]r, to_u64(perm_id), bol_u32(allow)); }
+        * {}
+    };
+    return;
+};
+
+// Overlay UI, omnibar, and styling.
+
+pro[exp] ui_apply_css(b[bor]: Bridge, css: str): non = {
+    when (b.rt) {
+        on (r) {
+            var s: str = css;
+            webkit::surf_ui_apply_css([bor]r, [bor]s);
+        }
+        * {}
+    };
+    return;
+};
+
+pro[exp] ui_set_progress(b[bor]: Bridge, cid: int, pct: int): non = {
+    when (b.rt) {
+        on (r) { webkit::surf_ui_set_progress([bor]r, to_u64(cid), to_i32(pct)); }
+        * {}
+    };
+    return;
+};
+
+pro[exp] ui_set_status(b[bor]: Bridge, cid: int, text: str, visible: bol): non = {
+    when (b.rt) {
+        on (r) {
+            var t: str = text;
+            webkit::surf_ui_set_status([bor]r, to_u64(cid), [bor]t, bol_u32(visible));
+        }
+        * {}
+    };
+    return;
+};
+
+pro[exp] ui_omnibar_open(
+    b[bor]: Bridge,
+    cid: int,
+    initial_text: str,
+    badge_text: str,
+    hint_text: str,
+    mode: int,
+): non = {
+    when (b.rt) {
+        on (r) {
+            var init_t: str = initial_text;
+            var badge_t: str = badge_text;
+            var hint_t: str = hint_text;
+            webkit::surf_ui_omnibar_open(
+                [bor]r, to_u64(cid), [bor]init_t, [bor]badge_t, [bor]hint_t, to_u32(mode),
+            );
+        }
+        * {}
+    };
+    return;
+};
+
+pro[exp] ui_omnibar_close(b[bor]: Bridge, cid: int): non = {
+    when (b.rt) { on (r) { webkit::surf_ui_omnibar_close([bor]r, to_u64(cid)); } * {} };
+    return;
+};
+
+pro[exp] ui_omnibar_clear_items(b[bor]: Bridge, cid: int): non = {
+    when (b.rt) { on (r) { webkit::surf_ui_omnibar_clear_items([bor]r, to_u64(cid)); } * {} };
+    return;
+};
+
+pro[exp] ui_omnibar_add_item(
+    b[bor]: Bridge,
+    cid: int,
+    tag: str,
+    title: str,
+    subtitle: str,
+): non = {
+    when (b.rt) {
+        on (r) {
+            var tg: str = tag;
+            var ti: str = title;
+            var su: str = subtitle;
+            webkit::surf_ui_omnibar_add_item([bor]r, to_u64(cid), [bor]tg, [bor]ti, [bor]su);
+        }
+        * {}
+    };
+    return;
+};
+
+pro[exp] ui_omnibar_is_open(b[bor]: Bridge, cid: int): bol = {
+    when (b.rt) {
+        on (r) { return webkit::surf_ui_omnibar_is_open([bor]r, to_u64(cid)) != 0; }
+        * {}
+    };
+    return false;
+};
