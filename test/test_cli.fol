@@ -1,0 +1,162 @@
+// CLI flag parsing, subcommand routing, and help/version text tests.
+
+fun cli_has_int(opts[bor]: vec[cli::CliIntOpt], k: str, v: int): bol = {
+    var n: int = .len(opts);
+    var[mut] i: int = 0;
+    loop (i < n) {
+        if (opts[i].key == k and opts[i].val == v) { return true; } else {};
+        i = i + 1;
+    };
+    return false;
+};
+
+fun cli_has_str(opts[bor]: vec[cli::CliStrOpt], k: str, v: str): bol = {
+    var n: int = .len(opts);
+    var[mut] i: int = 0;
+    loop (i < n) {
+        if (opts[i].key == k and opts[i].val == v) { return true; } else {};
+        i = i + 1;
+    };
+    return false;
+};
+
+fun cli_has_flt(opts[bor]: vec[cli::CliFltOpt], k: str, lo: flt, hi: flt): bol = {
+    var n: int = .len(opts);
+    var[mut] i: int = 0;
+    loop (i < n) {
+        if (opts[i].key == k and opts[i].val > lo and opts[i].val < hi) { return true; } else {};
+        i = i + 1;
+    };
+    return false;
+};
+
+pro[] run_cli_tests(): int = {
+    var[mut] bad: int = 0;
+
+    // Clustered short boolean flags.
+    var a_clust: vec[str] = { "-sdi", "-FK", "-w" };
+    var r_clust: cli::CliResult = cli::parse_cli_args([bor]a_clust);
+    bad = bad + expect_true(
+        "cli: clustered short flags (-sdi, -FK, -w)",
+        r_clust.ok
+        and cli_has_int([bor]r_clust.int_overrides, "javascript", 0)
+        and cli_has_int([bor]r_clust.int_overrides, "disk_cache", 0)
+        and cli_has_int([bor]r_clust.int_overrides, "load_images", 0)
+        and cli_has_int([bor]r_clust.int_overrides, "run_in_fullscreen", 1)
+        and cli_has_int([bor]r_clust.int_overrides, "kiosk_mode", 1)
+        and r_clust.show_xid
+    );
+
+    // Attached short flag values.
+    var a_att: vec[str] = { "-z1.5", "-uCustomUA" };
+    var r_att: cli::CliResult = cli::parse_cli_args([bor]a_att);
+    bad = bad + expect_true(
+        "cli: attached short values (-z1.5, -uCustomUA)",
+        r_att.ok
+        and cli_has_flt([bor]r_att.flt_overrides, "zoom_level", 1.49, 1.51)
+        and r_att.useragent == "CustomUA"
+    );
+
+    // Separate short flag values.
+    var a_sep: vec[str] = {
+        "-a", "@A",
+        "-c", "/tmp/c",
+        "-C", "/tmp/s.css",
+        "-r", "/tmp/s.js",
+        "-A", "wayland",
+        "https://example.org",
+    };
+    var r_sep: cli::CliResult = cli::parse_cli_args([bor]a_sep);
+    bad = bad + expect_true(
+        "cli: separate values (-a, -c, -C, -r, -A) and URI",
+        r_sep.ok
+        and cli_has_str([bor]r_sep.str_overrides, "cookie_policies", "@A")
+        and r_sep.cookiefile == "/tmp/c"
+        and r_sep.stylefile == "/tmp/s.css"
+        and r_sep.scriptfile == "/tmp/s.js"
+        and r_sep.backend_hint == "wayland"
+        and r_sep.has_uri
+        and r_sep.uri == "https://example.org"
+    );
+
+    // Long options, --clean, --noplugin, and deprecated -e embed flag.
+    var a_long1: vec[str] = { "--instance-id", "test-1", "--config", "/tmp/init.lua", "--noplugin", "-e", "123" };
+    var r_long1: cli::CliResult = cli::parse_cli_args([bor]a_long1);
+    var a_clean: vec[str] = { "--clean", "--instance-id=test-2" };
+    var r_clean: cli::CliResult = cli::parse_cli_args([bor]a_clean);
+    var a_none: vec[str] = { "--config=NONE" };
+    var r_none: cli::CliResult = cli::parse_cli_args([bor]a_none);
+    bad = bad + expect_true(
+        "cli: --instance-id, --config, --clean, --noplugin, and -e warn_embed",
+        r_long1.ok and r_long1.instance_id == "test-1" and r_long1.cfg_path == "/tmp/init.lua"
+        and r_long1.noplugin and (not r_long1.clean) and r_long1.warn_embed
+        and r_clean.ok and r_clean.clean and r_clean.noplugin and r_clean.instance_id == "test-2"
+        and r_none.ok and r_none.clean and r_none.noplugin and r_none.cfg_path == ""
+    );
+
+    // Double-dash stops option parsing before a dash-prefixed URI.
+    var a_dd: vec[str] = { "-s", "--", "-weird-file.html" };
+    var r_dd: cli::CliResult = cli::parse_cli_args([bor]a_dd);
+    bad = bad + expect_true(
+        "cli: -- ends options before dash-prefixed URI",
+        r_dd.ok and r_dd.has_uri and r_dd.uri == "-weird-file.html"
+        and cli_has_int([bor]r_dd.int_overrides, "javascript", 0)
+    );
+
+    // Help and version flags plus formatted help/version text.
+    var a_h1: vec[str] = { "-h" };
+    var a_h2: vec[str] = { "--help" };
+    var a_v1: vec[str] = { "-v" };
+    var a_v2: vec[str] = { "--version" };
+    var r_h1: cli::CliResult = cli::parse_cli_args([bor]a_h1);
+    var r_h2: cli::CliResult = cli::parse_cli_args([bor]a_h2);
+    var r_v1: cli::CliResult = cli::parse_cli_args([bor]a_v1);
+    var r_v2: cli::CliResult = cli::parse_cli_args([bor]a_v2);
+    bad = bad + expect_true(
+        "cli: -h/--help, -v/--version, and help/version text",
+        r_h1.ok and r_h1.want_help and r_h2.ok and r_h2.want_help
+        and r_v1.ok and r_v1.want_version and r_v2.ok and r_v2.want_version
+        and std::strn::contains(cli::help_text(), "surf")
+        and std::strn::contains(cli::version_text(), cli::SURF_VERSION)
+        and std::strn::contains(cli::ctl_help_text(), "surf ctl")
+    );
+
+    // Subcommand routing for ctl and +validate-config.
+    var a_ctl_ls: vec[str] = { "ctl", "list" };
+    var r_ctl_ls: cli::CliResult = cli::parse_cli_args([bor]a_ctl_ls);
+    var a_ctl_go: vec[str] = { "ctl", "go", "surf-1", "https://suckless.org" };
+    var r_ctl_go: cli::CliResult = cli::parse_cli_args([bor]a_ctl_go);
+    var a_val: vec[str] = { "+validate-config", "/tmp/init.lua" };
+    var r_val: cli::CliResult = cli::parse_cli_args([bor]a_val);
+    bad = bad + expect_true(
+        "cli: ctl list, ctl go, and +validate-config subcommand routing",
+        r_ctl_ls.ok and r_ctl_ls.subcommand == "ctl"
+        and .len(r_ctl_ls.sub_args) == 1 and r_ctl_ls.sub_args[0] == "list"
+        and r_ctl_go.ok and r_ctl_go.subcommand == "ctl"
+        and .len(r_ctl_go.sub_args) == 3
+        and r_ctl_go.sub_args[0] == "go" and r_ctl_go.sub_args[1] == "surf-1"
+        and r_ctl_go.sub_args[2] == "https://suckless.org"
+        and r_val.ok and r_val.subcommand == "+validate-config"
+        and .len(r_val.sub_args) == 1 and r_val.sub_args[0] == "/tmp/init.lua"
+    );
+
+    // Invalid short/long flags and bad flag values fail cleanly.
+    var a_bad1: vec[str] = { "-Z" };
+    var a_bad2: vec[str] = { "--does-not-exist" };
+    var a_bad3: vec[str] = { "-A", "invalid-backend" };
+    var a_bad4: vec[str] = { "-z", "not-a-float" };
+    var a_bad5: vec[str] = { "--config" };
+    var r_bad1: cli::CliResult = cli::parse_cli_args([bor]a_bad1);
+    var r_bad2: cli::CliResult = cli::parse_cli_args([bor]a_bad2);
+    var r_bad3: cli::CliResult = cli::parse_cli_args([bor]a_bad3);
+    var r_bad4: cli::CliResult = cli::parse_cli_args([bor]a_bad4);
+    var r_bad5: cli::CliResult = cli::parse_cli_args([bor]a_bad5);
+    bad = bad + expect_true(
+        "cli: invalid flags and malformed values return ok=false",
+        (not r_bad1.ok) and .len(r_bad1.err) > 0
+        and (not r_bad2.ok) and .len(r_bad2.err) > 0
+        and (not r_bad3.ok) and (not r_bad4.ok) and (not r_bad5.ok)
+    );
+
+    return bad;
+};

@@ -1,0 +1,116 @@
+// Parameter defaults, regex engine, 3-tier priority merge, styles/certs, cookies, and keybinds tests.
+
+pro[] run_params_tests(): int = {
+    var[mut] bad: int = 0;
+
+    // Default config parameter values and window dimensions.
+    var cfg0: params::Config = params::default_config();
+    var z0: flt = cfg0.params[params::P_ZOOM_LEVEL].fval;
+    bad = bad + expect_true(
+        "params: default_config has 32 params, 800x600 winsize, @Aa cookies, JS=1, StrictTLS=1, Zoom=1.0",
+        .len(cfg0.params) == params::P_LAST
+        and params::P_LAST == 32
+        and cfg0.winsize_w == 800 and cfg0.winsize_h == 600
+        and cfg0.params[params::P_COOKIE_POLICIES].sval == "@Aa"
+        and cfg0.params[params::P_JAVASCRIPT].ival == 1
+        and cfg0.params[params::P_STRICT_TLS].ival == 1
+        and z0 > 0.99 and z0 < 1.01
+    );
+
+    // Regex compiler and matcher for URI, style, and cert patterns.
+    var rx_suck: regex::RegexProg = regex::regex_compile("(://|\\.)suckless\\.org(/|$)", false);
+    var rx_any: regex::RegexProg = regex::regex_compile(".*", false);
+    var rx_cert: regex::RegexProg = regex::regex_compile("://suckless\\.org/", false);
+    var rx_bad: regex::RegexProg = regex::regex_compile("[unclosed", false);
+    bad = bad + expect_true(
+        "regex: URI, wildcard, and cert patterns match expected URLs and reject non-matches",
+        rx_suck.valid
+        and regex::regex_matches([bor]rx_suck, "https://suckless.org")
+        and regex::regex_matches([bor]rx_suck, "http://tools.suckless.org/dmenu")
+        and (not regex::regex_matches([bor]rx_suck, "https://notsuckless.org.example.com"))
+        and rx_any.valid
+        and regex::regex_matches([bor]rx_any, "https://example.com")
+        and regex::regex_matches([bor]rx_any, "")
+        and rx_cert.valid
+        and regex::regex_matches([bor]rx_cert, "https://suckless.org/")
+        and (not regex::regex_matches([bor]rx_cert, "https://example.org/"))
+        and (not rx_bad.valid)
+        and (not regex::regex_matches([bor]rx_bad, "abc"))
+    );
+
+    // Three-tier priority merge: default (0) < URI rule (1) < CLI override (2).
+    var ps_suck: vec[params::ParamEntry] = params::match_uri_config([bor]cfg0, "https://suckless.org");
+    var ps_other: vec[params::ParamEntry] = params::match_uri_config([bor]cfg0, "https://example.org");
+    var[mut] cfg_cli: params::Config = params::default_config();
+    cfg_cli.params = params::param_set_int(cfg_cli.params, params::P_JAVASCRIPT, 1, params::PRIO_CLI);
+    cfg_cli = params::compile_rules(cfg_cli);
+    var ps_cli_suck: vec[params::ParamEntry] = params::match_uri_config([bor]cfg_cli, "https://suckless.org");
+    bad = bad + expect_true(
+        "params: 3-tier priority merge (URI prio 1 overrides default 0; CLI prio 2 beats URI prio 1)",
+        ps_other[params::P_JAVASCRIPT].ival == 1 and ps_other[params::P_JAVASCRIPT].prio == params::PRIO_DEFAULT
+        and ps_suck[params::P_JAVASCRIPT].ival == 0 and ps_suck[params::P_JAVASCRIPT].prio == params::PRIO_URI
+        and ps_suck[params::P_LOAD_IMAGES].ival == 1
+        and ps_cli_suck[params::P_JAVASCRIPT].ival == 1 and ps_cli_suck[params::P_JAVASCRIPT].prio == params::PRIO_CLI
+    );
+
+    // Site-specific style and certificate matching plus -C stylefile override.
+    var st_def: str = params::match_style_file([bor]cfg0, "https://example.org");
+    var[mut] cfg_st: params::Config = params::default_config();
+    cfg_st.stylefile = "/tmp/custom.css";
+    var st_ov: str = params::match_style_file([bor]cfg_st, "https://example.org");
+    var ct_hit: str = params::match_cert_file([bor]cfg0, "https://suckless.org/");
+    var ct_miss: str = params::match_cert_file([bor]cfg0, "https://example.org/");
+    bad = bad + expect_true(
+        "params: match_style_file, -C stylefile override, and match_cert_file",
+        std::strn::ends_with(st_def, "default.css")
+        and std::strn::contains(st_def, "styles")
+        and st_ov == "/tmp/custom.css"
+        and std::strn::ends_with(ct_hit, "suckless.org.crt")
+        and std::strn::contains(ct_hit, "certificates")
+        and ct_miss == ""
+    );
+
+    // Cookie policy character, code, and cyclic index progression (@ -> A -> a -> @).
+    var pols: str = "@Aa";
+    var i0: int = 0;
+    var i1: int = params::next_cookie_policy_idx(pols, i0);
+    var i2: int = params::next_cookie_policy_idx(pols, i1);
+    var i3: int = params::next_cookie_policy_idx(pols, i2);
+    bad = bad + expect_true(
+        "params: cookie policy char/code and cycling (@ -> A -> a -> @)",
+        params::cookie_policy_char(pols, i0) == 64
+        and params::cookie_policy_code(pols, i0) == params::COOKIE_ACCEPT_NO_THIRD_PARTY
+        and params::cookie_policy_char(pols, i1) == 65
+        and params::cookie_policy_code(pols, i1) == params::COOKIE_ACCEPT_ALWAYS
+        and params::cookie_policy_char(pols, i2) == 97
+        and params::cookie_policy_code(pols, i2) == params::COOKIE_ACCEPT_NEVER
+        and i3 == 0 and params::cookie_policy_char(pols, i3) == 64
+    );
+
+    // Default key/button bindings, key spec parsing, and action name resolution.
+    var dkeys: vec[binds::KeyBind] = binds::default_keys();
+    var dbtns: vec[binds::ButtonBind] = binds::default_buttons();
+    var kp_csr: vec[int] = binds::parse_key_spec("ctrl+shift+r");
+    var kp_f11: vec[int] = binds::parse_key_spec("f11");
+    var kp_sl: vec[int] = binds::parse_key_spec("ctrl+/");
+    var kp_bad: vec[int] = binds::parse_key_spec("");
+    var act_go: vec[int] = binds::action_from_name("prompt_go");
+    var act_js: vec[int] = binds::action_from_name("toggle_js");
+    var act_unk: vec[int] = binds::action_from_name("not_an_action");
+    bad = bad + expect_true(
+        "binds: default keys/buttons, parse_key_spec, and action_from_name",
+        .len(dkeys) >= 30 and .len(dbtns) == 6
+        and dkeys[0].action == binds::ACT_PROMPT_GO and dkeys[0].keyval == binds::GDK_KEY_g
+        and dbtns[0].target == binds::ON_LINK and dbtns[0].action == binds::ACT_CLICK_NEW_WINDOW
+        and .len(kp_csr) == 3 and kp_csr[0] == 1
+        and kp_csr[1] == .bit_or(binds::MOD_CTRL, binds::MOD_SHIFT) and kp_csr[2] == binds::GDK_KEY_r
+        and .len(kp_f11) == 3 and kp_f11[0] == 1 and kp_f11[1] == 0 and kp_f11[2] == binds::GDK_KEY_F11
+        and .len(kp_sl) == 3 and kp_sl[0] == 1 and kp_sl[1] == binds::MOD_CTRL and kp_sl[2] == binds::GDK_KEY_slash
+        and kp_bad[0] == 0
+        and act_go[0] == binds::ACT_PROMPT_GO and act_go[1] == 0
+        and act_js[0] == binds::ACT_TOGGLE_PARAM and act_js[1] == params::P_JAVASCRIPT
+        and act_unk[0] == binds::ACT_NONE
+    );
+
+    return bad;
+};
