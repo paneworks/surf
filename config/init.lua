@@ -1,6 +1,18 @@
 -- surf configuration (Lua 5.4 via embedded luna)
 local surf = require("surf")
 
+-- Color theme (string or { dark = "...", light = "..." }).
+surf.theme = { dark = "tokyonight", light = "tokyonight-day" }
+
+-- Overlay UI skin and chrome appearance ("tsugumori", "pixel", or "material").
+surf.ui = {
+  theme = "tsugumori",
+  font = "monospace",
+  font_size = 13,
+  status_pill = true,
+  progress_bar = true,
+}
+
 -- Browser options.
 surf.options.javascript = true
 surf.options.load_images = true
@@ -26,8 +38,62 @@ surf.options.cookie_policies = "@Aa"
 surf.options.default_charset = "UTF-8"
 surf.options.surf_useragent = true
 surf.options.strict_disable_js = false
+surf.options.zen_history = true
+surf.options.search_engine = "duckduckgo"
 surf.options.width = 1280
 surf.options.height = 800
+
+-- Search engines and bang shortcuts.
+surf.engines = {
+  duckduckgo = { bang = "!d", name = "DuckDuckGo", url = "https://duckduckgo.com/?q=%s" },
+  github = { bang = "!gh", name = "GitHub", url = "https://github.com/search?q=%s" },
+  wikipedia = { bang = "!w", name = "Wikipedia", url = "https://en.wikipedia.org/w/index.php?search=%s" },
+}
+
+-- Custom omnibar sources (shell command or live Lua callback).
+-- Shell command source example (TSV lines: title<TAB>url<TAB>subtitle):
+-- surf.sources.bookmarks = {
+--   tag = "BM",
+--   prefix = "b ",
+--   priority = 80,
+--   ttl_ms = 5000,
+--   format = "tsv",
+--   cmd = "cat ~/.surf/bookmarks.tsv",
+-- }
+--
+-- Live Lua callback source example (using surf.read_file / surf.exec / surf.url_encode):
+-- surf.source("notes", {
+--   tag = "NOTE",
+--   prefix = "n ",
+--   priority = 90,
+--   search = function(query)
+--     local items = {}
+--     local raw = surf.read_file("~/.surf/bookmarks.txt")
+--     local q = string.lower(query or "")
+--     for line in string.gmatch(raw, "[^\r\n]+") do
+--       if q == "" or string.find(string.lower(line), q, 1, true) then
+--         table.insert(items, {
+--           title = line,
+--           url = line,
+--           subtitle = "bookmark",
+--           tag = "NOTE",
+--           score = 100,
+--         })
+--       end
+--     end
+--     if #items == 0 and q ~= "" then
+--       local out = surf.exec("printf '%s' " .. "'" .. q .. "'")
+--       table.insert(items, {
+--         title = "Search notes: " .. out,
+--         url = "https://duckduckgo.com/?q=" .. surf.url_encode(out),
+--         subtitle = "live fallback",
+--         tag = "NOTE",
+--         score = 50,
+--       })
+--     end
+--     return items
+--   end,
+-- })
 
 -- Optional file and directory paths.
 surf.paths.scriptfile = "~/.surf/script.js"
@@ -57,6 +123,8 @@ surf.certs = {
 }
 
 -- Keybindings: action string, { action = "...", arg = ... }, or false to unbind.
+surf.keys["ctrl+l"] = "omnibar"
+surf.keys["ctrl+shift+y"] = "cycle_ui_theme"
 surf.keys["ctrl+g"] = "prompt_go"
 surf.keys["ctrl+f"] = "prompt_find"
 surf.keys["ctrl+r"] = { action = "reload", arg = false }
