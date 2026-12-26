@@ -1,0 +1,276 @@
+// Lua 5.4 host constants, extraction context, value accessors, and shell/string utilities.
+
+con NK_SURF: int = 120;
+
+con SURF_EXEC: int = 1;
+con SURF_READ_FILE: int = 2;
+con SURF_FILE_EXISTS: int = 3;
+con SURF_ENV: int = 4;
+con SFN_URL_ENCODE: int = 5;
+con SURF_SOURCE: int = 6;
+con SURF_EXEC_MAX_BYTES: int = 262144;
+
+typ SurfExtractCtx: rec = {
+    file_label: str,
+    ok: bol,
+    ints: vec[LuaIntSetting],
+    strs: vec[LuaStrSetting],
+    flts: vec[LuaFltSetting],
+    keys: vec[LuaKeyPatch],
+    uri_rules: vec[LuaRulePatch],
+    styles: vec[LuaSitePatch],
+    certs: vec[LuaSitePatch],
+    diags: vec[ConfigDiag],
+    theme_dark: str,
+    theme_light: str,
+    ui_skin: str,
+    ui_accent: str,
+    ui_font: str,
+    ui_font_size: int,
+    ui_status_pill: int,
+    ui_progress_bar: int,
+    engines: vec[LuaEnginePatch],
+    sources: vec[LuaSourcePatch],
+    fn_sources: vec[LuaFnSource],
+};
+
+fun empty_next_pair(): lheap::NextPair = {
+    return { found = false, key = lval::Value::Nil, value = lval::Value::Nil };
+};
+
+fun str_in_list(items[bor]: vec[str], target: str): bol = {
+    var n: int = .len(items);
+    var[mut] i: int = 0;
+    loop (i < n) {
+        if (items[i] == target) { return true; } else {};
+        i = i + 1;
+    };
+    return false;
+};
+
+fun tbl_get(v[bor]: lheap::Vm, tid: int, name: str): lval::Value = {
+    return lheap::table_raw_get_cstr(v, tid, name);
+};
+
+fun lval_str_opt(v[bor]: lheap::Vm, val[bor]: lval::Value): opt[str] = {
+    when (val) {
+        is (lval::Value::Str(sid)) { return lheap::str_to_str(v, sid); }
+        * { return nil; }
+    };
+};
+
+fun lval_int_opt(val[bor]: lval::Value): opt[int] = {
+    when (val) {
+        is (lval::Value::Int(n)) { return n; }
+        is (lval::Value::Float(f)) { return lval::flt_to_exact_int(f); }
+        * { return nil; }
+    };
+};
+
+fun lval_score_int(val[bor]: lval::Value): opt[int] = {
+    when (val) {
+        is (lval::Value::Int(n)) { return n; }
+        is (lval::Value::Float(f)) {
+            if (.is_nan(f) or .is_inf(f)) { return nil; } else {};
+            return .flt_to_int(f);
+        }
+        * { return nil; }
+    };
+};
+
+fun lval_flt_opt(val[bor]: lval::Value): opt[flt] = {
+    when (val) {
+        is (lval::Value::Float(f)) {
+            if (.is_nan(f) or .is_inf(f)) { return nil; } else {};
+            return f;
+        }
+        is (lval::Value::Int(n)) { return .int_to_flt(n); }
+        * { return nil; }
+    };
+};
+
+fun lval_bool_int_opt(val[bor]: lval::Value): opt[int] = {
+    when (val) {
+        is (lval::Value::Bool(b)) {
+            if (b) { return 1; } else { return 0; };
+        }
+        is (lval::Value::Int(n)) {
+            if (n == 0 or n == 1) { return n; } else { return nil; };
+        }
+        * { return nil; }
+    };
+};
+
+pro is_lua_callable(v[bor]: lheap::Vm, val[bor]: lval::Value): bol = {
+    when (val) {
+        is (lval::Value::Closure(_)) { return true; }
+        is (lval::Value::Native(_)) { return true; }
+        is (lval::Value::Table(_)) {
+            var cmm: lval::Value = lvm::get_meta_field(v, val, lval::MM_CALL);
+            return not lval::is_nil([bor]cmm);
+        }
+        * { return false; }
+    };
+};
+
+fun hex_digit_upper(n: int): str = {
+    if (n >= 0 and n <= 9) { return .byte_to_str(48 + n); } else {};
+    if (n >= 10 and n <= 15) { return .byte_to_str(55 + n); } else {};
+    return .byte_to_str(48);
+};
+
+fun surf_url_encode(raw: str): str = {
+    var pct: str = .byte_to_str(37);
+    var bs: vec[u8] = .str_bytes(raw);
+    var n: int = .len(bs);
+    var[mut] out: str = "";
+    var[mut] i: int = 0;
+    loop (i < n) {
+        var b: int = .widen(bs[i]);
+        var unreserved: bol =
+        (b >= 65 and b <= 90)
+        or (b >= 97 and b <= 122)
+        or (b >= 48 and b <= 57)
+        or b == 45
+        or b == 95
+        or b == 46
+        or b == 126;
+        if (unreserved) {
+            out = out + .byte_to_str(b);
+        } else {
+            var hi: int = b / 16;
+            var lo: int = b - (hi * 16);
+            out = out + pct + hex_digit_upper(hi) + hex_digit_upper(lo);
+        };
+        i = i + 1;
+    };
+    return out;
+};
+
+pro surf_expand_tilde(path: str): str = {
+    var plen: int = .len(path);
+    if (plen == 0 or std::strn::byte_at(path, 0) != 126) { return path; } else {};
+    if (plen == 1 or std::strn::byte_at(path, 1) == 47) {
+        var home: str = std::os::env("HOME");
+        if (.len(home) == 0) { return path; } else {};
+        if (plen <= 2) { return home; } else {};
+        return std::path::join(home, std::strn::sub(path, 2, plen - 2));
+    } else {};
+    return path;
+};
+
+// Execute `sh -c <cmd>` with stdout piped and return captured stdout bytes as text.
+pro surf_exec_cmd(cmd: str): str = {
+    if (.len(cmd) == 0) { return ""; } else {};
+    var out_pipe: vec[int] = std::fs::pipe();
+    if (.len(out_pipe) < 2 or out_pipe[0] < 0 or out_pipe[1] < 0) {
+        return "";
+    } else {};
+    var argv: vec[str] = { "-c", cmd };
+    var streams: vec[int] = { 0 - 1, out_pipe[1], 0 - 1 };
+    var child: int = std::os::spawn_io("sh", argv, streams);
+    var _co: int = std::unix::close(out_pipe[1]);
+    if (child < 0) {
+        var _cr: int = std::unix::close(out_pipe[0]);
+        return "";
+    } else {};
+    var[mut] buf: vec[u8] = {};
+    var[mut] reads: int = 0;
+    loop (reads < 256 and .len(buf) < SURF_EXEC_MAX_BYTES) {
+        var chunk: vec[u8] = std::unix::read(out_pipe[0], 4096);
+        var cn: int = .len(chunk);
+        if (cn == 0) {
+            var ek: int = std::os::error_kind();
+            if (ek == std::os::ERR_INTERRUPTED) {
+                reads = reads + 1;
+            } else {
+                break;
+            };
+        } else {
+            var[mut] ci: int = 0;
+            loop (ci < cn and .len(buf) < SURF_EXEC_MAX_BYTES) {
+                buf.push(chunk[ci]);
+                ci = ci + 1;
+            };
+            reads = reads + 1;
+        };
+    };
+    var _cl: int = std::unix::close(out_pipe[0]);
+    var _rc: int = std::os::await_child(child);
+    return .str_from_bytes(buf);
+};
+
+pro (SurfExtractCtx[mut, bor])err(msg: str): non = {
+    var[mut] ds: vec[ConfigDiag] = self.diags;
+    ds.push({ level = DIAG_ERROR, file = self.file_label, line = 0, message = msg });
+    self.diags = ds;
+    self.ok = false;
+    return;
+};
+
+pro (SurfExtractCtx[mut, bor])check_known_keys(
+    v[bor]: lheap::Vm,
+    tid: int,
+    prefix: str,
+    allowed[bor]: vec[str],
+): non = {
+    var dot: str = .byte_to_str(46);
+    var[mut] key: lval::Value = lval::Value::Nil;
+    loop (true) {
+        var np: lheap::NextPair = lheap::table_next(v, tid, key) || on(_) { empty_next_pair() };
+        if (not np.found) { break; } else {};
+        key = np.key;
+        when ([bor]np.key) {
+            is (lval::Value::Str(sid)) {
+                var kname: str = lheap::str_to_str(v, sid);
+                if (not str_in_list(allowed, kname)) {
+                    self.err("unknown config key: " + prefix + dot + kname);
+                } else {};
+            }
+            * {
+                self.err("non-string key in " + prefix);
+            }
+        };
+    };
+    return;
+};
+
+pro set_sub_table(v[mut, bor]: lheap::Vm, parent: int, name: str, arr_hint: int, map_hint: int): int = {
+    var tid: int = lheap::table_new(v, arr_hint, map_hint);
+    lheap::set_field_str(v, parent, name, lval::Value::Table(tid));
+    return tid;
+};
+
+fun lua_err_to_diag(err: lval::LuaErr, fallback_file: str): ConfigDiag = {
+    var at_s: str = .byte_to_str(64);
+    var eq_s: str = .byte_to_str(61);
+    var col_s: str = .byte_to_str(58);
+    var[mut] file: str = fallback_file;
+    var[mut] line: int = err.line;
+    var[mut] msg: str = err.msg;
+    if (.len(err.chunk) > 0) {
+        if (std::strn::starts_with(err.chunk, at_s) or std::strn::starts_with(err.chunk, eq_s)) {
+            file = std::strn::sub(err.chunk, 1, .len(err.chunk) - 1);
+        } else {
+            file = err.chunk;
+        };
+    } else {};
+    if (line <= 0 and .len(msg) > 0) {
+        var c1: int = std::strn::find(msg, col_s);
+        if (c1 > 0 and c1 + 1 < .len(msg)) {
+            var rest: str = std::strn::sub(msg, c1 + 1, .len(msg) - c1 - 1);
+            var c2: int = std::strn::find(rest, col_s);
+            if (c2 > 0) {
+                var ln_s: str = std::strn::sub(rest, 0, c2);
+                var parsed_ln: int = std::strn::to_int(ln_s, 0);
+                if (parsed_ln > 0) {
+                    var parsed_f: str = std::strn::sub(msg, 0, c1);
+                    if (.len(parsed_f) > 0) { file = parsed_f; } else {};
+                    line = parsed_ln;
+                    msg = std::strn::trim(std::strn::sub(rest, c2 + 1, .len(rest) - c2 - 1));
+                } else {};
+            } else {};
+        } else {};
+    } else {};
+    return { level = DIAG_ERROR, file = file, line = line, message = msg };
+};

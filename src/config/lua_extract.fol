@@ -1,0 +1,381 @@
+// Extractors for surf.options, string maps, surf.keys, surf.uri_rules, styles, and certs.
+
+fun surf_bool_option_keys(): vec[str] = {
+    return {
+        "javascript",
+        "load_images",
+        "disk_cache",
+        "strict_tls",
+        "style",
+        "caret_browsing",
+        "geolocation",
+        "inspector",
+        "kiosk_mode",
+        "scrollbars",
+        "show_indicators",
+        "site_quirks",
+        "smooth_scrolling",
+        "spell_checking",
+        "webgl",
+        "ephemeral",
+        "dns_prefetch",
+        "hide_background",
+        "media_manual_play",
+        "pdfjs_viewer",
+        "run_in_fullscreen",
+        "certificate",
+        "file_urls_cross_access",
+        "access_microphone",
+        "access_webcam",
+        "surf_useragent",
+        "strict_disable_js",
+        "zen_history",
+    };
+};
+
+fun surf_option_allowed_keys(allow_match: bol): vec[str] = {
+    var[mut] out: vec[str] = surf_bool_option_keys();
+    out.push("dark_mode");
+    out.push("font_size");
+    out.push("zoom_level");
+    out.push("cookie_policies");
+    out.push("default_charset");
+    out.push("useragent");
+    out.push("search_engine");
+    out.push("width");
+    out.push("height");
+    if (allow_match) { out.push("match"); } else {};
+    return out;
+};
+
+// Extract surf.options or a surf.uri_rules[i] table into typed setting lists.
+pro (SurfExtractCtx[mut, bor])extract_options_into(
+    v[bor]: lheap::Vm,
+    tid: int,
+    prefix: str,
+    allow_match: bol,
+    out_ints[mut, bor]: vec[LuaIntSetting],
+    out_strs[mut, bor]: vec[LuaStrSetting],
+    out_flts[mut, bor]: vec[LuaFltSetting],
+): non = {
+    var dot: str = .byte_to_str(46);
+    var allowed: vec[str] = surf_option_allowed_keys(allow_match);
+    self.check_known_keys(v, tid, prefix, [bor]allowed);
+
+    var bkeys: vec[str] = surf_bool_option_keys();
+    var[mut] bi: int = 0;
+    loop (bi < .len(bkeys)) {
+        var bk: str = bkeys[bi];
+        var bv: lval::Value = tbl_get(v, tid, bk);
+        if (not lval::is_nil([bor]bv)) {
+            when (lval_bool_int_opt([bor]bv)) {
+                on (iv) { out_ints.push({ key = bk, value = iv }); }
+                * { self.err(prefix + dot + bk + " must be a boolean"); }
+            };
+        } else {};
+        bi = bi + 1;
+    };
+
+    var dm_v: lval::Value = tbl_get(v, tid, "dark_mode");
+    if (not lval::is_nil([bor]dm_v)) {
+        when ([bor]dm_v) {
+            is (lval::Value::Bool(b)) {
+                if (b) {
+                    out_ints.push({ key = "dark_mode", value = 1 });
+                    out_strs.push({ key = "dark_mode", value = "dark" });
+                } else {
+                    out_ints.push({ key = "dark_mode", value = 0 });
+                    out_strs.push({ key = "dark_mode", value = "light" });
+                };
+            }
+            is (lval::Value::Str(sid)) {
+                var ds: str = std::strn::to_lower(std::strn::trim(lheap::str_to_str(v, sid)));
+                if (ds == "dark") {
+                    out_ints.push({ key = "dark_mode", value = 1 });
+                    out_strs.push({ key = "dark_mode", value = "dark" });
+                } else {
+                    if (ds == "light") {
+                        out_ints.push({ key = "dark_mode", value = 0 });
+                        out_strs.push({ key = "dark_mode", value = "light" });
+                    } else {
+                        if (ds == "auto") {
+                            out_ints.push({ key = "dark_mode", value = 2 });
+                            out_strs.push({ key = "dark_mode", value = "auto" });
+                        } else {
+                            self.err(prefix + ".dark_mode must be boolean or 'auto'/'dark'/'light'");
+                        };
+                    };
+                };
+            }
+            * { self.err(prefix + ".dark_mode must be boolean or 'auto'/'dark'/'light'"); }
+        };
+    } else {};
+
+    var fs_v: lval::Value = tbl_get(v, tid, "font_size");
+    if (not lval::is_nil([bor]fs_v)) {
+        when (lval_int_opt([bor]fs_v)) {
+            on (n) {
+                if (n < 1 or n > 200) {
+                    self.err(prefix + ".font_size must be 1..200");
+                } else {
+                    out_ints.push({ key = "font_size", value = n });
+                };
+            }
+            * { self.err(prefix + ".font_size must be an integer"); }
+        };
+    } else {};
+
+    var w_v: lval::Value = tbl_get(v, tid, "width");
+    if (not lval::is_nil([bor]w_v)) {
+        when (lval_int_opt([bor]w_v)) {
+            on (n) {
+                if (n < 100 or n > 16384) {
+                    self.err(prefix + ".width must be 100..16384");
+                } else {
+                    out_ints.push({ key = "width", value = n });
+                };
+            }
+            * { self.err(prefix + ".width must be an integer"); }
+        };
+    } else {};
+
+    var h_v: lval::Value = tbl_get(v, tid, "height");
+    if (not lval::is_nil([bor]h_v)) {
+        when (lval_int_opt([bor]h_v)) {
+            on (n) {
+                if (n < 100 or n > 16384) {
+                    self.err(prefix + ".height must be 100..16384");
+                } else {
+                    out_ints.push({ key = "height", value = n });
+                };
+            }
+            * { self.err(prefix + ".height must be an integer"); }
+        };
+    } else {};
+
+    var z_v: lval::Value = tbl_get(v, tid, "zoom_level");
+    if (not lval::is_nil([bor]z_v)) {
+        when (lval_flt_opt([bor]z_v)) {
+            on (f) {
+                if (f <= 0.0 or f > 20.0) {
+                    self.err(prefix + ".zoom_level must be > 0.0 and <= 20.0");
+                } else {
+                    out_flts.push({ key = "zoom_level", value = f });
+                };
+            }
+            * { self.err(prefix + ".zoom_level must be a number"); }
+        };
+    } else {};
+
+    var skeys: vec[str] = { "cookie_policies", "default_charset", "useragent", "search_engine" };
+    var[mut] si: int = 0;
+    loop (si < .len(skeys)) {
+        var sk: str = skeys[si];
+        var sv: lval::Value = tbl_get(v, tid, sk);
+        if (not lval::is_nil([bor]sv)) {
+            when (lval_str_opt(v, [bor]sv)) {
+                on (s) { out_strs.push({ key = sk, value = s }); }
+                * { self.err(prefix + dot + sk + " must be a string"); }
+            };
+        } else {};
+        si = si + 1;
+    };
+    return;
+};
+
+pro (SurfExtractCtx[mut, bor])extract_str_table(
+    v[bor]: lheap::Vm,
+    tid: int,
+    prefix: str,
+    allowed[bor]: vec[str],
+): non = {
+    var dot: str = .byte_to_str(46);
+    self.check_known_keys(v, tid, prefix, allowed);
+    var[mut] strs: vec[LuaStrSetting] = self.strs;
+    var[mut] i: int = 0;
+    loop (i < .len(allowed)) {
+        var k: str = allowed[i];
+        var val: lval::Value = tbl_get(v, tid, k);
+        if (not lval::is_nil([bor]val)) {
+            when (lval_str_opt(v, [bor]val)) {
+                on (s) { strs.push({ key = k, value = s }); }
+                * { self.err(prefix + dot + k + " must be a string"); }
+            };
+        } else {};
+        i = i + 1;
+    };
+    self.strs = strs;
+    return;
+};
+
+pro (SurfExtractCtx[mut, bor])extract_keys(v[bor]: lheap::Vm, tid: int): non = {
+    var[mut] out: vec[LuaKeyPatch] = self.keys;
+    var[mut] kkey: lval::Value = lval::Value::Nil;
+    loop (true) {
+        var np: lheap::NextPair = lheap::table_next(v, tid, kkey) || on(_) { empty_next_pair() };
+        if (not np.found) { break; } else {};
+        kkey = np.key;
+        when (lval_str_opt(v, [bor]np.key)) {
+            on (spec) {
+                if (.len(std::strn::trim(spec)) == 0) {
+                    self.err("surf.keys spec must be non-empty");
+                } else {
+                    when ([bor]np.value) {
+                        is (lval::Value::Str(vsid)) {
+                            var act: str = std::strn::trim(lheap::str_to_str(v, vsid));
+                            if (.len(act) == 0) {
+                                self.err("surf.keys[\"" + spec + "\"] action must be non-empty");
+                            } else {
+                                out.push({ spec = spec, action = act, arg_i = 0, arg_s = "", unbind = false });
+                            };
+                        }
+                        is (lval::Value::Bool(b)) {
+                            if (not b) {
+                                out.push({ spec = spec, action = "", arg_i = 0, arg_s = "", unbind = true });
+                            } else {
+                                self.err("surf.keys[\"" + spec + "\"] must be action string, table, or false");
+                            };
+                        }
+                        is (lval::Value::Table(etid)) {
+                            var kfields: vec[str] = { "action", "arg", "arg_i", "arg_s" };
+                            self.check_known_keys(v, etid, "surf.keys[\"" + spec + "\"]", [bor]kfields);
+                            var av: lval::Value = tbl_get(v, etid, "action");
+                            when (lval_str_opt(v, [bor]av)) {
+                                on (act) {
+                                    if (.len(std::strn::trim(act)) == 0) {
+                                        self.err("surf.keys[\"" + spec + "\"].action must be non-empty");
+                                    } else {
+                                        var[mut] ai: int = 0;
+                                        var[mut] as_v: str = "";
+                                        var[mut] arg_ok: bol = true;
+                                        var argv: lval::Value = tbl_get(v, etid, "arg");
+                                        if (not lval::is_nil([bor]argv)) {
+                                            when ([bor]argv) {
+                                                is (lval::Value::Int(n)) { ai = n; }
+                                                is (lval::Value::Bool(b)) { if (b) { ai = 1; } else { ai = 0; }; }
+                                                is (lval::Value::Str(asid)) { as_v = lheap::str_to_str(v, asid); }
+                                                is (lval::Value::Float(f)) {
+                                                    when (lval::flt_to_exact_int(f)) {
+                                                        on (n) { ai = n; }
+                                                        * { arg_ok = false; }
+                                                    };
+                                                }
+                                                * { arg_ok = false; }
+                                            };
+                                        } else {};
+                                        var argi_val: lval::Value = tbl_get(v, etid, "arg_i");
+                                        if (not lval::is_nil([bor]argi_val)) {
+                                            when (lval_int_opt([bor]argi_val)) {
+                                                on (n) { ai = n; }
+                                                * { arg_ok = false; }
+                                            };
+                                        } else {};
+                                        var args_val: lval::Value = tbl_get(v, etid, "arg_s");
+                                        if (not lval::is_nil([bor]args_val)) {
+                                            when (lval_str_opt(v, [bor]args_val)) {
+                                                on (s) { as_v = s; }
+                                                * { arg_ok = false; }
+                                            };
+                                        } else {};
+                                        if (not arg_ok) {
+                                            self.err("surf.keys[\"" + spec + "\"].arg has invalid type");
+                                        } else {
+                                            out.push({ spec = spec, action = std::strn::trim(act), arg_i = ai, arg_s = as_v, unbind = false });
+                                        };
+                                    };
+                                }
+                                * { self.err("surf.keys[\"" + spec + "\"].action must be a string"); }
+                            };
+                        }
+                        * { self.err("surf.keys[\"" + spec + "\"] must be action string, table, or false"); }
+                    };
+                };
+            }
+            * { self.err("surf.keys keys must be strings"); }
+        };
+    };
+    self.keys = out;
+    return;
+};
+
+pro (SurfExtractCtx[mut, bor])extract_uri_rules(v[bor]: lheap::Vm, tid: int): non = {
+    var rbr: str = .byte_to_str(93);
+    var n: int = lheap::table_raw_len(v, tid);
+    var[mut] out: vec[LuaRulePatch] = self.uri_rules;
+    var[mut] i: int = 1;
+    loop (i <= n) {
+        var entry: lval::Value = lheap::table_raw_get(v, tid, lval::Value::Int(i));
+        var label: str = "surf.uri_rules[" + std::fmt::int_to_str(i) + rbr;
+        when ([bor]entry) {
+            is (lval::Value::Table(etid)) {
+                var mv: lval::Value = tbl_get(v, etid, "match");
+                when (lval_str_opt(v, [bor]mv)) {
+                    on (pat) {
+                        if (.len(pat) == 0) {
+                            self.err(label + ".match must be non-empty");
+                        } else {
+                            var[mut] rints: vec[LuaIntSetting] = {};
+                            var[mut] rstrs: vec[LuaStrSetting] = {};
+                            var[mut] rflts: vec[LuaFltSetting] = {};
+                            self.extract_options_into(v, etid, label, true, [mut, bor]rints, [mut, bor]rstrs, [mut, bor]rflts);
+                            out.push({ pattern = pat, ints = rints, strs = rstrs, flts = rflts });
+                        };
+                    }
+                    * { self.err(label + ".match must be a string"); }
+                };
+            }
+            * { self.err(label + " must be a table"); }
+        };
+        i = i + 1;
+    };
+    self.uri_rules = out;
+    return;
+};
+
+pro (SurfExtractCtx[mut, bor])extract_site_list(
+    v[bor]: lheap::Vm,
+    tid: int,
+    prefix: str,
+    target_is_certs: bol,
+): non = {
+    var lbr: str = .byte_to_str(91);
+    var rbr: str = .byte_to_str(93);
+    var allowed: vec[str] = { "match", "file" };
+    var n: int = lheap::table_raw_len(v, tid);
+    var[mut] out: vec[LuaSitePatch] = {};
+    if (target_is_certs) { out = self.certs; } else { out = self.styles; };
+    var[mut] i: int = 1;
+    loop (i <= n) {
+        var entry: lval::Value = lheap::table_raw_get(v, tid, lval::Value::Int(i));
+        var label: str = prefix + lbr + std::fmt::int_to_str(i) + rbr;
+        when ([bor]entry) {
+            is (lval::Value::Table(etid)) {
+                self.check_known_keys(v, etid, label, [bor]allowed);
+                var mv: lval::Value = tbl_get(v, etid, "match");
+                var fv: lval::Value = tbl_get(v, etid, "file");
+                var[mut] pat: str = "";
+                var[mut] fpath: str = "";
+                var[mut] entry_ok: bol = true;
+                when (lval_str_opt(v, [bor]mv)) {
+                    on (s) { pat = s; }
+                    * { self.err(label + ".match must be a string"); entry_ok = false; }
+                };
+                when (lval_str_opt(v, [bor]fv)) {
+                    on (s) { fpath = s; }
+                    * { self.err(label + ".file must be a string"); entry_ok = false; }
+                };
+                if (entry_ok) {
+                    if (.len(pat) == 0 or .len(fpath) == 0) {
+                        self.err(label + ".match and .file must be non-empty");
+                    } else {
+                        out.push({ pattern = pat, file = fpath });
+                    };
+                } else {};
+            }
+            * { self.err(label + " must be a table"); }
+        };
+        i = i + 1;
+    };
+    if (target_is_certs) { self.certs = out; } else { self.styles = out; };
+    return;
+};
