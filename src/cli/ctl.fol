@@ -1,0 +1,225 @@
+// Remote control subcommands (`surf ctl`) over pure-FOL D-Bus 1.0 session IPC.
+
+fun[exp] ctl_help_text(): str = {
+    var nl: str = .byte_to_str(10);
+    return "usage: surf ctl <command> [args...]" + nl + nl
+    + "Commands:" + nl
+    + "  list                  List all running surf instances" + nl
+    + "  uri <id>              Get current URI of instance" + nl
+    + "  go <id> <url>         Navigate instance to URL" + nl
+    + "  find <id> <text>      Search text on current page" + nl
+    + "  open <url>            Navigate active instance or spawn surf" + nl
+    + "  help                  Show this help";
+};
+
+fun ctl_has_str(items[bor]: vec[str], target: str): bol = {
+    var n: int = .len(items);
+    var[mut] i: int = 0;
+    loop (i < n) {
+        if (items[i] == target) { return true; } else {};
+        i = i + 1;
+    };
+    return false;
+};
+
+fun ctl_join_from(items[bor]: vec[str], start: int): str = {
+    var n: int = .len(items);
+    var sp: str = .byte_to_str(32);
+    var[mut] out: str = "";
+    var[mut] i: int = start;
+    loop (i < n) {
+        if (i > start) { out = out + sp; } else {};
+        out = out + items[i];
+        i = i + 1;
+    };
+    return out;
+};
+
+pro ctl_find_owner(c[mut, bor]: dbus::DbusClient, instance_id: str): str = {
+    var names: vec[str] = c.list_surf_bus_names();
+    var n: int = .len(names);
+    var[mut] i: int = 0;
+    loop (i < n) {
+        var bn: str = names[i];
+        if (std::strn::starts_with(bn, dbus::SURF_DBUS_NAME_PREFIX)) {
+            var insts: vec[str] = c.call_list_instances(bn);
+            if (ctl_has_str([bor]insts, instance_id)) { return bn; } else {};
+        } else {};
+        i = i + 1;
+    };
+    i = 0;
+    loop (i < n) {
+        var bn: str = names[i];
+        if (bn == dbus::SURF_DBUS_IFACE) {
+            var insts: vec[str] = c.call_list_instances(bn);
+            if (ctl_has_str([bor]insts, instance_id)) { return bn; } else {};
+        } else {};
+        i = i + 1;
+    };
+    return "";
+};
+
+pro ctl_first_target(c[mut, bor]: dbus::DbusClient): vec[str] = {
+    var names: vec[str] = c.list_surf_bus_names();
+    var n: int = .len(names);
+    var[mut] i: int = 0;
+    loop (i < n) {
+        var bn: str = names[i];
+        if (std::strn::starts_with(bn, dbus::SURF_DBUS_NAME_PREFIX)) {
+            var insts: vec[str] = c.call_list_instances(bn);
+            if (.len(insts) > 0) { return { bn, insts[0] }; } else {};
+        } else {};
+        i = i + 1;
+    };
+    i = 0;
+    loop (i < n) {
+        var bn: str = names[i];
+        if (bn == dbus::SURF_DBUS_IFACE) {
+            var insts: vec[str] = c.call_list_instances(bn);
+            if (.len(insts) > 0) { return { bn, insts[0] }; } else {};
+        } else {};
+        i = i + 1;
+    };
+    return {};
+};
+
+pro[exp] run_ctl(sub_args[bor]: vec[str]): int = {
+    var n: int = .len(sub_args);
+    if (n == 0) {
+        std::io::echo_str(ctl_help_text());
+        return 0;
+    } else {};
+    var cmd: str = sub_args[0];
+    if (cmd == "help" or cmd == "--help" or cmd == "-h") {
+        std::io::echo_str(ctl_help_text());
+        return 0;
+    } else {};
+
+    var nl: str = .byte_to_str(10);
+
+    if (cmd == "open") {
+        if (n < 2) {
+            std::io::write_err("surf ctl open: URL required" + nl);
+            return 2;
+        } else {};
+        var url: str = sub_args[1];
+        var[mut] c: dbus::DbusClient = dbus::dbus_open_simple();
+        if (c.fd_handle() >= 0) {
+            var target: vec[str] = ctl_first_target([mut, bor]c);
+            if (.len(target) >= 2) {
+                var ok: bol = c.call_go(target[0], target[1], url);
+                c.close();
+                if (ok) { return 0; } else {};
+            } else {
+                c.close();
+            };
+        } else {};
+        var pid: int = std::os::spawn("surf", { url });
+        if (pid < 0) {
+            std::io::write_err("surf ctl open: failed to spawn surf" + nl);
+            return 1;
+        } else {};
+        return 0;
+    } else {};
+
+    var[mut] c: dbus::DbusClient = dbus::dbus_open_simple();
+    if (c.fd_handle() < 0) {
+        std::io::write_err("surf ctl: unable to connect to D-Bus session bus" + nl);
+        return 1;
+    } else {};
+
+    if (cmd == "list") {
+        var names: vec[str] = c.list_surf_bus_names();
+        var[mut] seen: vec[str] = {};
+        var[mut] i: int = 0;
+        loop (i < .len(names)) {
+            var insts: vec[str] = c.call_list_instances(names[i]);
+            var[mut] k: int = 0;
+            loop (k < .len(insts)) {
+                var id: str = insts[k];
+                if (.len(id) > 0 and not ctl_has_str([bor]seen, id)) {
+                    seen.push(id);
+                    std::io::echo_str(id);
+                } else {};
+                k = k + 1;
+            };
+            i = i + 1;
+        };
+        c.close();
+        return 0;
+    } else {};
+
+    if (cmd == "uri") {
+        if (n < 2) {
+            c.close();
+            std::io::write_err("surf ctl uri: instance ID required" + nl);
+            return 2;
+        } else {};
+        var id: str = sub_args[1];
+        var owner: str = ctl_find_owner([mut, bor]c, id);
+        if (.len(owner) == 0) {
+            c.close();
+            std::io::write_err("surf ctl uri: instance not found: " + id + nl);
+            return 1;
+        } else {};
+        var uri: str = c.call_get_uri(owner, id);
+        c.close();
+        if (.len(uri) == 0) {
+            std::io::write_err("surf ctl uri: no response from instance: " + id + nl);
+            return 1;
+        } else {};
+        std::io::echo_str(uri);
+        return 0;
+    } else {};
+
+    if (cmd == "go") {
+        if (n < 3) {
+            c.close();
+            std::io::write_err("surf ctl go: instance ID and URL required" + nl);
+            return 2;
+        } else {};
+        var id: str = sub_args[1];
+        var url: str = sub_args[2];
+        var owner: str = ctl_find_owner([mut, bor]c, id);
+        if (.len(owner) == 0) {
+            c.close();
+            std::io::write_err("surf ctl go: instance not found: " + id + nl);
+            return 1;
+        } else {};
+        var ok: bol = c.call_go(owner, id, url);
+        c.close();
+        if (not ok) {
+            std::io::write_err("surf ctl go: call failed for instance: " + id + nl);
+            return 1;
+        } else {};
+        return 0;
+    } else {};
+
+    if (cmd == "find") {
+        if (n < 3) {
+            c.close();
+            std::io::write_err("surf ctl find: instance ID and search text required" + nl);
+            return 2;
+        } else {};
+        var id: str = sub_args[1];
+        var needle: str = ctl_join_from(sub_args, 2);
+        var owner: str = ctl_find_owner([mut, bor]c, id);
+        if (.len(owner) == 0) {
+            c.close();
+            std::io::write_err("surf ctl find: instance not found: " + id + nl);
+            return 1;
+        } else {};
+        var ok: bol = c.call_find(owner, id, needle);
+        c.close();
+        if (not ok) {
+            std::io::write_err("surf ctl find: call failed for instance: " + id + nl);
+            return 1;
+        } else {};
+        return 0;
+    } else {};
+
+    c.close();
+    std::io::write_err("surf ctl: unknown command: " + cmd + nl);
+    std::io::write_err(ctl_help_text() + nl);
+    return 2;
+};

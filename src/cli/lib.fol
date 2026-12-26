@@ -1,0 +1,15 @@
+// CLI module imports, version constant, and subcommand entrypoint.
+
+use std: pkg = {"std"};
+use dbus: loc = {"../dbus"};
+
+con[exp] SURF_VERSION: str = "0.1.0";
+
+pro[exp] run_subcommand(sub: str, sub_args[bor]: vec[str]): int = {
+    if (sub == "ctl") {
+        return run_ctl(sub_args);
+    } else {};
+    var nl: str = .byte_to_str(10);
+    std::io::write_err("surf: unknown subcommand: " + sub + nl);
+    return 2;
+};
