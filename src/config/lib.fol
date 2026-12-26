@@ -1,4 +1,4 @@
-// Embedded Lua 5.4 config loader, patch types, validation, and inotify watcher.
+// Embedded Lua 5.4 config loader, patch types, persistent session, validation, and inotify watcher.
 
 use std: pkg = {"std"};
 use lheap: pkg = {"luna/heap"};
@@ -52,6 +52,46 @@ typ[exp] LuaSitePatch: rec = {
     file: str,
 };
 
+typ[exp] LuaEnginePatch: rec = {
+    id: str,
+    bang: str,
+    name: str,
+    url: str,
+};
+
+typ[exp] LuaSourcePatch: rec = {
+    name: str,
+    tag: str,
+    prefix: str,
+    priority: int,
+    ttl_ms: int,
+    format: str,
+    cmd: str,
+    has_fn: bol,
+};
+
+typ[exp] LuaFnSource: rec = {
+    name: str,
+    tag: str,
+    prefix: str,
+    priority: int,
+    callable: lval::Value,
+};
+
+typ[exp] LuaQueryItem: rec = {
+    title: str,
+    url: str,
+    subtitle: str,
+    tag: str,
+    score: int,
+};
+
+typ[exp] LuaSession: rec = {
+    active: bol,
+    vm: lheap::Vm,
+    fn_sources: vec[LuaFnSource],
+};
+
 typ[exp] LuaConfigResult: rec = {
     ok: bol,
     found: bol,
@@ -64,6 +104,21 @@ typ[exp] LuaConfigResult: rec = {
     styles: vec[LuaSitePatch],
     certs: vec[LuaSitePatch],
     diags: vec[ConfigDiag],
+    theme_dark: str,
+    theme_light: str,
+    ui_skin: str,
+    ui_accent: str,
+    ui_font: str,
+    ui_font_size: int,
+    ui_status_pill: int,
+    ui_progress_bar: int,
+    engines: vec[LuaEnginePatch],
+    sources: vec[LuaSourcePatch],
+};
+
+typ[exp] LuaSessionResult: rec = {
+    cfg: LuaConfigResult,
+    session: LuaSession,
 };
 
 fun[exp] empty_lua_config_result(path: str, found: bol): LuaConfigResult = {
@@ -79,7 +134,21 @@ fun[exp] empty_lua_config_result(path: str, found: bol): LuaConfigResult = {
         styles = {},
         certs = {},
         diags = {},
+        theme_dark = "",
+        theme_light = "",
+        ui_skin = "",
+        ui_accent = "",
+        ui_font = "",
+        ui_font_size = 0,
+        ui_status_pill = 0,
+        ui_progress_bar = 0,
+        engines = {},
+        sources = {},
     };
+};
+
+pro[exp] empty_lua_session(): LuaSession = {
+    return { active = false, vm = lheap::new_vm(), fn_sources = {} };
 };
 
 fun[exp] config_path_from(xdg_config: str, home: str): str = {
@@ -96,17 +165,30 @@ pro[exp] default_config_path(): str = {
     return config_path_from(std::os::env("XDG_CONFIG_HOME"), std::os::env("HOME"));
 };
 
-pro[exp] eval_lua_config_str(source: str, label: str): LuaConfigResult = {
+pro[exp] eval_lua_session_str(source: str, label: str): LuaSessionResult = {
     var bytes: vec[u8] = .str_bytes(source);
-    return eval_surf_lua_bytes([bor]bytes, label, true);
+    return eval_surf_lua_session_bytes([bor]bytes, label, true);
+};
+
+pro[exp] load_lua_session(path: str): LuaSessionResult = {
+    if (.len(path) == 0 or not .file_exists(path)) {
+        return {
+            cfg = empty_lua_config_result(path, false),
+            session = empty_lua_session(),
+        };
+    } else {};
+    var bytes: vec[u8] = .read_bytes(path);
+    return eval_surf_lua_session_bytes([bor]bytes, path, true);
+};
+
+pro[exp] eval_lua_config_str(source: str, label: str): LuaConfigResult = {
+    var sr: LuaSessionResult = eval_lua_session_str(source, label);
+    return sr.cfg;
 };
 
 pro[exp] load_lua_config(path: str): LuaConfigResult = {
-    if (.len(path) == 0 or not .file_exists(path)) {
-        return empty_lua_config_result(path, false);
-    } else {};
-    var bytes: vec[u8] = .read_bytes(path);
-    return eval_surf_lua_bytes([bor]bytes, path, true);
+    var sr: LuaSessionResult = load_lua_session(path);
+    return sr.cfg;
 };
 
 pro[exp] open_config_watcher(cfg_path: str): int = {
