@@ -1,0 +1,135 @@
+pro[] attach(app: Artifact): non = {
+    var graph = .build().graph();
+
+    app.add_c_import({
+        alias = "webkit",
+        header = graph.file_from_root("native/surf_webkit.h"),
+        provider = graph.file_from_root("native/libsurf_webkit.so"),
+        provider_kind = "dynamic",
+        system_headers = "host",
+        default_error = "infallible",
+        handles = {
+            SurfRuntime = {
+                record = "SurfRuntime",
+                produces_nullable = { "surf_rt_new" },
+                borrows = {
+                    "surf_rt_free",
+                    "surf_rt_backend_kind",
+                    "surf_rt_event_str0",
+                    "surf_rt_event_str1",
+                    "surf_rt_set_kiosk",
+                    "surf_rt_clear_binds",
+                    "surf_rt_add_key_bind",
+                    "surf_rt_add_btn_bind",
+                    "surf_client_destroy_window",
+                    "surf_client_stop_and_drop",
+                    "surf_client_page_id",
+                    "surf_client_set_fullscreen",
+                    "surf_client_sync_display",
+                    "surf_view_get_uri",
+                    "surf_view_reload",
+                    "surf_view_stop_loading",
+                    "surf_view_go_back",
+                    "surf_view_go_forward",
+                    "surf_view_set_zoom",
+                    "surf_view_get_zoom",
+                    "surf_view_clear_styles",
+                    "surf_view_find_next",
+                    "surf_view_find_prev",
+                    "surf_view_find_finish",
+                    "surf_view_find_text",
+                    "surf_view_print",
+                    "surf_view_toggle_inspector",
+                    "surf_set_bool_setting",
+                    "surf_set_int_setting",
+                    "surf_set_dark_mode",
+                    "surf_set_cookie_policy",
+                    "surf_set_tls_strict",
+                    "surf_set_cache_model",
+                    "surf_clear_failed_cert",
+                    "surf_show_cert_dialog",
+                    "surf_clipboard_request",
+                    "surf_policy_respond",
+                    "surf_permission_respond",
+                },
+            },
+        },
+        routines = {
+            surf_rt_new = { string = { "backend_hint" } },
+            surf_rt_poll_step = {
+                handle_borrows = { "rt" },
+                buffer = "extra_fds",
+                buffer_length = "n_extra_fds",
+                reads = { "extra_fds" },
+            },
+            surf_rt_next_event = {
+                handle_borrows = { "rt" },
+                slice = { "out_ev" },
+                writes = { "out_ev" },
+            },
+            surf_rt_event_str0 = { string_result = true },
+            surf_rt_event_str1 = { string_result = true },
+            surf_client_create = {
+                handle_borrows = { "rt" },
+                string = { "cache_dir", "cookie_file" },
+            },
+            surf_client_show_window = {
+                handle_borrows = { "rt" },
+                string = { "wm_class", "role" },
+            },
+            surf_client_set_title = {
+                handle_borrows = { "rt" },
+                string = { "title" },
+            },
+            surf_view_load_uri = {
+                handle_borrows = { "rt" },
+                string = { "uri" },
+            },
+            surf_view_load_alternate_html = {
+                handle_borrows = { "rt" },
+                string = { "html", "content_uri" },
+            },
+            surf_view_get_uri = { string_result = true },
+            surf_view_eval_js = {
+                handle_borrows = { "rt" },
+                string = { "script" },
+            },
+            surf_view_add_style = {
+                handle_borrows = { "rt" },
+                string = { "css" },
+            },
+            surf_view_find_search = {
+                handle_borrows = { "rt" },
+                string = { "text" },
+            },
+            surf_view_find_text = { string_result = true },
+            surf_set_str_setting = {
+                handle_borrows = { "rt" },
+                string = { "val" },
+            },
+            surf_set_str_list_setting = {
+                handle_borrows = { "rt" },
+                string = { "joined_csv" },
+            },
+            surf_set_user_agent = {
+                handle_borrows = { "rt" },
+                string = { "full_ua", "version" },
+                string_result = true,
+            },
+            surf_allow_tls_cert_file = {
+                handle_borrows = { "rt" },
+                string = { "cert_path", "host" },
+            },
+            surf_get_tls_info = {
+                handle_borrows = { "rt" },
+                slice = { "out_err_flags" },
+                writes = { "out_err_flags" },
+            },
+            surf_clipboard_set = {
+                handle_borrows = { "rt" },
+                string = { "text" },
+            },
+        },
+    });
+    return;
+};
