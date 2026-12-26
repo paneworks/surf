@@ -1,7 +1,5 @@
 // Fail-closed SO_PEERCRED Unix domain socket RPC server for local surf control.
 
-use std: pkg = {"std"};
-
 con[exp] RPC_MAX_CLIENTS: int = 8;
 con[exp] RPC_MAX_LINE_BYTES: int = 65536;
 con[exp] RPC_MAX_SOCKET_PATH: int = 108;
@@ -207,7 +205,7 @@ fun[exp] parse_rpc_line(client_fd: int, line: str): RpcRequest = {
     return { client_fd = client_fd, cmd = cmd, id = id_s, arg = arg_s, raw = trimmed };
 };
 
-pro compact_rx(cl[mut, bor]: RpcClient): non = {
+pro rpc_compact_rx(cl[mut, bor]: RpcClient): non = {
     var n: int = .len(cl.rx_buf);
     if (cl.rx_off <= 0) { return; } else {};
     if (cl.rx_off >= n) {
@@ -311,7 +309,7 @@ pro[exp] (RpcServer[mut, bor])poll_requests(): vec[RpcRequest] = {
                     m = m + 1;
                 };
                 cl.rx_off = nl_i + 1;
-                compact_rx([mut, bor]cl);
+                rpc_compact_rx([mut, bor]cl);
                 var line_s: str = .str_from_bytes(line_b);
                 var req: RpcRequest = parse_rpc_line(cl.fd, line_s);
                 if (.len(req.cmd) > 0) {

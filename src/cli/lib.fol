@@ -1,7 +1,7 @@
 // CLI module imports, version constant, and subcommand entrypoint.
 
 use std: pkg = {"std"};
-use dbus: loc = {"../dbus"};
+use dbus: loc = {"../ipc"};
 
 con[exp] SURF_VERSION: str = "0.1.0";
 

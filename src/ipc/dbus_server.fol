@@ -1,0 +1,223 @@
+// org.suckless.surf D-Bus server: introspection, incoming signal/call dispatch, and replies.
+
+fun[exp] surf_introspect_xml(): str = {
+    var nl: str = .byte_to_str(10);
+    return "<!DOCTYPE node PUBLIC \"-//freedesktop//DTD D-BUS Object Introspection 1.0//EN\"" + nl
+    + " \"http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd\">" + nl
+    + "<node>" + nl
+    + "  <interface name=\"org.suckless.surf\">" + nl
+    + "    <method name=\"GetURI\">" + nl
+    + "      <arg name=\"instance_id\" type=\"s\" direction=\"in\"/>" + nl
+    + "      <arg name=\"uri\" type=\"s\" direction=\"out\"/>" + nl
+    + "    </method>" + nl
+    + "    <method name=\"Go\">" + nl
+    + "      <arg name=\"instance_id\" type=\"s\" direction=\"in\"/>" + nl
+    + "      <arg name=\"uri\" type=\"s\" direction=\"in\"/>" + nl
+    + "    </method>" + nl
+    + "    <method name=\"Find\">" + nl
+    + "      <arg name=\"instance_id\" type=\"s\" direction=\"in\"/>" + nl
+    + "      <arg name=\"text\" type=\"s\" direction=\"in\"/>" + nl
+    + "    </method>" + nl
+    + "    <method name=\"ListInstances\">" + nl
+    + "      <arg name=\"instances\" type=\"as\" direction=\"out\"/>" + nl
+    + "    </method>" + nl
+    + "    <signal name=\"URIChanged\">" + nl
+    + "      <arg name=\"instance_id\" type=\"s\"/>" + nl
+    + "      <arg name=\"uri\" type=\"s\"/>" + nl
+    + "    </signal>" + nl
+    + "  </interface>" + nl
+    + "</node>";
+};
+
+pro (DbusClient[mut, bor])handle_signal(msg: DbusMsg): non = {
+    if (msg.iface == "org.freedesktop.portal.Settings" and msg.member == "SettingChanged") {
+        var[mut] r: DbusReader = dbus_reader(msg.body);
+        var ns: str = r.read_string();
+        var key: str = r.read_string();
+        if (ns == "org.freedesktop.appearance" and key == "color-scheme") {
+            var v: int = r.read_variant_u32();
+            if (v >= 0 and v <= 2 and v != self.color_scheme) {
+                self.color_scheme = v;
+                self.color_scheme_changed = true;
+            } else {};
+        } else {};
+        return;
+    } else {};
+    if (.len(msg.iface) > 0 and .len(self.pending_signals) < 32) {
+        var[mut] sr: DbusReader = dbus_reader(msg.body);
+        var sbody: str = sr.read_string();
+        self.pending_signals.push({ iface = msg.iface, member = msg.member, body = sbody });
+    } else {};
+    if (msg.iface == "org.freedesktop.Notifications" and msg.member == "ActivationToken") {
+        var[mut] r: DbusReader = dbus_reader(msg.body);
+        var nid: int = r.read_u32();
+        var tok: str = r.read_string();
+        if (nid > 0 and .len(tok) > 0) {
+            self.last_activation_token = tok;
+        } else {};
+        return;
+    } else {};
+    if (msg.iface == "org.freedesktop.Notifications" and msg.member == "ActionInvoked") {
+        var[mut] r: DbusReader = dbus_reader(msg.body);
+        var nid: int = r.read_u32();
+        var act: str = r.read_string();
+        if (nid > 0) {
+            var[mut] i: int = 0;
+            loop (i < .len(self.slots)) {
+                if (self.slots[i].used and self.slots[i].dbus_id == nid) {
+                    self.activated = true;
+                    var[mut] bidx: int = 0 - 1;
+                    if (act != "default") { bidx = std::strn::to_int(act, 0 - 1); } else {};
+                    self.pending_cbs.push({
+                        closed = false, id_str = self.slots[i].id_str,
+                        btn_idx = bidx, activation_token = self.last_activation_token,
+                    });
+                    break;
+                } else {};
+                i = i + 1;
+            };
+        } else {};
+        return;
+    } else {};
+    if (msg.iface == "org.freedesktop.Notifications" and msg.member == "NotificationClosed") {
+        var[mut] r: DbusReader = dbus_reader(msg.body);
+        var nid: int = r.read_u32();
+        if (nid > 0) {
+            var[mut] ss: vec[NotifySlot] = self.slots;
+            var[mut] i: int = 0;
+            loop (i < .len(ss)) {
+                if (ss[i].used and ss[i].dbus_id == nid) {
+                    var cid: str = ss[i].id_str;
+                    ss[i] = { id_str = "", dbus_id = 0, used = false };
+                    if (.len(cid) > 0) {
+                        self.pending_cbs.push({ closed = true, id_str = cid, btn_idx = 0 - 1, activation_token = "" });
+                    } else {};
+                    break;
+                } else {};
+                i = i + 1;
+            };
+            self.slots = ss;
+        } else {};
+        return;
+    } else {};
+    return;
+};
+
+pro (DbusClient[mut, bor])handle_method_call(msg: DbusMsg): non = {
+    if ((msg.iface == "org.freedesktop.DBus.Introspectable" or .len(msg.iface) == 0) and msg.member == "Introspect") {
+        var[mut] xb: DbusBuf = dbus_buf();
+        xb.string_val(surf_introspect_xml());
+        self.send_reply_raw(msg.serial, msg.sender, .byte_to_str(115), [bor]xb.data);
+        return;
+    } else {};
+    if (msg.iface == "org.freedesktop.DBus.Peer" and msg.member == "Ping") {
+        var empty_b: vec[u8] = {};
+        self.send_reply_raw(msg.serial, msg.sender, "", [bor]empty_b);
+        return;
+    } else {};
+    if (msg.iface == SURF_DBUS_IFACE or .len(msg.iface) == 0) {
+        if (msg.member == "GetURI") {
+            var[mut] r: DbusReader = dbus_reader(msg.body);
+            var a0: str = r.read_string();
+            self.pending_calls.push({
+                serial = msg.serial, sender = msg.sender, path = msg.path,
+                iface = SURF_DBUS_IFACE, member = "GetURI", arg0 = a0, arg1 = "",
+            });
+            return;
+        } else {};
+        if (msg.member == "Go" or msg.member == "Find") {
+            var[mut] r: DbusReader = dbus_reader(msg.body);
+            var a0: str = r.read_string();
+            var a1: str = r.read_string();
+            self.pending_calls.push({
+                serial = msg.serial, sender = msg.sender, path = msg.path,
+                iface = SURF_DBUS_IFACE, member = msg.member, arg0 = a0, arg1 = a1,
+            });
+            return;
+        } else {};
+        if (msg.member == "ListInstances") {
+            self.pending_calls.push({
+                serial = msg.serial, sender = msg.sender, path = msg.path,
+                iface = SURF_DBUS_IFACE, member = "ListInstances", arg0 = "", arg1 = "",
+            });
+            return;
+        } else {};
+        self.send_error_raw(msg.serial, msg.sender, "org.freedesktop.DBus.Error.UnknownMethod", "Unknown method: " + msg.member);
+        return;
+    } else {};
+    self.send_error_raw(msg.serial, msg.sender, "org.freedesktop.DBus.Error.UnknownInterface", "Unknown interface: " + msg.iface);
+    return;
+};
+
+pro (DbusClient[mut, bor])handle_incoming(msg: DbusMsg): non = {
+    if (msg.msg_type == DBUS_MSG_SIGNAL) {
+        self.handle_signal(msg);
+        return;
+    } else {};
+    if (msg.msg_type == DBUS_MSG_METHOD_CALL) {
+        self.handle_method_call(msg);
+        return;
+    } else {};
+    return;
+};
+
+pro[exp] (DbusClient[mut, bor])register_surf_service(pid: int): bol = {
+    if (self.fd < 0 or pid <= 0) { return false; } else {};
+    var inst_name: str = SURF_DBUS_NAME_PREFIX + std::fmt::int_to_str(pid);
+
+    var[mut] b1: DbusBuf = dbus_buf();
+    b1.string_val(inst_name);
+    b1.u32_le(DBUS_NAME_FLAG_REPLACE_EXISTING);
+    var s1: int = self.send_call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "RequestName", "su", [bor]b1.data);
+    var rep1: DbusMsg = self.wait_reply(s1, 500);
+    if (not rep1.ok or rep1.msg_type != DBUS_MSG_METHOD_RETURN) { return false; } else {};
+    var[mut] r1: DbusReader = dbus_reader(rep1.body);
+    var code1: int = r1.read_u32();
+    if (code1 != DBUS_REQUEST_NAME_REPLY_PRIMARY_OWNER and code1 != DBUS_REQUEST_NAME_REPLY_ALREADY_OWNER) {
+        return false;
+    } else {};
+    self.service_name = inst_name;
+
+    var[mut] b2: DbusBuf = dbus_buf();
+    b2.string_val(SURF_DBUS_IFACE);
+    b2.u32_le(DBUS_NAME_FLAG_ALLOW_REPLACEMENT);
+    var s2: int = self.send_call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "RequestName", "su", [bor]b2.data);
+    var _rep2: DbusMsg = self.wait_reply(s2, 300);
+    return true;
+};
+
+pro[exp] (DbusClient[mut, bor])reply_empty(call[bor]: DbusCallEvent): non = {
+    var empty_b: vec[u8] = {};
+    self.send_reply_raw(call.serial, call.sender, "", [bor]empty_b);
+    return;
+};
+
+pro[exp] (DbusClient[mut, bor])reply_string(call[bor]: DbusCallEvent, value: str): non = {
+    var[mut] b: DbusBuf = dbus_buf();
+    b.string_val(value);
+    self.send_reply_raw(call.serial, call.sender, .byte_to_str(115), [bor]b.data);
+    return;
+};
+
+pro[exp] (DbusClient[mut, bor])reply_string_array(call[bor]: DbusCallEvent, items[bor]: vec[str]): non = {
+    var[mut] b: DbusBuf = dbus_buf();
+    b.string_array_val(items);
+    self.send_reply_raw(call.serial, call.sender, "as", [bor]b.data);
+    return;
+};
+
+pro[exp] (DbusClient[mut, bor])reply_error(call[bor]: DbusCallEvent, err_name: str, msg: str): non = {
+    self.send_error_raw(call.serial, call.sender, err_name, msg);
+    return;
+};
+
+pro[exp] (DbusClient[mut, bor])emit_uri_changed(instance_id: str, uri: str): non = {
+    if (self.fd < 0) { return; } else {};
+    var[mut] b: DbusBuf = dbus_buf();
+    b.string_val(instance_id);
+    b.string_val(uri);
+    var s: int = self.next_msg_serial();
+    var msg: vec[u8] = build_signal(s, SURF_DBUS_PATH, SURF_DBUS_IFACE, "URIChanged", "ss", [bor]b.data);
+    var _ok: bol = dbus_write_all(self.fd, [bor]msg, 500);
+    return;
+};
