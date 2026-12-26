@@ -1,0 +1,26 @@
+// Browser application module imports and version metadata.
+
+use std: pkg = {"std"};
+use params: loc = {"../core/params"};
+use paths: loc = {"../core/paths"};
+use uri: loc = {"../core/uri"};
+use title: loc = {"../core/title"};
+use tls: loc = {"../core/tls"};
+use binds: loc = {"../core/binds"};
+use prompt: loc = {"../core/prompt"};
+use regex: loc = {"../core/regex"};
+use cli: loc = {"../cli"};
+use config: loc = {"../config"};
+use dbus: loc = {"../dbus"};
+use ipc: loc = {"../ipc"};
+use bridge: loc = {"../platform/bridge"};
+
+con[exp] VERSION: str = "0.1.0";
+
+fun[exp] help_text(): str = {
+    return cli::help_text();
+};
+
+fun[exp] version_text(): str = {
+    return cli::version_text();
+};
