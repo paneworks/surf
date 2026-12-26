@@ -1,0 +1,259 @@
+// Overlay UI theme CSS application, status pill, and interactive omnibar/findbar controller.
+
+// Resolve active UI palette and apply generated GTK3 CSS to the runtime display.
+pro[exp] apply_ui_theme(b[bor]: bridge::Bridge, app[bor]: App): non = {
+    var pal: theme::UiPalette = theme::resolve_palette([bor]app.theme_cfg, app.prefer_light);
+    var css: str = theme::build_gtk_css([bor]pal, [bor]app.theme_cfg);
+    bridge::ui_apply_css(b, css);
+    return;
+};
+
+// Cycle through available UI skins, re-apply CSS, and show a status pill indicator.
+pro[exp] cycle_ui_theme(b[bor]: bridge::Bridge, app[mut, bor]: App, idx: int): non = {
+    var[mut] tc: theme::ThemeConfig = app.theme_cfg;
+    tc.skin = theme::next_skin(tc.skin);
+    app.theme_cfg = tc;
+    apply_ui_theme(b, [bor]app);
+    if (idx >= 0 and idx < .len(app.clients)) {
+        var msg: str = "UI: " + theme::skin_name(app.theme_cfg.skin) + " · " + app.theme_cfg.dark_theme;
+        bridge::ui_set_status(b, app.clients[idx].cid, msg, true);
+    } else {};
+    return;
+};
+
+// Show or hide the client bottom-left status pill from its hovered target URI.
+pro[exp] update_status_pill(b[bor]: bridge::Bridge, app[bor]: App, idx: int): non = {
+    if (idx < 0 or idx >= .len(app.clients)) { return; } else {};
+    var c: ClientState = app.clients[idx];
+    if (app.theme_cfg.show_status_pill and .len(c.overtitle) > 0) {
+        bridge::ui_set_status(b, c.cid, c.overtitle, true);
+    } else {
+        bridge::ui_set_status(b, c.cid, "", false);
+    };
+    return;
+};
+
+// Refresh cached Zen/Firefox places.sqlite entries when enabled and stale past 60 seconds.
+pro[exp] ensure_mozilla_places_fresh(app[mut, bor]: App): non = {
+    if (not app.zen_history_enabled) { return; } else {};
+    var now_ms: int = std::time::now_ms();
+    if (app.mozilla_loaded_at_ms == 0 or (now_ms - app.mozilla_loaded_at_ms) > 60000) {
+        app.mozilla_places = sources::load_mozilla_places(app.home_dir, 300);
+        app.mozilla_loaded_at_ms = now_ms;
+    } else {};
+    return;
+};
+
+// Recompute omnibar suggestions or run live incremental find on query edits.
+pro[exp] refresh_omnibar_results(
+    b[bor]: bridge::Bridge,
+    app[mut, bor]: App,
+    cid: int,
+    mode: int,
+    query: str,
+): non = {
+    if (mode == 1) {
+        var fidx: int = find_client_idx_by_cid([bor]app, cid);
+        if (fidx >= 0) {
+            find_text(b, app, fidx, query);
+        } else {};
+        app.omni_items = {};
+        bridge::ui_omnibar_clear_items(b, cid);
+        return;
+    } else {};
+
+    ensure_mozilla_places_fresh(app);
+    var now_ms: int = std::time::now_ms();
+    var[mut] collected: vec[sources::SourceItem] = {};
+
+    var direct: vec[sources::SourceItem] = sources::build_direct_items(query, [bor]app.engines, app.default_engine);
+    var[mut] di0: int = 0;
+    loop (di0 < .len(direct)) {
+        collected.push(direct[di0]);
+        di0 = di0 + 1;
+    };
+
+    var hn: int = .len(app.surf_history);
+    var[mut] hi: int = 0;
+    loop (hi < hn) {
+        var[mut] hit: sources::SourceItem = app.surf_history[hi];
+        var hsc: int = sources::score_match(query, hit.title, hit.url, 85);
+        if (hsc > 0) {
+            hit.score = hsc;
+            collected.push(hit);
+        } else {};
+        hi = hi + 1;
+    };
+
+    var mn: int = .len(app.mozilla_places);
+    var[mut] mi: int = 0;
+    loop (mi < mn) {
+        var[mut] mit: sources::SourceItem = app.mozilla_places[mi];
+        var msc: int = sources::score_match(query, mit.title, mit.url, 75);
+        if (msc > 0) {
+            mit.score = msc;
+            collected.push(mit);
+        } else {};
+        mi = mi + 1;
+    };
+
+    var q_trim: str = std::strn::trim(query);
+    var[mut] defs: vec[sources::SourceDef] = app.custom_sources;
+    var dn: int = .len(defs);
+    var[mut] si: int = 0;
+    loop (si < dn) {
+        var[mut] def: sources::SourceDef = defs[si];
+        if (def.is_lua) {
+            var[mut] ok_prefix: bol = true;
+            var[mut] eff_q: str = q_trim;
+            if (.len(def.prefix) > 0) {
+                if (std::strn::starts_with(q_trim, def.prefix)) {
+                    var plen: int = .len(def.prefix);
+                    eff_q = std::strn::trim(std::strn::sub(q_trim, plen, .len(q_trim) - plen));
+                } else {
+                    ok_prefix = false;
+                };
+            } else {};
+            if (ok_prefix) {
+                var litems: vec[config::LuaQueryItem] = config::query_lua_source([mut, bor]app.lua_session, def.name, eff_q);
+                var[mut] li: int = 0;
+                loop (li < .len(litems)) {
+                    var lq: config::LuaQueryItem = litems[li];
+                    var[mut] lsc: int = lq.score;
+                    if (lsc <= 0) {
+                        var[mut] bp: int = def.priority;
+                        if (bp <= 0) { bp = 80; } else {};
+                        lsc = sources::score_match(eff_q, lq.title, lq.url, bp);
+                        if (lsc <= 0 and .len(def.prefix) > 0) { lsc = bp; } else {};
+                    } else {};
+                    if (lsc > 0) {
+                        var[mut] tg: str = lq.tag;
+                        if (.len(tg) == 0) { tg = def.tag; } else {};
+                        if (.len(tg) == 0) { tg = def.name; } else {};
+                        collected.push({
+                            title = lq.title,
+                            url = lq.url,
+                            subtitle = lq.subtitle,
+                            tag = tg,
+                            score = lsc,
+                        });
+                    } else {};
+                    li = li + 1;
+                };
+            } else {};
+        } else {
+            var citems: vec[sources::SourceItem] = sources::query_cmd_source([mut, bor]def, query, now_ms);
+            defs[si] = def;
+            var[mut] ci: int = 0;
+            loop (ci < .len(citems)) {
+                collected.push(citems[ci]);
+                ci = ci + 1;
+            };
+        };
+        si = si + 1;
+    };
+    app.custom_sources = defs;
+
+    var ranked: vec[sources::SourceItem] = sources::rank_and_dedupe([bor]collected, 12);
+    app.omni_items = ranked;
+    bridge::ui_omnibar_clear_items(b, cid);
+
+    var[mut] ri: int = 0;
+    loop (ri < .len(ranked)) {
+        var it: sources::SourceItem = ranked[ri];
+        var[mut] sub: str = it.subtitle;
+        if (.len(sub) == 0) { sub = it.url; } else {};
+        bridge::ui_omnibar_add_item(b, cid, it.tag, it.title, sub);
+        ri = ri + 1;
+    };
+    return;
+};
+
+// Open the overlay omnibar (mode 0) or findbar (mode 1) for a client window.
+pro[exp] open_omnibar(b[bor]: bridge::Bridge, app[mut, bor]: App, idx: int, mode: int): non = {
+    if (idx < 0 or idx >= .len(app.clients)) { return; } else {};
+    var c: ClientState = app.clients[idx];
+    var sk_name: str = theme::skin_name(app.theme_cfg.skin);
+
+    if (mode == 1) {
+        var fbadge: str = "FIND · " + sk_name;
+        var fhint: str = "↵ next · esc close";
+        app.omni_cid = c.cid;
+        app.omni_mode = 1;
+        app.omni_items = {};
+        bridge::ui_omnibar_open(b, c.cid, c.needle, fbadge, fhint, 1);
+        bridge::ui_omnibar_clear_items(b, c.cid);
+        return;
+    } else {};
+
+    var[mut] initial: str = get_client_uri(b, [bor]app, idx);
+    if (initial == "about:blank") { initial = ""; } else {};
+    var[mut] proto: str = "URL";
+    if (c.is_https) { proto = "HTTPS"; } else {};
+    var badge: str = proto + " · " + sk_name;
+    var hint: str = "↑↓ nav · ↵ open · ?bang · esc";
+    app.omni_cid = c.cid;
+    app.omni_mode = 0;
+    bridge::ui_omnibar_open(b, c.cid, initial, badge, hint, 0);
+    refresh_omnibar_results(b, app, c.cid, 0, "");
+    return;
+};
+
+// Execute a submitted omnibar navigation/search or findbar action and close the overlay.
+pro[exp] handle_omnibar_submit(
+    b[bor]: bridge::Bridge,
+    app[mut, bor]: App,
+    cid: int,
+    mode: int,
+    row_idx: int,
+    raw_text: str,
+): non = {
+    bridge::ui_omnibar_close(b, cid);
+    app.omni_cid = 0;
+    var idx: int = find_client_idx_by_cid([bor]app, cid);
+    if (idx < 0) {
+        app.omni_items = {};
+        return;
+    } else {};
+
+    if (mode == 1) {
+        var cur_needle: str = app.clients[idx].needle;
+        if (.len(raw_text) > 0 and raw_text == cur_needle) {
+            find_step(b, [bor]app, idx, 1);
+        } else {
+            find_text(b, app, idx, raw_text);
+        };
+        app.omni_items = {};
+        return;
+    } else {};
+
+    var trimmed: str = std::strn::trim(raw_text);
+    if (row_idx >= 0 and row_idx < .len(app.omni_items) and .len(app.omni_items[row_idx].url) > 0) {
+        var chosen: str = app.omni_items[row_idx].url;
+        app.omni_items = {};
+        load_uri(b, app, idx, chosen);
+        return;
+    } else {};
+
+    app.omni_items = {};
+    if (.len(trimmed) == 0) { return; } else {};
+
+    if (sources::is_web_address(trimmed) or .file_exists(trimmed)) {
+        load_uri(b, app, idx, trimmed);
+        return;
+    } else {};
+
+    var direct: vec[sources::SourceItem] = sources::build_direct_items(trimmed, [bor]app.engines, app.default_engine);
+    if (.len(direct) > 0 and .len(direct[0].url) > 0) {
+        load_uri(b, app, idx, direct[0].url);
+    } else {};
+    return;
+};
+
+// Close the omnibar overlay and discard pending suggestion items.
+pro[exp] handle_omnibar_cancel(b[bor]: bridge::Bridge, app[mut, bor]: App, cid: int): non = {
+    bridge::ui_omnibar_close(b, cid);
+    app.omni_cid = 0;
+    app.omni_items = {};
+    return;
+};
