@@ -1,0 +1,93 @@
+// TLS certificate error flag constants, HTML escaping, and diagnostic error page rendering.
+
+use std: pkg = {"std"};
+
+con[exp] G_TLS_CERTIFICATE_UNKNOWN_CA: int = 1;
+con[exp] G_TLS_CERTIFICATE_BAD_IDENTITY: int = 2;
+con[exp] G_TLS_CERTIFICATE_NOT_ACTIVATED: int = 4;
+con[exp] G_TLS_CERTIFICATE_EXPIRED: int = 8;
+con[exp] G_TLS_CERTIFICATE_REVOKED: int = 16;
+con[exp] G_TLS_CERTIFICATE_INSECURE: int = 32;
+con[exp] G_TLS_CERTIFICATE_GENERIC_ERROR: int = 64;
+
+con[exp] TLS_UNKNOWN_CA: int = 1;
+con[exp] TLS_BAD_IDENTITY: int = 2;
+con[exp] TLS_NOT_ACTIVATED: int = 4;
+con[exp] TLS_EXPIRED: int = 8;
+con[exp] TLS_REVOKED: int = 16;
+con[exp] TLS_INSECURE: int = 32;
+con[exp] TLS_GENERIC_ERROR: int = 64;
+
+fun push_str_bytes(dst[bor]: vec[u8], s: str): vec[u8] = {
+    var[mut] out: vec[u8] = {};
+    var dn: int = .len(dst);
+    var[mut] di: int = 0;
+    loop (di < dn) { out.push(dst[di]); di = di + 1; };
+    var sb: vec[u8] = .str_bytes(s);
+    var sn: int = .len(sb);
+    var[mut] si: int = 0;
+    loop (si < sn) { out.push(sb[si]); si = si + 1; };
+    return out;
+};
+
+fun[exp] escape_html(s: str): str = {
+    var bs: vec[u8] = .str_bytes(s);
+    var n: int = .len(bs);
+    var[mut] out: vec[u8] = {};
+    var[mut] i: int = 0;
+    loop (i < n) {
+        var b: int = .widen(bs[i]);
+        if (b == 38) {
+            out = push_str_bytes([bor]out, "&amp;");
+        } else {
+            if (b == 60) {
+                out = push_str_bytes([bor]out, "&lt;");
+            } else {
+                if (b == 62) {
+                    out = push_str_bytes([bor]out, "&gt;");
+                } else {
+                    if (b == 34) {
+                        out = push_str_bytes([bor]out, "&quot;");
+                    } else {
+                        if (b == 39) {
+                            out = push_str_bytes([bor]out, "&#39;");
+                        } else {
+                            out.push(bs[i]);
+                        };
+                    };
+                };
+            };
+        };
+        i = i + 1;
+    };
+    return .str_from_bytes(out);
+};
+
+// Render the alternate HTML error document for a failed TLS handshake.
+fun[exp] format_tls_error_html(uri: str, err_flags: int, pem: str): str = {
+    var[mut] errmsg: str = "";
+    if (.bit_and(err_flags, G_TLS_CERTIFICATE_UNKNOWN_CA) != 0) {
+        errmsg = errmsg + "The signing certificate authority is not known.<br>";
+    } else {};
+    if (.bit_and(err_flags, G_TLS_CERTIFICATE_BAD_IDENTITY) != 0) {
+        errmsg = errmsg + "The certificate does not match the expected identity of the site that it was retrieved from.<br>";
+    } else {};
+    if (.bit_and(err_flags, G_TLS_CERTIFICATE_NOT_ACTIVATED) != 0) {
+        errmsg = errmsg + "The certificate's activation time is still in the future.<br>";
+    } else {};
+    if (.bit_and(err_flags, G_TLS_CERTIFICATE_EXPIRED) != 0) {
+        errmsg = errmsg + "The certificate has expired.<br>";
+    } else {};
+    if (.bit_and(err_flags, G_TLS_CERTIFICATE_REVOKED) != 0) {
+        errmsg = errmsg + "The certificate has been revoked according to the GTlsConnection's certificate revocation list.<br>";
+    } else {};
+    if (.bit_and(err_flags, G_TLS_CERTIFICATE_INSECURE) != 0) {
+        errmsg = errmsg + "The certificate's algorithm is considered insecure.<br>";
+    } else {};
+    if (.bit_and(err_flags, G_TLS_CERTIFICATE_GENERIC_ERROR) != 0) {
+        errmsg = errmsg + "Some error occurred validating the certificate.<br>";
+    } else {};
+    return "<p>Could not validate TLS for “" + escape_html(uri) + "”<br>" + errmsg
+    + "</p><p>You can inspect the following certificate with Ctrl-t (default keybinding).</p>"
+    + "<p><pre>" + escape_html(pem) + "</pre></p>";
+};
