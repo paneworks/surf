@@ -28,6 +28,25 @@ fun ts_has_key_bind(
     return false;
 };
 
+fun ts_has_key_bind_arg(
+    keys[bor]: vec[binds::KeyBind],
+    mod_val: int,
+    kv: int,
+    act: int,
+    arg_i: int,
+): bol = {
+    var n: int = .len(keys);
+    var[mut] i: int = 0;
+    loop (i < n) {
+        var k: binds::KeyBind = keys[i];
+        if (k.mod == mod_val and k.keyval == kv and k.action == act and k.arg_i == arg_i) {
+            return true;
+        } else {};
+        i = i + 1;
+    };
+    return false;
+};
+
 pro[] run_theme_sources_tests(): int = {
     var[mut] bad: int = 0;
 
@@ -254,21 +273,59 @@ pro[] run_theme_sources_tests(): int = {
         hist_ok
     );
 
-    // Omnibar and UI skin cycle keybindings and action names.
+    // Omnibar, UI skin cycle, zoom, navigation, scrolling, and window keybindings.
     var dkeys: vec[binds::KeyBind] = binds::default_keys();
     var ctrl_shift: int = .bit_or(binds::MOD_CTRL, binds::MOD_SHIFT);
     var act_omni: vec[int] = binds::action_from_name("omnibar");
     var act_cyc: vec[int] = binds::action_from_name("cycle_ui_theme");
+    var act_top: vec[int] = binds::action_from_name("scroll_top");
+    var act_bot: vec[int] = binds::action_from_name("scroll_bottom");
+    var act_new: vec[int] = binds::action_from_name("new_window");
+    var act_cls: vec[int] = binds::action_from_name("close_window");
+    var kp_eq: vec[int] = binds::parse_key_spec("ctrl+=");
+    var kp_mn: vec[int] = binds::parse_key_spec("ctrl+-");
+    var kp_zr: vec[int] = binds::parse_key_spec("ctrl+0");
+    var kp_kpa: vec[int] = binds::parse_key_spec("ctrl+kp_add");
+    var kp_kps: vec[int] = binds::parse_key_spec("ctrl+kp_subtract");
     var[mut] act_ok: bol = false;
-    if (.len(act_omni) >= 1 and .len(act_cyc) >= 1) {
+    if (.len(act_omni) >= 1 and .len(act_cyc) >= 1 and .len(act_top) >= 1
+        and .len(act_bot) >= 1 and .len(act_new) >= 1 and .len(act_cls) >= 1) {
         act_ok = act_omni[0] == binds::ACT_OMNIBAR_OPEN
-        and act_cyc[0] == binds::ACT_CYCLE_UI_THEME;
+        and act_cyc[0] == binds::ACT_CYCLE_UI_THEME
+        and act_top[0] == binds::ACT_SCROLL_TOP
+        and act_bot[0] == binds::ACT_SCROLL_BOTTOM
+        and act_new[0] == binds::ACT_NEW_WINDOW
+        and act_cls[0] == binds::ACT_CLOSE_WINDOW;
+    } else {};
+    var[mut] kp_zoom_ok: bol = false;
+    if (.len(kp_eq) == 3 and .len(kp_mn) == 3 and .len(kp_zr) == 3
+        and .len(kp_kpa) == 3 and .len(kp_kps) == 3) {
+        kp_zoom_ok = kp_eq[0] == 1 and kp_eq[1] == binds::MOD_CTRL and kp_eq[2] == binds::GDK_KEY_equal
+        and kp_mn[0] == 1 and kp_mn[1] == binds::MOD_CTRL and kp_mn[2] == binds::GDK_KEY_minus
+        and kp_zr[0] == 1 and kp_zr[1] == binds::MOD_CTRL and kp_zr[2] == binds::GDK_KEY_0
+        and kp_kpa[0] == 1 and kp_kpa[1] == binds::MOD_CTRL and kp_kpa[2] == binds::GDK_KEY_KP_Add
+        and kp_kps[0] == 1 and kp_kps[1] == binds::MOD_CTRL and kp_kps[2] == binds::GDK_KEY_KP_Subtract;
     } else {};
     bad = bad + expect_true(
-        "binds: Ctrl+l maps to ACT_OMNIBAR_OPEN, Ctrl+Shift+y to ACT_CYCLE_UI_THEME, and action_from_name matches",
+        "binds: extensive zoom, nav, scroll, window, and omnibar defaults + spec/action parsing",
         ts_has_key_bind([bor]dkeys, binds::MOD_CTRL, binds::GDK_KEY_l, binds::ACT_OMNIBAR_OPEN)
+        and ts_has_key_bind([bor]dkeys, binds::MOD_ALT, binds::GDK_KEY_d, binds::ACT_OMNIBAR_OPEN)
         and ts_has_key_bind([bor]dkeys, ctrl_shift, binds::GDK_KEY_y, binds::ACT_CYCLE_UI_THEME)
-        and act_ok
+        and ts_has_key_bind_arg([bor]dkeys, binds::MOD_CTRL, binds::GDK_KEY_equal, binds::ACT_ZOOM, 1)
+        and ts_has_key_bind_arg([bor]dkeys, ctrl_shift, binds::GDK_KEY_plus, binds::ACT_ZOOM, 1)
+        and ts_has_key_bind_arg([bor]dkeys, binds::MOD_CTRL, binds::GDK_KEY_KP_Add, binds::ACT_ZOOM, 1)
+        and ts_has_key_bind_arg([bor]dkeys, binds::MOD_CTRL, binds::GDK_KEY_minus, binds::ACT_ZOOM, 0 - 1)
+        and ts_has_key_bind_arg([bor]dkeys, binds::MOD_CTRL, binds::GDK_KEY_KP_Subtract, binds::ACT_ZOOM, 0 - 1)
+        and ts_has_key_bind_arg([bor]dkeys, binds::MOD_CTRL, binds::GDK_KEY_0, binds::ACT_ZOOM, 0)
+        and ts_has_key_bind_arg([bor]dkeys, binds::MOD_CTRL, binds::GDK_KEY_KP_0, binds::ACT_ZOOM, 0)
+        and ts_has_key_bind_arg([bor]dkeys, binds::MOD_NONE, binds::GDK_KEY_F5, binds::ACT_RELOAD, 0)
+        and ts_has_key_bind_arg([bor]dkeys, binds::MOD_CTRL, binds::GDK_KEY_F5, binds::ACT_RELOAD, 1)
+        and ts_has_key_bind([bor]dkeys, binds::MOD_NONE, binds::GDK_KEY_F12, binds::ACT_TOGGLE_INSPECTOR)
+        and ts_has_key_bind([bor]dkeys, binds::MOD_CTRL, binds::GDK_KEY_Home, binds::ACT_SCROLL_TOP)
+        and ts_has_key_bind([bor]dkeys, binds::MOD_CTRL, binds::GDK_KEY_End, binds::ACT_SCROLL_BOTTOM)
+        and ts_has_key_bind([bor]dkeys, binds::MOD_CTRL, binds::GDK_KEY_t, binds::ACT_NEW_WINDOW)
+        and ts_has_key_bind([bor]dkeys, binds::MOD_CTRL, binds::GDK_KEY_w, binds::ACT_CLOSE_WINDOW)
+        and act_ok and kp_zoom_ok
     );
 
     return bad;

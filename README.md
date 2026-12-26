@@ -73,9 +73,27 @@ surf ctl find <id> <text>      # search page text
 surf ctl open <url>            # navigate active instance or launch surf
 ```
 
-## Wayland Prompts
+## Keybindings & Overlay UI
 
-Navigation (`Ctrl+g`) and find (`Ctrl+f`, `Ctrl+/`) invoke an external Wayland dmenu-compatible launcher configured via `surf.commands.prompt` (for example `fuzzel --dmenu`, `wofi --dmenu`, `bemenu`, or `rofi -dmenu`).
+Default keybindings combine standard browser ergonomics with classic `surf` shortcuts (all customizable or unbindable via `surf.keys` in `init.lua`):
+
+| Shortcut | Action |
+| --- | --- |
+| `Ctrl+l`, `Ctrl+g`, `Alt+d`, `F6` | Open floating omnibar (URL, history, Zen/Firefox places, `?bang` search, Lua sources) |
+| `Ctrl+Shift+g` | External Wayland dmenu prompt (`surf.commands.prompt`) |
+| `Ctrl+f`, `Ctrl+/` | Open overlay findbar (`Ctrl+n`/`F3` next, `Ctrl+Shift+n`/`Shift+F3` prev) |
+| `Ctrl+=`, `Ctrl++`, `Ctrl+KP_Add`, `Ctrl+Shift+k` | Zoom in (+10%) |
+| `Ctrl+-`, `Ctrl+KP_Subtract`, `Ctrl+Shift+j` | Zoom out (-10%) |
+| `Ctrl+0`, `Ctrl+KP_0`, `Ctrl+Shift+q` | Reset zoom to 100% |
+| `Ctrl+r`, `F5` / `Ctrl+Shift+r`, `Ctrl+F5` | Reload / hard reload (bypass cache) |
+| `Alt+Left`, `Ctrl+h`, `Ctrl+[` / `Alt+Right`, `Ctrl+Shift+l`, `Ctrl+]` | Navigate back / forward |
+| `Escape` | Stop loading |
+| `Ctrl+j` / `Ctrl+k`, `Ctrl+d` / `Ctrl+b`, `Ctrl+Home` / `Ctrl+End` | Scroll down/up, half-page, top/bottom |
+| `Ctrl+i` / `Ctrl+u` | Scroll right / left |
+| `Ctrl+t` / `Ctrl+Shift+e` / `Ctrl+w`, `Ctrl+q` | New window / duplicate page / close window |
+| `Ctrl+y` / `Ctrl+p` / `Ctrl+Shift+p` | Copy URL / paste & go / print |
+| `F11` / `F12`, `Ctrl+Shift+o` / `Ctrl+Shift+y` | Fullscreen / inspector / cycle UI skin (`tsugumori`, `pixel`, `material`) |
+| `Ctrl+Shift+{a,c,s,i,b,t,m,d}` | Toggle cookies, caret, JS, images, scrollbars, strict TLS, styles, dark mode |
 
 ## D-Bus Interface
 

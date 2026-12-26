@@ -124,9 +124,11 @@ surf.certs = {
 
 -- Keybindings: action string, { action = "...", arg = ... }, or false to unbind.
 surf.keys["ctrl+l"] = "omnibar"
+surf.keys["ctrl+f"] = "findbar"
+surf.keys["ctrl+="] = "zoom_in"
+surf.keys["ctrl+-"] = "zoom_out"
+surf.keys["ctrl+0"] = "zoom_reset"
 surf.keys["ctrl+shift+y"] = "cycle_ui_theme"
-surf.keys["ctrl+g"] = "prompt_go"
-surf.keys["ctrl+f"] = "prompt_find"
 surf.keys["ctrl+r"] = { action = "reload", arg = false }
 surf.keys["ctrl+shift+r"] = { action = "reload", arg = true }
 surf.keys["ctrl+j"] = { action = "scrollv", arg = 10 }
