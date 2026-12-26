@@ -511,3 +511,68 @@ surf_permission_respond(SurfRuntime *rt, uint64_t perm_id, uint32_t allow)
     if (vt)
         vt->surf_permission_respond(rt, perm_id, allow);
 }
+
+void
+surf_ui_apply_css(SurfRuntime *rt, const char *css)
+{
+    const SurfBridgeVtable *vt = ensure_vtable();
+    if (vt)
+        vt->surf_ui_apply_css(rt, css);
+}
+
+void
+surf_ui_set_progress(SurfRuntime *rt, uint64_t cid, int32_t pct)
+{
+    const SurfBridgeVtable *vt = ensure_vtable();
+    if (vt)
+        vt->surf_ui_set_progress(rt, cid, pct);
+}
+
+void
+surf_ui_set_status(SurfRuntime *rt, uint64_t cid, const char *text, uint32_t visible)
+{
+    const SurfBridgeVtable *vt = ensure_vtable();
+    if (vt)
+        vt->surf_ui_set_status(rt, cid, text, visible);
+}
+
+void
+surf_ui_omnibar_open(SurfRuntime *rt, uint64_t cid, const char *initial_text,
+                     const char *badge_text, const char *hint_text, uint32_t mode)
+{
+    const SurfBridgeVtable *vt = ensure_vtable();
+    if (vt)
+        vt->surf_ui_omnibar_open(rt, cid, initial_text, badge_text, hint_text, mode);
+}
+
+void
+surf_ui_omnibar_close(SurfRuntime *rt, uint64_t cid)
+{
+    const SurfBridgeVtable *vt = ensure_vtable();
+    if (vt)
+        vt->surf_ui_omnibar_close(rt, cid);
+}
+
+void
+surf_ui_omnibar_clear_items(SurfRuntime *rt, uint64_t cid)
+{
+    const SurfBridgeVtable *vt = ensure_vtable();
+    if (vt)
+        vt->surf_ui_omnibar_clear_items(rt, cid);
+}
+
+void
+surf_ui_omnibar_add_item(SurfRuntime *rt, uint64_t cid, const char *tag,
+                         const char *title, const char *subtitle)
+{
+    const SurfBridgeVtable *vt = ensure_vtable();
+    if (vt)
+        vt->surf_ui_omnibar_add_item(rt, cid, tag, title, subtitle);
+}
+
+uint32_t
+surf_ui_omnibar_is_open(SurfRuntime *rt, uint64_t cid)
+{
+    const SurfBridgeVtable *vt = ensure_vtable();
+    return vt ? vt->surf_ui_omnibar_is_open(rt, cid) : 0;
+}

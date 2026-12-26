@@ -26,7 +26,10 @@ typedef enum SurfEventKind {
     SURF_EV_WINDOW_STATE        = 17,
     SURF_EV_ENTER_NOTIFY        = 18,
     SURF_EV_LEAVE_NOTIFY        = 19,
-    SURF_EV_CLIPBOARD_TEXT      = 20
+    SURF_EV_CLIPBOARD_TEXT      = 20,
+    SURF_EV_OMNIBAR_CHANGED     = 21,
+    SURF_EV_OMNIBAR_SUBMIT      = 22,
+    SURF_EV_OMNIBAR_CANCEL      = 23
 } SurfEventKind;
 
 typedef enum SurfSettingId {
@@ -206,5 +209,19 @@ void        surf_clipboard_request(SurfRuntime *rt, uint64_t cid,
 /* Async policy and permission responses */
 void surf_policy_respond(SurfRuntime *rt, uint64_t decision_id, uint32_t use_decision);
 void surf_permission_respond(SurfRuntime *rt, uint64_t perm_id, uint32_t allow);
+
+/* Overlay UI, omnibar, and styling */
+void     surf_ui_apply_css(SurfRuntime *rt, const char *css);
+void     surf_ui_set_progress(SurfRuntime *rt, uint64_t cid, int32_t pct);
+void     surf_ui_set_status(SurfRuntime *rt, uint64_t cid, const char *text,
+                            uint32_t visible);
+void     surf_ui_omnibar_open(SurfRuntime *rt, uint64_t cid, const char *initial_text,
+                              const char *badge_text, const char *hint_text,
+                              uint32_t mode);
+void     surf_ui_omnibar_close(SurfRuntime *rt, uint64_t cid);
+void     surf_ui_omnibar_clear_items(SurfRuntime *rt, uint64_t cid);
+void     surf_ui_omnibar_add_item(SurfRuntime *rt, uint64_t cid, const char *tag,
+                                  const char *title, const char *subtitle);
+uint32_t surf_ui_omnibar_is_open(SurfRuntime *rt, uint64_t cid);
 
 #endif
