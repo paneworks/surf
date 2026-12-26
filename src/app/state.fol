@@ -1,0 +1,252 @@
+// Browser application and per-client state, client registry, filesystem setup, and child tracking.
+
+typ[exp] ClientState: rec = {
+    cid: int,
+    instance_id: str,
+    page_id: int,
+    uri: str,
+    title: str,
+    overtitle: str,
+    target_uri: str,
+    media_uri: str,
+    hit_ctx: int,
+    needle: str,
+    progress: int,
+    fullscreen: bol,
+    is_https: bol,
+    insecure: bol,
+    errorpage: bol,
+    tls_err: int,
+    cookie_idx: int,
+    cur_params: vec[params::ParamEntry],
+    mod_params: vec[int],
+    shown: bol,
+};
+
+typ[exp] App: rec = {
+    cfg: params::Config,
+    cfg_path: str,
+    cli_res: cli::CliResult,
+    home_dir: str,
+    pid: int,
+    next_seq: int,
+    useragent: str,
+    keys: vec[binds::KeyBind],
+    buttons: vec[binds::ButtonBind],
+    clients: vec[ClientState],
+    prompt: prompt::PendingPrompt,
+    children: vec[int],
+    dbus: dbus::DbusClient,
+    rpc: ipc::RpcServer,
+    sig_fd: int,
+    ino_fd: int,
+    running: bol,
+};
+
+// Read the current process PID from /proc/self/status.
+pro[exp] read_self_pid(): int = {
+    if (not .file_exists("/proc/self/status")) { return 1; } else {};
+    var lines: vec[str] = std::strn::lines(std::fs::read_file("/proc/self/status"));
+    var[mut] i: int = 0;
+    loop (i < .len(lines)) {
+        var ln: str = lines[i];
+        if (std::strn::starts_with(ln, "Pid:")) {
+            var rest: str = std::strn::trim(std::strn::sub(ln, 4, .len(ln) - 4));
+            var p: int = std::strn::to_int(rest, 0);
+            if (p > 0) { return p; } else {};
+        } else {};
+        i = i + 1;
+    };
+    return 1;
+};
+
+fun[exp] empty_mod_params(): vec[int] = {
+    var[mut] out: vec[int] = {};
+    var[mut] i: int = 0;
+    loop (i < params::P_LAST) {
+        out.push(0);
+        i = i + 1;
+    };
+    return out;
+};
+
+fun[exp] new_client_state(
+    cid: int,
+    instance_id: str,
+    init_params: vec[params::ParamEntry],
+): ClientState = {
+    return {
+        cid = cid,
+        instance_id = instance_id,
+        page_id = 0,
+        uri = "about:blank",
+        title = "",
+        overtitle = "",
+        target_uri = "",
+        media_uri = "",
+        hit_ctx = 0,
+        needle = "",
+        progress = 100,
+        fullscreen = false,
+        is_https = false,
+        insecure = false,
+        errorpage = false,
+        tls_err = 0,
+        cookie_idx = 0,
+        cur_params = init_params,
+        mod_params = empty_mod_params(),
+        shown = false,
+    };
+};
+
+fun[exp] find_client_idx_by_cid(app[bor]: App, cid: int): int = {
+    var n: int = .len(app.clients);
+    var[mut] i: int = 0;
+    loop (i < n) {
+        if (app.clients[i].cid == cid) { return i; } else {};
+        i = i + 1;
+    };
+    return 0 - 1;
+};
+
+fun[exp] find_client_idx_by_instance_id(app[bor]: App, id: str): int = {
+    var n: int = .len(app.clients);
+    var[mut] i: int = 0;
+    loop (i < n) {
+        if (app.clients[i].instance_id == id) { return i; } else {};
+        i = i + 1;
+    };
+    return 0 - 1;
+};
+
+fun[exp] get_client(app[bor]: App, idx: int): ClientState = {
+    return app.clients[idx];
+};
+
+pro[exp] set_client(app[mut, bor]: App, idx: int, c: ClientState): non = {
+    var[mut] cs: vec[ClientState] = app.clients;
+    if (idx >= 0 and idx < .len(cs)) {
+        cs[idx] = c;
+    } else {};
+    app.clients = cs;
+    return;
+};
+
+pro[exp] push_client(app[mut, bor]: App, c: ClientState): int = {
+    var[mut] cs: vec[ClientState] = app.clients;
+    var idx: int = .len(cs);
+    cs.push(c);
+    app.clients = cs;
+    return idx;
+};
+
+pro[exp] remove_client_at(app[mut, bor]: App, idx: int): non = {
+    var n: int = .len(app.clients);
+    if (idx < 0 or idx >= n) { return; } else {};
+    var[mut] out: vec[ClientState] = {};
+    var[mut] i: int = 0;
+    loop (i < n) {
+        if (i != idx) { out.push(app.clients[i]); } else {};
+        i = i + 1;
+    };
+    app.clients = out;
+    return;
+};
+
+pro[exp] generate_instance_id(app[mut, bor]: App, prefer_cli: bol): str = {
+    var seq: int = app.next_seq;
+    app.next_seq = seq + 1;
+    if (prefer_cli and seq == 1 and .len(app.cfg.instance_id) > 0) {
+        return app.cfg.instance_id;
+    } else {};
+    var dash: str = .byte_to_str(45);
+    return "surf" + dash + std::fmt::int_to_str(app.pid) + dash + std::fmt::int_to_str(seq);
+};
+
+// Push kiosk flag and declarative key/mouse bindings into the C bridge.
+pro[exp] sync_binds_to_bridge(b[bor]: bridge::Bridge, app[bor]: App): non = {
+    var kiosk: bol = app.cfg.params[params::P_KIOSK_MODE].ival != 0;
+    bridge::set_kiosk(b, kiosk);
+    bridge::clear_binds(b);
+
+    var kn: int = .len(app.keys);
+    var[mut] ki: int = 0;
+    loop (ki < kn) {
+        var kb: binds::KeyBind = app.keys[ki];
+        bridge::add_key_bind(b, ki, kb.mod, kb.keyval);
+        ki = ki + 1;
+    };
+
+    var bn: int = .len(app.buttons);
+    var[mut] bi: int = 0;
+    loop (bi < bn) {
+        var bb: binds::ButtonBind = app.buttons[bi];
+        bridge::add_btn_bind(b, bi, bb.target, bb.mask, bb.button, bb.stop_event);
+        bi = bi + 1;
+    };
+    return;
+};
+
+// Expand and create configured files and directories, then compile regex rules.
+pro[exp] setup_filesystem(cfg: params::Config, home_dir: str): params::Config = {
+    var[mut] out: params::Config = cfg;
+    if (.len(out.cookiefile) > 0) {
+        var cf: str = paths::buildfile(out.cookiefile, home_dir);
+        if (.len(cf) > 0) { out.cookiefile = cf; } else {};
+    } else {};
+    if (.len(out.scriptfile) > 0) {
+        var sf: str = paths::buildfile(out.scriptfile, home_dir);
+        if (.len(sf) > 0) { out.scriptfile = sf; } else {};
+    } else {};
+    if (.len(out.certdir) > 0) {
+        var cd: str = paths::buildpath(out.certdir, home_dir);
+        if (.len(cd) > 0) { out.certdir = cd; } else {};
+    } else {};
+    if (out.params[params::P_EPHEMERAL].ival != 0) {
+        out.cachedir = "";
+    } else {
+        if (.len(out.cachedir) > 0) {
+            var cad: str = paths::buildpath(out.cachedir, home_dir);
+            if (.len(cad) > 0) { out.cachedir = cad; } else {};
+        } else {};
+    };
+    if (.len(out.stylefile) > 0) {
+        var stf: str = paths::buildfile(out.stylefile, home_dir);
+        if (.len(stf) > 0) { out.stylefile = stf; } else {};
+    } else {
+        if (.len(out.styledir) > 0) {
+            var std_dir: str = paths::buildpath(out.styledir, home_dir);
+            if (.len(std_dir) > 0) { out.styledir = std_dir; } else {};
+        } else {};
+    };
+    return params::compile_rules(out);
+};
+
+pro[exp] track_child(app[mut, bor]: App, handle: int): non = {
+    if (handle < 0) { return; } else {};
+    var[mut] cs: vec[int] = app.children;
+    if (.len(cs) < 64) {
+        cs.push(handle);
+        app.children = cs;
+    } else {};
+    return;
+};
+
+pro[exp] reap_children(app[mut, bor]: App): non = {
+    var cs: vec[int] = app.children;
+    var n: int = .len(cs);
+    if (n == 0) { return; } else {};
+    var[mut] alive: vec[int] = {};
+    var[mut] i: int = 0;
+    loop (i < n) {
+        var h: int = cs[i];
+        if (std::os::child_running(h)) {
+            alive.push(h);
+        } else {
+            var _rc: int = std::os::await_child(h);
+        };
+        i = i + 1;
+    };
+    app.children = alive;
+    return;
+};
