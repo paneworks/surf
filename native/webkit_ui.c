@@ -1,4 +1,4 @@
-#include "surf_webkit_internal.h"
+#include "webkit_internal.h"
 
 /* Window overlay construction */
 

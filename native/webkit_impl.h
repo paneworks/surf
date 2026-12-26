@@ -1,7 +1,7 @@
 #ifndef SURF_WEBKIT_IMPL_H
 #define SURF_WEBKIT_IMPL_H
 
-#include "surf_webkit.h"
+#include "webkit.h"
 
 typedef struct SurfBridgeVtable {
     SurfRuntime *(*surf_rt_new)(const char *backend_hint);

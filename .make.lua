@@ -23,30 +23,30 @@ local PROFILE = os.getenv("PROFILE") or "release"
 local FOL_BIN = os.getenv("FOL_BIN") or "fol"
 
 local BRIDGE_IMPL_SRCS = {
-  "native/surf_webkit_rt.c",
-  "native/surf_webkit_signals.c",
-  "native/surf_webkit_client.c",
-  "native/surf_webkit_view.c",
-  "native/surf_webkit_settings.c",
-  "native/surf_webkit_ui.c",
-  "native/surf_webkit_omnibar.c",
+  "native/webkit_rt.c",
+  "native/webkit_signals.c",
+  "native/webkit_client.c",
+  "native/webkit_view.c",
+  "native/webkit_settings.c",
+  "native/webkit_ui.c",
+  "native/webkit_omnibar.c",
 }
 local BRIDGE_IMPL_HDRS = {
-  "native/surf_webkit.h",
-  "native/surf_webkit_impl.h",
-  "native/surf_webkit_internal.h",
+  "native/webkit.h",
+  "native/webkit_impl.h",
+  "native/webkit_internal.h",
 }
-local BRIDGE_IMPL_SO  = "native/libsurf_webkit_impl.so"
+local BRIDGE_IMPL_SO  = "native/libwebkit_bridge_impl.so"
 local BRIDGE_LOAD_SRCS = {
-  "native/surf_webkit_loader.c",
-  "native/surf_webkit_loader_ui.c",
+  "native/webkit_loader.c",
+  "native/webkit_loader_ui.c",
 }
 local BRIDGE_LOAD_HDRS = {
-  "native/surf_webkit.h",
-  "native/surf_webkit_impl.h",
-  "native/surf_webkit_loader.h",
+  "native/webkit.h",
+  "native/webkit_impl.h",
+  "native/webkit_loader.h",
 }
-local BRIDGE_SO       = "native/libsurf_webkit.so"
+local BRIDGE_SO       = "native/libwebkit_bridge.so"
 
 local function run_fol(args, opts)
   local cmd = { FOL_BIN }
@@ -212,7 +212,7 @@ end
 
 make.recipe{
   name = "bridge",
-  desc = "compile native/libsurf_webkit_impl.so and native/libsurf_webkit.so",
+  desc = "compile native/libwebkit_bridge_impl.so and native/libwebkit_bridge.so",
   run = function()
     local need_impl = not file_is_fresh(BRIDGE_IMPL_SO, concat_lists(BRIDGE_IMPL_SRCS, BRIDGE_IMPL_HDRS))
     local need_load = not file_is_fresh(BRIDGE_SO, concat_lists(BRIDGE_LOAD_SRCS, BRIDGE_LOAD_HDRS))
@@ -231,7 +231,7 @@ make.recipe{
         "cc", "-shared", "-fPIC", "-O2",
         "-Wall", "-Wextra", "-Wno-deprecated-declarations",
         "-DGCR_API_SUBJECT_TO_CHANGE",
-        "-Wl,-soname,libsurf_webkit_impl.so",
+        "-Wl,-soname,libwebkit_bridge_impl.so",
       }
       for _, flag in ipairs(split_words(cflags.out)) do cmd[#cmd + 1] = flag end
       for _, src in ipairs(BRIDGE_IMPL_SRCS) do cmd[#cmd + 1] = src end
@@ -245,7 +245,7 @@ make.recipe{
       local cmd = {
         "cc", "-shared", "-fPIC", "-O2",
         "-Wall", "-Wextra",
-        "-Wl,-soname,libsurf_webkit.so",
+        "-Wl,-soname,libwebkit_bridge.so",
       }
       for _, src in ipairs(BRIDGE_LOAD_SRCS) do cmd[#cmd + 1] = src end
       cmd[#cmd + 1] = "-o"
@@ -404,11 +404,11 @@ make.recipe{
     sh.install("-d", PREFIX .. "/bin")
     sh.install("-m", "0755", ".fol/install/bin/" .. NAME, PREFIX .. "/bin/" .. NAME)
     sh.install("-d", PREFIX .. "/lib/surf")
-    sh.install("-m", "0755", BRIDGE_SO, PREFIX .. "/lib/surf/libsurf_webkit.so")
-    sh.install("-m", "0755", BRIDGE_IMPL_SO, PREFIX .. "/lib/surf/libsurf_webkit_impl.so")
+    sh.install("-m", "0755", BRIDGE_SO, PREFIX .. "/lib/surf/libwebkit_bridge.so")
+    sh.install("-m", "0755", BRIDGE_IMPL_SO, PREFIX .. "/lib/surf/libwebkit_bridge_impl.so")
     print("installed -> " .. PREFIX .. "/bin/" .. NAME)
-    print("installed -> " .. PREFIX .. "/lib/surf/libsurf_webkit.so")
-    print("installed -> " .. PREFIX .. "/lib/surf/libsurf_webkit_impl.so")
+    print("installed -> " .. PREFIX .. "/lib/surf/libwebkit_bridge.so")
+    print("installed -> " .. PREFIX .. "/lib/surf/libwebkit_bridge_impl.so")
   end,
 }
 
@@ -417,8 +417,8 @@ make.recipe{
   desc = "take it back out of $PREFIX",
   run = function()
     sh.rm("-f", PREFIX .. "/bin/" .. NAME)
-    sh.rm("-f", PREFIX .. "/lib/surf/libsurf_webkit.so")
-    sh.rm("-f", PREFIX .. "/lib/surf/libsurf_webkit_impl.so")
+    sh.rm("-f", PREFIX .. "/lib/surf/libwebkit_bridge.so")
+    sh.rm("-f", PREFIX .. "/lib/surf/libwebkit_bridge_impl.so")
   end,
 }
 

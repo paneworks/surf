@@ -1,4 +1,4 @@
-#include "surf_webkit_loader.h"
+#include "webkit_loader.h"
 
 /* Settings, TLS, clipboard, policy, permission, and UI C ABI wrappers */
 

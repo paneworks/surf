@@ -1,4 +1,4 @@
-#include "surf_webkit_internal.h"
+#include "webkit_internal.h"
 
 /* Settings, context, cookies, TLS, and certificates */
 

@@ -17,6 +17,6 @@ compile_commands.json
 
 PLAN*.md
 plans/
-native/libsurf_webkit.so
-native/libsurf_webkit_impl.so
+native/libwebkit_bridge.so
+native/libwebkit_bridge_impl.so
 native/*.o

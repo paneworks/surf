@@ -174,7 +174,7 @@ pro[exp] open(backend_hint: str): Bridge = {
     var[mut] b: Bridge = { ok = false, err = "", rt = nil };
     if (not ensure_webkit()) {
         b.err = webkit_load_error();
-        if (.len(b.err) == 0) { b.err = "libsurf_webkit.so unavailable"; } else {};
+        if (.len(b.err) == 0) { b.err = "libwebkit_bridge.so unavailable"; } else {};
         return [mov]b;
     } else {};
     var hint: str = backend_hint;

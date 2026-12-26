@@ -1,6 +1,6 @@
 #define _GNU_SOURCE
 
-#include "surf_webkit_loader.h"
+#include "webkit_loader.h"
 
 #include <dlfcn.h>
 #include <limits.h>
@@ -11,7 +11,7 @@ static int                     g_loader_anchor = 0;
 static void                   *g_impl_handle   = NULL;
 static const SurfBridgeVtable *g_vt            = NULL;
 
-/* Locate and dlopen sibling libsurf_webkit_impl.so, returning its vtable. */
+/* Locate and dlopen sibling libwebkit_bridge_impl.so, returning its vtable. */
 const SurfBridgeVtable *
 surf_ensure_vtable(void)
 {
@@ -29,21 +29,21 @@ surf_ensure_vtable(void)
         if (slash) {
             size_t dir_len = (size_t)(slash - info.dli_fname);
             char path[PATH_MAX];
-            if (dir_len + sizeof("/libsurf_webkit_impl.so") < sizeof(path)) {
+            if (dir_len + sizeof("/libwebkit_bridge_impl.so") < sizeof(path)) {
                 memcpy(path, info.dli_fname, dir_len);
-                memcpy(path + dir_len, "/libsurf_webkit_impl.so",
-                       sizeof("/libsurf_webkit_impl.so"));
+                memcpy(path + dir_len, "/libwebkit_bridge_impl.so",
+                       sizeof("/libwebkit_bridge_impl.so"));
                 g_impl_handle = dlopen(path, RTLD_NOW | RTLD_LOCAL);
             }
         }
     }
 
     if (!g_impl_handle)
-        g_impl_handle = dlopen("libsurf_webkit_impl.so", RTLD_NOW | RTLD_LOCAL);
+        g_impl_handle = dlopen("libwebkit_bridge_impl.so", RTLD_NOW | RTLD_LOCAL);
 
     if (!g_impl_handle) {
         err = dlerror();
-        fprintf(stderr, "surf: failed to load libsurf_webkit_impl.so: %s\n",
+        fprintf(stderr, "surf: failed to load libwebkit_bridge_impl.so: %s\n",
                 err ? err : "unknown error");
         return NULL;
     }

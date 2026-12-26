@@ -8,7 +8,7 @@
 #define GCR_API_SUBJECT_TO_CHANGE
 #endif
 
-#include "surf_webkit_impl.h"
+#include "webkit_impl.h"
 
 #include <poll.h>
 #include <stdint.h>

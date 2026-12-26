@@ -99,9 +99,9 @@ pro[exp] find_bridge_library(soname: str): str = {
 
 pro[exp] ensure_webkit(): bol = {
     if (webkit::available()) { return true; } else {};
-    var p: str = find_bridge_library("libsurf_webkit.so");
+    var p: str = find_bridge_library("libwebkit_bridge.so");
     if (.len(p) > 0 and webkit::load([bor]p)) { return true; } else {};
-    var bare: str = "libsurf_webkit.so";
+    var bare: str = "libwebkit_bridge.so";
     if (webkit::load([bor]bare)) { return true; } else {};
     return false;
 };

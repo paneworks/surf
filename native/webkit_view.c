@@ -1,4 +1,4 @@
-#include "surf_webkit_internal.h"
+#include "webkit_internal.h"
 
 /* View navigation, scripts, styles, search, zoom, print, inspector */
 

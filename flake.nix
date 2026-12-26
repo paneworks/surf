@@ -53,19 +53,19 @@
           fileset = lib.fileset.unions [
             ./build.fol
             ./binds.fol
-            ./native/surf_webkit.h
-            ./native/surf_webkit_impl.h
-            ./native/surf_webkit_internal.h
-            ./native/surf_webkit_loader.h
-            ./native/surf_webkit_rt.c
-            ./native/surf_webkit_signals.c
-            ./native/surf_webkit_client.c
-            ./native/surf_webkit_view.c
-            ./native/surf_webkit_settings.c
-            ./native/surf_webkit_ui.c
-            ./native/surf_webkit_omnibar.c
-            ./native/surf_webkit_loader.c
-            ./native/surf_webkit_loader_ui.c
+            ./native/webkit.h
+            ./native/webkit_impl.h
+            ./native/webkit_internal.h
+            ./native/webkit_loader.h
+            ./native/webkit_rt.c
+            ./native/webkit_signals.c
+            ./native/webkit_client.c
+            ./native/webkit_view.c
+            ./native/webkit_settings.c
+            ./native/webkit_ui.c
+            ./native/webkit_omnibar.c
+            ./native/webkit_loader.c
+            ./native/webkit_loader_ui.c
             ./src
             ./test
             (lib.fileset.maybeMissing ./init.lua)
@@ -137,22 +137,22 @@
             mkdir -p "$HOME"
             cc -shared -fPIC -O2 -Wall -Wextra -Wno-deprecated-declarations \
               -DGCR_API_SUBJECT_TO_CHANGE \
-              -Wl,-soname,libsurf_webkit_impl.so \
+              -Wl,-soname,libwebkit_bridge_impl.so \
               $(pkg-config --cflags gtk+-3.0 webkit2gtk-4.1 gcr-3) \
-              native/surf_webkit_rt.c \
-              native/surf_webkit_signals.c \
-              native/surf_webkit_client.c \
-              native/surf_webkit_view.c \
-              native/surf_webkit_settings.c \
-              native/surf_webkit_ui.c \
-              native/surf_webkit_omnibar.c \
-              -o native/libsurf_webkit_impl.so \
+              native/webkit_rt.c \
+              native/webkit_signals.c \
+              native/webkit_client.c \
+              native/webkit_view.c \
+              native/webkit_settings.c \
+              native/webkit_ui.c \
+              native/webkit_omnibar.c \
+              -o native/libwebkit_bridge_impl.so \
               $(pkg-config --libs gtk+-3.0 webkit2gtk-4.1 gcr-3)
             cc -shared -fPIC -O2 -Wall -Wextra \
-              -Wl,-soname,libsurf_webkit.so \
-              native/surf_webkit_loader.c \
-              native/surf_webkit_loader_ui.c \
-              -o native/libsurf_webkit.so \
+              -Wl,-soname,libwebkit_bridge.so \
+              native/webkit_loader.c \
+              native/webkit_loader_ui.c \
+              -o native/libwebkit_bridge.so \
               -Wl,--as-needed -ldl
             cp -r ${luna} "$TMPDIR/luna"
             chmod -R u+w "$TMPDIR/luna"
@@ -179,8 +179,8 @@
           installPhase = ''
             runHook preInstall
             install -Dm755 .fol/install/bin/surf "$out/bin/.surf-unwrapped"
-            install -Dm755 native/libsurf_webkit.so "$out/lib/surf/libsurf_webkit.so"
-            install -Dm755 native/libsurf_webkit_impl.so "$out/lib/surf/libsurf_webkit_impl.so"
+            install -Dm755 native/libwebkit_bridge.so "$out/lib/surf/libwebkit_bridge.so"
+            install -Dm755 native/libwebkit_bridge_impl.so "$out/lib/surf/libwebkit_bridge_impl.so"
             if [ -f init.lua ]; then
               install -Dm644 init.lua "$out/share/surf/init.lua"
             fi
@@ -196,9 +196,9 @@
           postFixup = ''
             patchelf --set-interpreter "$(cat "$NIX_CC/nix-support/dynamic-linker")" "$out/bin/.surf-unwrapped"
             patchelf --set-rpath "$out/lib/surf:/run/opengl-driver/lib:${lib.makeLibraryPath (runtimeLibs ++ [ pkgs.glibc pkgs.stdenv.cc.cc.lib ])}" "$out/bin/.surf-unwrapped"
-            patchelf --set-rpath "$out/lib/surf:${lib.makeLibraryPath [ pkgs.glibc ]}" "$out/lib/surf/libsurf_webkit.so"
-            impl_rpath="$(patchelf --print-rpath "$out/lib/surf/libsurf_webkit_impl.so")"
-            patchelf --set-rpath "/run/opengl-driver/lib:$impl_rpath:${lib.makeLibraryPath (runtimeLibs ++ [ pkgs.glibc pkgs.stdenv.cc.cc.lib ])}" "$out/lib/surf/libsurf_webkit_impl.so"
+            patchelf --set-rpath "$out/lib/surf:${lib.makeLibraryPath [ pkgs.glibc ]}" "$out/lib/surf/libwebkit_bridge.so"
+            impl_rpath="$(patchelf --print-rpath "$out/lib/surf/libwebkit_bridge_impl.so")"
+            patchelf --set-rpath "/run/opengl-driver/lib:$impl_rpath:${lib.makeLibraryPath (runtimeLibs ++ [ pkgs.glibc pkgs.stdenv.cc.cc.lib ])}" "$out/lib/surf/libwebkit_bridge_impl.so"
             remove-references-to -t "${folPkg}" "$out/bin/.surf-unwrapped"
           '';
 

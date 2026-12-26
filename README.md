@@ -4,13 +4,13 @@ Wayland-first minimal WebKit2GTK browser written in [FOL](https://github.com/fol
 
 ## Architecture
 
-Browser logic, CLI parsing, configuration, IPC, and D-Bus wire codecs are implemented in pure FOL, paired with a thin dynamic C bridge (`native/libsurf_webkit.so`) over GTK3, WebKit2GTK 4.1, and GCR-3:
+Browser logic, CLI parsing, configuration, IPC, and D-Bus wire codecs are implemented in pure FOL, paired with a thin dynamic C bridge (`native/libwebkit_bridge.so`) over GTK3, WebKit2GTK 4.1, and GCR-3:
 
 - `src/core/` — Flat core library: Thompson NFA regex engine, path/permission helpers, 32-parameter config & 3-tier priority rules, URI normalization & plumb gating, 9-character status indicator & title formatting, TLS error HTML rendering, GDK key/button bindings, external prompts, UI themes, and omnibar sources.
 - `src/cli/` — Clustered short-flag and long-flag parser (`parse.fol`) plus `surf ctl` D-Bus remote control (`ctl.fol`).
 - `src/config/` — Embedded Lua 5.4 config loader (`luna`), validation (`+validate-config`), and `inotify` live reload watcher.
 - `src/ipc/` — Pure-FOL D-Bus 1.0 binary wire codec, SASL EXTERNAL auth, `org.suckless.surf` server/client, desktop portal color-scheme tracking, and fail-closed `SO_PEERCRED` Unix domain socket RPC server (`$XDG_RUNTIME_DIR/surf/<pid>.sock`).
-- `src/platform/` & `native/` — Flat dynamic FFI wrapper (`src/platform/`) and C bridge (`native/surf_webkit.h`, `native/surf_webkit.c`) driving WebKit2GTK views and a unified GLib + POSIX `poll` loop.
+- `src/platform/` & `native/` — Flat dynamic FFI wrapper (`src/platform/`) and C bridge (`native/webkit.h`, `native/webkit_*.c`) driving WebKit2GTK views and a unified GLib + POSIX `poll` loop.
 
 ## Development & Build
 
@@ -19,14 +19,14 @@ The Nix flake provides the FOL 0.8.0 toolchain, GTK3/WebKit2GTK-4.1/GCR-3, GStre
 ```sh
 nix develop              # enter dev shell (or auto-loaded via .env.lua)
 oslo make                # list all recipes
-oslo make bridge         # compile native/libsurf_webkit.so
+oslo make bridge         # compile native/libwebkit_bridge.so
 oslo make build          # build release binary (.fol/install/bin/surf)
 oslo make run --args='--help'
 oslo make check          # typecheck and verify proofs
 oslo make test           # run headless test suite
 oslo make verify         # fmt-check + check + test
 oslo make configs        # install init.lua to $XDG_CONFIG_HOME/surf/
-oslo make install        # install binary and libsurf_webkit.so to $PREFIX
+oslo make install        # install binary and libwebkit_bridge.so to $PREFIX
 ```
 
 ## CLI Usage

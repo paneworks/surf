@@ -3,8 +3,8 @@ pro[] attach(app: Artifact): non = {
 
     app.add_c_import({
         alias = "webkit",
-        header = graph.file_from_root("native/surf_webkit.h"),
-        provider = graph.file_from_root("native/libsurf_webkit.so"),
+        header = graph.file_from_root("native/webkit.h"),
+        provider = graph.file_from_root("native/libwebkit_bridge.so"),
         provider_kind = "dynamic",
         system_headers = "host",
         default_error = "infallible",
