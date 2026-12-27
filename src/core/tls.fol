@@ -86,6 +86,21 @@ fun[exp] format_tls_error_html(uri: str, err_flags: int, pem: str): str = {
         errmsg = errmsg + "Some error occurred validating the certificate.<br>";
     } else {};
     return "<p>Could not validate TLS for “" + escape_html(uri) + "”<br>" + errmsg
-    + "</p><p>You can inspect the following certificate with Ctrl-t (default keybinding).</p>"
+    + "</p><p>You can inspect the following certificate with Ctrl-Alt-t.</p>"
     + "<p><pre>" + escape_html(pem) + "</pre></p>";
+};
+
+// Render an inspected TLS certificate page in HTML.
+fun[exp] format_cert_html(uri: str, err_flags: int, pem: str): str = {
+    var[mut] status: str = "Valid TLS certificate";
+    if (err_flags != 0) {
+        status = "TLS validation errors (flags=" + std::fmt::int_to_str(err_flags) + ")";
+    } else {};
+    var[mut] body: str = "No PEM certificate available for this connection.";
+    if (.len(pem) > 0) { body = escape_html(pem); } else {};
+    return "<!doctype html><html><head><meta charset='utf-8'><title>TLS Certificate</title>"
+    + "<style>body{background:#1a1b26;color:#c0caf5;font-family:monospace;padding:24px;line-height:1.5}"
+    + "h1{color:#7aa2f7;font-size:18px}pre{background:#16161e;border:1px solid #3b4261;padding:16px;overflow:auto}</style>"
+    + "</head><body><h1>" + escape_html(status) + "</h1><p>" + escape_html(uri) + "</p><pre>"
+    + body + "</pre></body></html>";
 };

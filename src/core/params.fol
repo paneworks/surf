@@ -84,6 +84,7 @@ typ[exp] Config: rec = {
     winsize_w: int,
     winsize_h: int,
     backend_hint: str,
+    engine_name: str,
     instance_id: str,
     show_xid: bol,
     dark_mode_auto: bol,

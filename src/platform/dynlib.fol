@@ -1,4 +1,4 @@
-// Dynamic C bridge library resolution across exe-relative, Linux, and Nix paths.
+// Dynamic engine library resolution across SURF_ENGINE_DIR, exe-relative, and system paths.
 
 fun dl_u8_i(b: u8): int = {
     var v: int = .widen(b);
@@ -32,10 +32,11 @@ fun dl_split_colon(raw: str): vec[str] = {
 };
 
 pro dl_try_dirs(dirs[bor]: vec[str], soname: str): str = {
+    var sep: str = .byte_to_str(47);
     var n: int = .len(dirs);
     var[mut] i: int = 0;
     loop (i < n) {
-        var full: str = dirs[i] + "/" + soname;
+        var full: str = dirs[i] + sep + soname;
         if (.file_exists(full)) { return full; } else {};
         i = i + 1;
     };
@@ -71,10 +72,10 @@ pro[exp] find_library(soname: str): str = {
     return dl_try_dirs([bor]dirs, soname);
 };
 
-// Probe executable-relative locations before falling back to system library paths.
+// Probe SURF_ENGINE_DIR, exe-relative dirs, and native/ before system library paths.
 pro[exp] find_bridge_library(soname: str): str = {
+    var[mut] dirs: vec[str] = dl_split_colon(std::os::env("SURF_ENGINE_DIR"));
     var exe: str = std::fs::resolve("/proc/self/exe");
-    var[mut] dirs: vec[str] = {};
     if (.len(exe) > 0 and exe != "/proc/self/exe") {
         var exe_dir: str = std::path::parent(exe);
         if (.len(exe_dir) > 0) {
@@ -97,15 +98,15 @@ pro[exp] find_bridge_library(soname: str): str = {
     return find_library(soname);
 };
 
-pro[exp] ensure_webkit(): bol = {
-    if (webkit::available()) { return true; } else {};
-    var p: str = find_bridge_library("libwebkit_bridge.so");
-    if (.len(p) > 0 and webkit::load([bor]p)) { return true; } else {};
-    var bare: str = "libwebkit_bridge.so";
-    if (webkit::load([bor]bare)) { return true; } else {};
+pro[exp] ensure_engine(): bol = {
+    if (engine::available()) { return true; } else {};
+    var p: str = find_bridge_library("libengine.so");
+    if (.len(p) > 0 and engine::load([bor]p)) { return true; } else {};
+    var bare: str = "libengine.so";
+    if (engine::load([bor]bare)) { return true; } else {};
     return false;
 };
 
-pro[exp] webkit_load_error(): str = {
-    return webkit::load_error();
+pro[exp] engine_load_error(): str = {
+    return engine::load_error();
 };

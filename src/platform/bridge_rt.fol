@@ -1,9 +1,9 @@
-// FOL bridge constants, types, runtime lifecycle, input binds, and client windows.
+// Engine C ABI constants, types, runtime lifecycle, view management, input, and frame handoff.
 
 use std: pkg = {"std"};
-use webkit: pkg = {"webkit"};
+use engine: pkg = {"engine"};
 
-// Event kinds matching SurfEventKind.
+// Event kinds matching EngineEventKind.
 con[exp] EV_NONE: int                = 0;
 con[exp] EV_VIEW_CREATED: int        = 1;
 con[exp] EV_READY_TO_SHOW: int       = 2;
@@ -11,25 +11,22 @@ con[exp] EV_LOAD_CHANGED: int        = 3;
 con[exp] EV_PROGRESS: int            = 4;
 con[exp] EV_TITLE: int               = 5;
 con[exp] EV_MOUSE_TARGET: int        = 6;
-con[exp] EV_KEY_MATCH: int           = 7;
-con[exp] EV_BUTTON_MATCH: int        = 8;
-con[exp] EV_DECIDE_POLICY: int       = 9;
-con[exp] EV_PERMISSION_REQ: int      = 10;
-con[exp] EV_TLS_FAILED: int          = 11;
-con[exp] EV_INSECURE_CONTENT: int    = 12;
-con[exp] EV_DOWNLOAD: int            = 13;
-con[exp] EV_WEB_PROC_TERMINATED: int = 14;
-con[exp] EV_CLOSE_VIEW: int          = 15;
-con[exp] EV_DESTROY_WIN: int         = 16;
-con[exp] EV_WINDOW_STATE: int        = 17;
-con[exp] EV_ENTER_NOTIFY: int        = 18;
-con[exp] EV_LEAVE_NOTIFY: int        = 19;
-con[exp] EV_CLIPBOARD_TEXT: int      = 20;
-con[exp] EV_OMNIBAR_CHANGED: int     = 21;
-con[exp] EV_OMNIBAR_SUBMIT: int      = 22;
-con[exp] EV_OMNIBAR_CANCEL: int      = 23;
+con[exp] EV_DECIDE_POLICY: int       = 7;
+con[exp] EV_PERMISSION_REQ: int      = 8;
+con[exp] EV_TLS_FAILED: int          = 9;
+con[exp] EV_INSECURE_CONTENT: int    = 10;
+con[exp] EV_DOWNLOAD: int            = 11;
+con[exp] EV_WEB_PROC_TERMINATED: int = 12;
+con[exp] EV_CLOSE_VIEW: int          = 13;
+con[exp] EV_FRAME_READY: int         = 14;
+con[exp] EV_CURSOR_CHANGED: int      = 15;
 
-// Setting identifiers matching SurfSettingId.
+// Frame kinds matching EngineFrameKind.
+con[exp] FRAME_NONE: int   = 0;
+con[exp] FRAME_DMABUF: int = 1;
+con[exp] FRAME_SHM: int    = 2;
+
+// Setting identifiers matching EngineSettingId.
 con[exp] SET_CARET_BROWSING: int         = 1;
 con[exp] SET_DNS_PREFETCH: int           = 2;
 con[exp] SET_FILE_URLS_CROSS_ACCESS: int = 3;
@@ -49,7 +46,7 @@ con[exp] SET_SPELL_LANGUAGES: int        = 16;
 con[exp] SET_HIDE_BACKGROUND: int        = 17;
 con[exp] SET_STRICT_JAVASCRIPT: int      = 18;
 
-// Load lifecycle events matching SurfLoadEvent.
+// Load lifecycle events matching EngineLoadEvent.
 con[exp] LOAD_STARTED: int    = 0;
 con[exp] LOAD_REDIRECTED: int = 1;
 con[exp] LOAD_COMMITTED: int  = 2;
@@ -62,7 +59,7 @@ con[exp] POLICY_RESPONSE: int            = 2;
 con[exp] POLICY_FLAG_HAS_FRAME_NAME: int = 1;
 con[exp] POLICY_FLAG_MIME_SUPPORTED: int = 2;
 
-// Navigation action types matching SurfNavType.
+// Navigation action types matching EngineNavType.
 con[exp] NAV_LINK_CLICKED: int     = 0;
 con[exp] NAV_FORM_SUBMITTED: int   = 1;
 con[exp] NAV_BACK_FORWARD: int     = 2;
@@ -70,13 +67,13 @@ con[exp] NAV_RELOAD: int           = 3;
 con[exp] NAV_FORM_RESUBMITTED: int = 4;
 con[exp] NAV_OTHER: int            = 5;
 
-// Permission request kinds matching SurfPermKind.
+// Permission request kinds matching EnginePermKind.
 con[exp] PERM_UNKNOWN: int     = 0;
 con[exp] PERM_GEOLOCATION: int = 1;
 con[exp] PERM_AUDIO: int       = 2;
 con[exp] PERM_VIDEO: int       = 3;
 
-// Hit test context bitmask matching SurfHitContext.
+// Hit test context bitmask matching EngineHitContext.
 con[exp] HIT_DOCUMENT: int  = 2;
 con[exp] HIT_LINK: int      = 4;
 con[exp] HIT_IMAGE: int     = 8;
@@ -86,35 +83,30 @@ con[exp] HIT_SCROLLBAR: int = 64;
 con[exp] HIT_SELECTION: int = 128;
 con[exp] HIT_ANY: int       = 254;
 
-// Cookie policies matching SurfCookiePolicy.
+// Cookie policies matching EngineCookiePolicy.
 con[exp] COOKIE_ACCEPT_ALWAYS: int         = 0;
 con[exp] COOKIE_ACCEPT_NEVER: int          = 1;
 con[exp] COOKIE_ACCEPT_NO_THIRD_PARTY: int = 2;
 
-// Display backend kinds matching SurfBackendKind.
-con[exp] BACKEND_OTHER: int   = 0;
-con[exp] BACKEND_WAYLAND: int = 1;
-con[exp] BACKEND_X11: int     = 2;
-
-// Web process termination reasons matching SurfTermReason.
+// Web process termination reasons matching EngineTermReason.
 con[exp] TERM_CRASHED: int         = 0;
 con[exp] TERM_EXCEEDED_MEMORY: int = 1;
 con[exp] TERM_BY_API: int          = 2;
 
-// Find options bitmask matching SurfFindOpts.
+// Find options bitmask matching EngineFindOpts.
 con[exp] FIND_NONE: int             = 0;
 con[exp] FIND_CASE_INSENSITIVE: int = 1;
 con[exp] FIND_WRAP_AROUND: int      = 16;
 
 typ[exp] BridgeEvent: rec = {
-    kind: int,
-    code: int,
-    flags: int,
-    ival: int,
-    client_id: int,
-    aux_id: int,
-    str0: str,
-    str1: str,
+    kind: int, code: int, flags: int, ival: int,
+    view_id: int, aux_id: int, str0: str, str1: str,
+};
+
+typ[exp] FrameInfo: rec = {
+    ok: bol, kind: int, width: int, height: int,
+    format: int, stride: int, offset: int, n_planes: int,
+    fd: int, mod_lo: int, mod_hi: int, frame_id: int,
 };
 
 typ[exp] TlsInfo: rec = {
@@ -125,7 +117,7 @@ typ[exp] TlsInfo: rec = {
 typ[exp] Bridge: rec = {
     ok: bol,
     err: str,
-    rt: opt[webkit::SurfRuntime],
+    rt: opt[engine::EngineRuntime],
 };
 
 fun to_u32(v: int): u32 = {
@@ -145,6 +137,16 @@ fun to_u64(v: int): u64 = {
     return out;
 };
 
+fun u32_to_int(v: u32): int = {
+    var out: int = .widen(v);
+    return out;
+};
+
+fun i32_to_int(v: i32): int = {
+    var out: int = .widen(v);
+    return out;
+};
+
 fun u64_to_int(v: u64): int = {
     var out: int = .narrow(v) || 0;
     return out;
@@ -157,55 +159,46 @@ fun bol_u32(v: bol): u32 = {
 
 fun[exp] empty_event(): BridgeEvent = {
     return {
-        kind = EV_NONE,
-        code = 0,
-        flags = 0,
-        ival = 0,
-        client_id = 0,
-        aux_id = 0,
-        str0 = "",
-        str1 = "",
+        kind = EV_NONE, code = 0, flags = 0, ival = 0,
+        view_id = 0, aux_id = 0, str0 = "", str1 = "",
+    };
+};
+
+fun[exp] empty_frame(): FrameInfo = {
+    return {
+        ok = false, kind = FRAME_NONE, width = 0, height = 0,
+        format = 0, stride = 0, offset = 0, n_planes = 0,
+        fd = 0 - 1, mod_lo = 0, mod_hi = 0, frame_id = 0,
     };
 };
 
 // Runtime lifecycle and unified poll.
 
-pro[exp] open(backend_hint: str): Bridge = {
+pro[exp] open(engine_name: str): Bridge = {
     var[mut] b: Bridge = { ok = false, err = "", rt = nil };
-    if (not ensure_webkit()) {
-        b.err = webkit_load_error();
-        if (.len(b.err) == 0) { b.err = "libwebkit_bridge.so unavailable"; } else {};
+    if (not ensure_engine()) {
+        b.err = engine_load_error();
+        if (.len(b.err) == 0) { b.err = "libengine.so unavailable"; } else {};
         return [mov]b;
     } else {};
-    var hint: str = backend_hint;
-    when (webkit::surf_rt_new([bor]hint)) {
-        on (r) {
-            b.ok = true;
-            b.rt = [mov]r;
-        }
-        * {
-            b.err = "failed to initialize GTK/GDK display";
-        }
+    var ename: str = engine_name;
+    when (engine::engine_rt_new([bor]ename)) {
+        on (r) { b.ok = true; b.rt = [mov]r; }
+        * { b.err = "failed to initialize engine runtime"; }
     };
     return [mov]b;
 };
 
 pro[exp] close(b[mut, bor]: Bridge): non = {
-    when (b.rt) {
-        on (r) { webkit::surf_rt_free([bor]r); }
-        * {}
-    };
+    when (b.rt) { on (r) { engine::engine_rt_free([bor]r); } * {} };
     b.rt = nil;
     b.ok = false;
     return;
 };
 
-pro[exp] backend_kind(b[bor]: Bridge): int = {
-    when (b.rt) {
-        on (r) { return .widen(webkit::surf_rt_backend_kind([bor]r)); }
-        * {}
-    };
-    return BACKEND_OTHER;
+pro[exp] engine_name(b[bor]: Bridge): str = {
+    when (b.rt) { on (r) { return engine::engine_rt_name([bor]r); } * {} };
+    return "";
 };
 
 pro[exp] poll_step(b[bor]: Bridge, extra_fds[bor]: vec[int], timeout_ms: int): int = {
@@ -218,7 +211,7 @@ pro[exp] poll_step(b[bor]: Bridge, extra_fds[bor]: vec[int], timeout_ms: int): i
                 fds.push(to_i32(extra_fds[i]));
                 i = i + 1;
             };
-            var mask: u64 = webkit::surf_rt_poll_step([bor]r, [bor]fds, to_i32(timeout_ms));
+            var mask: u64 = engine::engine_rt_poll_step([bor]r, [bor]fds, to_i32(timeout_ms));
             return u64_to_int(mask);
         }
         * {}
@@ -229,27 +222,19 @@ pro[exp] poll_step(b[bor]: Bridge, extra_fds[bor]: vec[int], timeout_ms: int): i
 pro[exp] next_event(b[bor]: Bridge): BridgeEvent = {
     when (b.rt) {
         on (r) {
-            var ev0: webkit::SurfEvent = {
-                kind = 0,
-                code = 0,
-                flags = 0,
-                ival = 0,
-                client_id = 0,
-                aux_id = 0,
+            var ev0: engine::EngineEvent = {
+                kind = 0, code = 0, flags = 0, ival = 0, view_id = 0, aux_id = 0,
             };
-            var[mut] buf: vec[webkit::SurfEvent] = { ev0 };
-            var got: u32 = webkit::surf_rt_next_event([bor]r, [mut, bor]buf);
+            var[mut] buf: vec[engine::EngineEvent] = { ev0 };
+            var got: u32 = engine::engine_rt_next_event([bor]r, [mut, bor]buf);
             if (got != 0) {
-                var e: webkit::SurfEvent = buf[0];
+                var e: engine::EngineEvent = buf[0];
                 return {
-                    kind = .widen(e.kind),
-                    code = .widen(e.code),
-                    flags = .widen(e.flags),
-                    ival = .widen(e.ival),
-                    client_id = u64_to_int(e.client_id),
-                    aux_id = u64_to_int(e.aux_id),
-                    str0 = webkit::surf_rt_event_str0([bor]r),
-                    str1 = webkit::surf_rt_event_str1([bor]r),
+                    kind = u32_to_int(e.kind), code = u32_to_int(e.code),
+                    flags = u32_to_int(e.flags), ival = i32_to_int(e.ival),
+                    view_id = u64_to_int(e.view_id), aux_id = u64_to_int(e.aux_id),
+                    str0 = engine::engine_rt_event_str0([bor]r),
+                    str1 = engine::engine_rt_event_str1([bor]r),
                 };
             } else {};
         }
@@ -258,76 +243,60 @@ pro[exp] next_event(b[bor]: Bridge): BridgeEvent = {
     return empty_event();
 };
 
-// Declarative key and mouse button match tables.
+// View lifecycle.
 
-pro[exp] set_kiosk(b[bor]: Bridge, enabled: bol): non = {
-    when (b.rt) { on (r) { webkit::surf_rt_set_kiosk([bor]r, bol_u32(enabled)); } * {} };
-    return;
-};
-
-pro[exp] clear_binds(b[bor]: Bridge): non = {
-    when (b.rt) { on (r) { webkit::surf_rt_clear_binds([bor]r); } * {} };
-    return;
-};
-
-pro[exp] add_key_bind(b[bor]: Bridge, bind_id: int, mod_mask: int, keyval: int): non = {
-    when (b.rt) {
-        on (r) { webkit::surf_rt_add_key_bind([bor]r, to_u32(bind_id), to_u32(mod_mask), to_u32(keyval)); }
-        * {}
-    };
-    return;
-};
-
-pro[exp] add_btn_bind(
-    b[bor]: Bridge,
-    bind_id: int,
-    target_mask: int,
-    mod_mask: int,
-    button: int,
-    stop_event: bol,
-): non = {
-    when (b.rt) {
-        on (r) {
-            webkit::surf_rt_add_btn_bind(
-                [bor]r, to_u32(bind_id), to_u32(target_mask),
-                to_u32(mod_mask), to_u32(button), bol_u32(stop_event),
-            );
-        }
-        * {}
-    };
-    return;
-};
-
-// Client and window lifecycle.
-
-pro[exp] client_create(b[bor]: Bridge, ephemeral: bol, cache_dir: str, cookie_file: str): int = {
+pro[exp] view_create(
+    b[bor]: Bridge, ephemeral: bol, cache_dir: str, cookie_file: str,
+    width: int, height: int, scale: flt,
+): int = {
     when (b.rt) {
         on (r) {
             var cdir: str = cache_dir;
             var cfile: str = cookie_file;
-            return u64_to_int(webkit::surf_client_create([bor]r, bol_u32(ephemeral), [bor]cdir, [bor]cfile));
+            return u64_to_int(engine::engine_view_create(
+                    [bor]r, bol_u32(ephemeral), [bor]cdir, [bor]cfile,
+                    to_i32(width), to_i32(height), scale,
+            ));
         }
         * {}
     };
     return 0;
 };
 
-pro[exp] client_show_window(
-    b[bor]: Bridge,
-    cid: int,
-    wm_class: str,
-    role: str,
-    width: int,
-    height: int,
-    hide_bg: bol,
+pro[exp] view_resize(b[bor]: Bridge, vid: int, width: int, height: int, scale: flt): non = {
+    when (b.rt) {
+        on (r) { engine::engine_view_resize([bor]r, to_u64(vid), to_i32(width), to_i32(height), scale); }
+        * {}
+    };
+    return;
+};
+
+pro[exp] view_set_focus(b[bor]: Bridge, vid: int, focused: bol): non = {
+    when (b.rt) { on (r) { engine::engine_view_set_focus([bor]r, to_u64(vid), bol_u32(focused)); } * {} };
+    return;
+};
+
+pro[exp] view_destroy(b[bor]: Bridge, vid: int): non = {
+    when (b.rt) { on (r) { engine::engine_view_destroy([bor]r, to_u64(vid)); } * {} };
+    return;
+};
+
+pro[exp] view_page_id(b[bor]: Bridge, vid: int): int = {
+    when (b.rt) { on (r) { return u64_to_int(engine::engine_view_page_id([bor]r, to_u64(vid))); } * {} };
+    return 0;
+};
+
+// Input injection.
+
+pro[exp] input_key(
+    b[bor]: Bridge, vid: int, pressed: bol, time_ms: int,
+    mods: int, keycode: int, keyval: int,
 ): non = {
     when (b.rt) {
         on (r) {
-            var wc: str = wm_class;
-            var rl: str = role;
-            webkit::surf_client_show_window(
-                [bor]r, to_u64(cid), [bor]wc, [bor]rl,
-                to_i32(width), to_i32(height), bol_u32(hide_bg),
+            engine::engine_input_key(
+                [bor]r, to_u64(vid), bol_u32(pressed),
+                to_u32(time_ms), to_u32(mods), to_u32(keycode), to_u32(keyval),
             );
         }
         * {}
@@ -335,38 +304,89 @@ pro[exp] client_show_window(
     return;
 };
 
-pro[exp] client_destroy_window(b[bor]: Bridge, cid: int): non = {
-    when (b.rt) { on (r) { webkit::surf_client_destroy_window([bor]r, to_u64(cid)); } * {} };
+pro[exp] input_pointer_move(b[bor]: Bridge, vid: int, time_ms: int, mods: int, x: flt, y: flt): non = {
+    when (b.rt) {
+        on (r) { engine::engine_input_pointer_move([bor]r, to_u64(vid), to_u32(time_ms), to_u32(mods), x, y); }
+        * {}
+    };
     return;
 };
 
-pro[exp] client_stop_and_drop(b[bor]: Bridge, cid: int): non = {
-    when (b.rt) { on (r) { webkit::surf_client_stop_and_drop([bor]r, to_u64(cid)); } * {} };
-    return;
-};
-
-pro[exp] client_page_id(b[bor]: Bridge, cid: int): int = {
-    when (b.rt) { on (r) { return u64_to_int(webkit::surf_client_page_id([bor]r, to_u64(cid))); } * {} };
-    return 0;
-};
-
-pro[exp] client_set_title(b[bor]: Bridge, cid: int, title: str): non = {
+pro[exp] input_pointer_button(
+    b[bor]: Bridge, vid: int, pressed: bol, time_ms: int,
+    mods: int, button: int, x: flt, y: flt,
+): non = {
     when (b.rt) {
         on (r) {
-            var t: str = title;
-            webkit::surf_client_set_title([bor]r, to_u64(cid), [bor]t);
+            engine::engine_input_pointer_button(
+                [bor]r, to_u64(vid), bol_u32(pressed),
+                to_u32(time_ms), to_u32(mods), to_u32(button), x, y,
+            );
         }
         * {}
     };
     return;
 };
 
-pro[exp] client_set_fullscreen(b[bor]: Bridge, cid: int, enabled: bol): non = {
-    when (b.rt) { on (r) { webkit::surf_client_set_fullscreen([bor]r, to_u64(cid), bol_u32(enabled)); } * {} };
+pro[exp] input_pointer_leave(b[bor]: Bridge, vid: int, time_ms: int, x: flt, y: flt): non = {
+    when (b.rt) { on (r) { engine::engine_input_pointer_leave([bor]r, to_u64(vid), to_u32(time_ms), x, y); } * {} };
     return;
 };
 
-pro[exp] client_sync_display(b[bor]: Bridge, cid: int): non = {
-    when (b.rt) { on (r) { webkit::surf_client_sync_display([bor]r, to_u64(cid)); } * {} };
+pro[exp] input_scroll(
+    b[bor]: Bridge, vid: int, time_ms: int, mods: int,
+    dx: flt, dy: flt, precise: bol, x: flt, y: flt,
+): non = {
+    when (b.rt) {
+        on (r) {
+            engine::engine_input_scroll(
+                [bor]r, to_u64(vid), to_u32(time_ms), to_u32(mods),
+                dx, dy, bol_u32(precise), x, y,
+            );
+        }
+        * {}
+    };
+    return;
+};
+
+// Frame acquisition and release.
+
+pro[exp] frame_acquire(b[bor]: Bridge, vid: int): FrameInfo = {
+    when (b.rt) {
+        on (r) {
+            var f0: engine::EngineFrame = {
+                kind = 0, width = 0, height = 0, format = 0,
+                stride = 0, offset = 0, n_planes = 0, fd = to_i32(0 - 1),
+                mod_lo = 0, mod_hi = 0, frame_id = 0,
+            };
+            var[mut] buf: vec[engine::EngineFrame] = { f0 };
+            var got: u32 = engine::engine_frame_acquire([bor]r, to_u64(vid), [mut, bor]buf);
+            if (got != 0) {
+                var f: engine::EngineFrame = buf[0];
+                return {
+                    ok = true, kind = u32_to_int(f.kind),
+                    width = u32_to_int(f.width), height = u32_to_int(f.height),
+                    format = u32_to_int(f.format), stride = u32_to_int(f.stride),
+                    offset = u32_to_int(f.offset), n_planes = u32_to_int(f.n_planes),
+                    fd = i32_to_int(f.fd), mod_lo = u32_to_int(f.mod_lo),
+                    mod_hi = u32_to_int(f.mod_hi), frame_id = u64_to_int(f.frame_id),
+                };
+            } else {};
+        }
+        * {}
+    };
+    return empty_frame();
+};
+
+pro[exp] frame_copy_shm(b[bor]: Bridge, vid: int, dst[mut, bor]: vec[u8]): int = {
+    when (b.rt) {
+        on (r) { return u32_to_int(engine::engine_frame_copy_shm([bor]r, to_u64(vid), dst)); }
+        * {}
+    };
+    return 0;
+};
+
+pro[exp] frame_release(b[bor]: Bridge, vid: int, frame_id: int): non = {
+    when (b.rt) { on (r) { engine::engine_frame_release([bor]r, to_u64(vid), to_u64(frame_id)); } * {} };
     return;
 };

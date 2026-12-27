@@ -57,6 +57,7 @@ fun[exp] default_config(): Config = {
         winsize_w = 800,
         winsize_h = 600,
         backend_hint = "auto",
+        engine_name = "wpe",
         instance_id = "",
         show_xid = false,
         dark_mode_auto = false,
