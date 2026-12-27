@@ -1,0 +1,422 @@
+// Pure-FOL EGL/GLES3 + GBM DMA-BUF compositor and overlay UI renderer module root.
+
+use std: pkg = {"std"};
+use core: loc = {"../core"};
+use gbm: pkg = {"gbm"};
+use egl: pkg = {"egl"};
+use gl: pkg = {"gl"};
+use ft2: pkg = {"ft2"};
+
+con GBM_FORMAT_XRGB8888: int = 0x34325258;
+con GBM_FORMAT_ARGB8888: int = 0x34325241;
+con GBM_BO_USE_RENDERING: int = 4;
+con GBM_BO_USE_LINEAR: int = 16;
+
+con EGL_PLATFORM_SURFACELESS_MESA: u32 = 0x31DD;
+con EGL_OPENGL_ES_API: u32 = 0x30A0;
+con EGL_CONTEXT_MAJOR_VERSION: int = 0x3098;
+con EGL_CONTEXT_MINOR_VERSION: int = 0x30FB;
+con EGL_NONE: int = 0x3038;
+con EGL_WIDTH: int = 0x3057;
+con EGL_HEIGHT: int = 0x3056;
+con EGL_LINUX_DMA_BUF_EXT: u32 = 0x3270;
+con EGL_LINUX_DRM_FOURCC_EXT: int = 0x3271;
+con EGL_DMA_BUF_PLANE0_FD_EXT: int = 0x3272;
+con EGL_DMA_BUF_PLANE0_OFFSET_EXT: int = 0x3273;
+con EGL_DMA_BUF_PLANE0_PITCH_EXT: int = 0x3274;
+con EGL_DMA_BUF_PLANE0_MODIFIER_LO_EXT: int = 0x3443;
+con EGL_DMA_BUF_PLANE0_MODIFIER_HI_EXT: int = 0x3444;
+
+con GL_COLOR_BUFFER_BIT: u32 = 0x4000;
+con GL_TRIANGLE_STRIP: u32 = 0x0005;
+con GL_ONE: u32 = 1;
+con GL_SRC_ALPHA: u32 = 0x0302;
+con GL_ONE_MINUS_SRC_ALPHA: u32 = 0x0303;
+con GL_BLEND: u32 = 0x0BE2;
+con GL_UNPACK_ALIGNMENT: u32 = 0x0CF5;
+con GL_TEXTURE_2D: u32 = 0x0DE1;
+con GL_UNSIGNED_BYTE: u32 = 0x1401;
+con GL_RGBA: u32 = 0x1908;
+con GL_NEAREST: i32 = 0x2600;
+con GL_LINEAR: i32 = 0x2601;
+con GL_TEXTURE_MAG_FILTER: u32 = 0x2800;
+con GL_TEXTURE_MIN_FILTER: u32 = 0x2801;
+con GL_TEXTURE_WRAP_S: u32 = 0x2802;
+con GL_TEXTURE_WRAP_T: u32 = 0x2803;
+con GL_RGBA8: i32 = 0x8058;
+con GL_CLAMP_TO_EDGE: i32 = 0x812F;
+con GL_TEXTURE0: u32 = 0x84C0;
+con GL_FRAGMENT_SHADER: u32 = 0x8B30;
+con GL_VERTEX_SHADER: u32 = 0x8B31;
+con GL_COMPILE_STATUS: u32 = 0x8B81;
+con GL_LINK_STATUS: u32 = 0x8B82;
+con GL_FRAMEBUFFER_COMPLETE: u32 = 0x8CD5;
+con GL_COLOR_ATTACHMENT0: u32 = 0x8CE0;
+con GL_FRAMEBUFFER: u32 = 0x8D40;
+
+typ[exp] OverlayState: rec = {
+    progress: int,
+    show_progress_bar: bol,
+    status_text: str,
+    status_visible: bol,
+    omni_open: bol,
+    omni_mode: int,
+    omni_badge: str,
+    omni_hint: str,
+    omni_text: str,
+    omni_selected: int,
+    omni_items: vec[core::SourceItem],
+};
+
+typ[exp] OmniLayout: rec = {
+    box_x: int,
+    box_y: int,
+    box_w: int,
+    box_h: int,
+    list_y: int,
+    row_h: int,
+    row_count: int,
+};
+
+typ DmabufSlot: rec = {
+    dmabuf_fd: int,
+    raw_fd: int,
+    format: int,
+    stride: int,
+    mod_hi: int,
+    mod_lo: int,
+    mod_valid: bol,
+    tex: u32,
+    fbo: u32,
+};
+
+typ[exp] Compositor: rec = {
+    gpu_ok: bol,
+    egl_ok: bol,
+    width: int,
+    height: int,
+    render_fd: int,
+    gbm_dev: opt[gbm::GbmDev],
+    bo0: opt[gbm::GbmBo],
+    bo1: opt[gbm::GbmBo],
+    img0: opt[egl::EglObj],
+    img1: opt[egl::EglObj],
+    slot0: DmabufSlot,
+    slot1: DmabufSlot,
+    egl_dpy: opt[egl::EglObj],
+    egl_ctx: opt[egl::EglObj],
+    quad_prog: u32,
+    quad_vao: u32,
+    quad_vbo: u32,
+    u_tex: i32,
+    u_swap_rb: i32,
+    u_flip_y: i32,
+    web_img: opt[egl::EglObj],
+    web_tex: u32,
+    web_w: int,
+    web_h: int,
+    web_stride: int,
+    web_is_bgra: bol,
+    web_flip_y: bol,
+    web_has_frame: bol,
+    web_shm_bgra: vec[u8],
+    overlay_tex: u32,
+    overlay_tex_w: int,
+    overlay_tex_h: int,
+    overlay_rgba: vec[u8],
+    overlay_visible: bol,
+    font: FontRenderer,
+};
+
+// Scalar conversions and IEEE-754 f32 packing.
+
+fun r_clamp_i(v: int, lo: int, hi: int): int = {
+    if (v < lo) { return lo; } else {};
+    if (v > hi) { return hi; } else {};
+    return v;
+};
+
+fun r_to_i32(v: int): i32 = { var out: i32 = .narrow(v) || 0; return out; };
+fun r_to_u32(v: int): u32 = { if (v <= 0) { return 0; } else {}; var out: u32 = .narrow(v) || 0; return out; };
+fun r_to_u64(v: int): u64 = { if (v <= 0) { return 0; } else {}; var out: u64 = .narrow(v) || 0; return out; };
+fun r_to_u8(v: int): u8 = { var out: u8 = .narrow(.bit_and(v, 255)) || 0; return out; };
+
+fun r_pow2_f32(exp: int): f32 = {
+    var one: f32 = 1.0;
+    var two: f32 = 2.0;
+    var half: f32 = 0.5;
+    if (exp == 0) { return one; } else {};
+    var[mut] base: f32 = two;
+    var[mut] n: int = exp;
+    if (n < 0) {
+        base = half;
+        n = 0 - n;
+    } else {};
+    var[mut] acc: f32 = one;
+    loop (n > 0) {
+        if (.bit_and(n, 1) != 0) { acc = acc * base; } else {};
+        base = base * base;
+        n = .shr(n, 1);
+    };
+    return acc;
+};
+
+fun r_to_f32(v: flt): f32 = {
+    var zero: f32 = 0.0;
+    var bits: int = .flt_bits(v);
+    var neg: bol = bits < 0;
+    var exp_raw: int = .bit_and(.ushr(bits, 52), 2047);
+    if (exp_raw == 0 or exp_raw == 2047) { return zero; } else {};
+    var mant23: int = .bit_and(.ushr(bits, 29), 8388607);
+    var[mut] frac: f32 = 1.0;
+    var[mut] bit_v: f32 = 0.5;
+    var[mut] b: int = 22;
+    loop (b >= 0) {
+        if (.bit_and(.shr(mant23, b), 1) != 0) { frac = frac + bit_v; } else {};
+        bit_v = bit_v * 0.5;
+        b = b - 1;
+    };
+    var out: f32 = frac * r_pow2_f32(exp_raw - 1023);
+    if (neg) { return zero - out; } else {};
+    return out;
+};
+
+fun r_rgb_ch_f32(rgb: int, shift: int): f32 = {
+    return r_to_f32(.int_to_flt(.bit_and(.shr(rgb, shift), 255)) / 255.0);
+};
+
+fun r_zero_bytes(n: int): vec[u8] = {
+    var[mut] out: vec[u8] = {};
+    if (n <= 0) { return out; } else {};
+    out.reserve(n);
+    var[mut] i: int = 0;
+    loop (i < n) { out.push(0); i = i + 1; };
+    return out;
+};
+
+// Shared library lookup across Nix and standard Linux paths.
+
+fun r_split_colon(raw: str): vec[str] = {
+    var bs: vec[u8] = .str_bytes(raw);
+    var n: int = .len(bs);
+    var[mut] out: vec[str] = {};
+    var[mut] start: int = 0;
+    var[mut] i: int = 0;
+    loop (i <= n) {
+        var[mut] is_sep: bol = i == n;
+        if (not is_sep) {
+            var ch: int = .widen(bs[i]);
+            is_sep = ch == 58;
+        } else {};
+        if (is_sep) {
+            if (i > start) { out.push(std::strn::sub(raw, start, i - start)); } else {};
+            start = i + 1;
+        } else {};
+        i = i + 1;
+    };
+    return out;
+};
+
+pro r_find_library(soname: str): str = {
+    var[mut] dirs: vec[str] = r_split_colon(std::os::env("LD_LIBRARY_PATH"));
+    var nix_ld: vec[str] = r_split_colon(std::os::env("NIX_LD_LIBRARY_PATH"));
+    var[mut] ni: int = 0;
+    loop (ni < .len(nix_ld)) { dirs.push(nix_ld[ni]); ni = ni + 1; };
+    dirs.push("/run/current-system/sw/lib");
+    dirs.push("/run/opengl-driver/lib");
+    var user: str = std::os::env("USER");
+    if (.len(user) > 0) { dirs.push("/etc/profiles/per-user/" + user + "/lib"); } else {};
+    var home: str = std::os::env("HOME");
+    if (.len(home) > 0) {
+        dirs.push(home + "/.nix-profile/lib");
+        dirs.push(home + "/.local/state/nix/profiles/home-manager/home-path/lib");
+    } else {};
+    dirs.push("/usr/lib");
+    dirs.push("/usr/lib64");
+    dirs.push("/usr/lib/x86_64-linux-gnu");
+    dirs.push("/lib/x86_64-linux-gnu");
+    var[mut] i: int = 0;
+    loop (i < .len(dirs)) {
+        var full: str = std::path::join(dirs[i], soname);
+        if (.file_exists(full)) { return full; } else {};
+        i = i + 1;
+    };
+    return "";
+};
+
+pro r_ensure_gpu_libs(): bol = {
+    if (not gbm::available()) {
+        var gp: str = r_find_library("libgbm.so.1");
+        if (.len(gp) == 0 or not gbm::load([bor]gp)) { return false; } else {};
+    } else {};
+    if (not egl::available()) {
+        var ep: str = r_find_library("libEGL.so.1");
+        if (.len(ep) == 0 or not egl::load([bor]ep)) {
+            var ep2: str = r_find_library("libEGL_mesa.so.0");
+            if (.len(ep2) == 0 or not egl::load([bor]ep2)) { return false; } else {};
+        } else {};
+    } else {};
+    if (not gl::available()) {
+        var glp: str = r_find_library("libGLESv2.so.2");
+        if (.len(glp) == 0 or not gl::load([bor]glp)) { return false; } else {};
+    } else {};
+    return true;
+};
+
+pro r_ensure_ft2(): bol = {
+    if (ft2::available()) { return true; } else {};
+    var fp: str = r_find_library("libfreetype.so.6");
+    if (.len(fp) > 0 and ft2::load([bor]fp)) { return true; } else {};
+    return false;
+};
+
+// Public overlay state and omnibar layout helpers.
+
+fun[exp] empty_overlay_state(): OverlayState = {
+    return {
+        progress = 0,
+        show_progress_bar = true,
+        status_text = "",
+        status_visible = false,
+        omni_open = false,
+        omni_mode = 0,
+        omni_badge = "",
+        omni_hint = "",
+        omni_text = "",
+        omni_selected = 0 - 1,
+        omni_items = {},
+    };
+};
+
+fun[exp] compute_omni_layout(win_w: int, win_h: int, item_count: int, mode: int): OmniLayout = {
+    var ww: int = .max(160, win_w);
+    var wh: int = .max(140, win_h);
+    var[mut] bw: int = (ww * 62) / 100;
+    if (bw > 680) { bw = 680; } else {};
+    if (bw < 420) { bw = 420; } else {};
+    if (bw > ww - 24) { bw = .max(120, ww - 24); } else {};
+    var bx: int = (ww - bw) / 2;
+    var by: int = r_clamp_i(wh / 9, 24, 96);
+    var top_chrome: int = 86;
+    if (mode == 1) {
+        return {
+            box_x = bx, box_y = by, box_w = bw, box_h = 92,
+            list_y = by + top_chrome, row_h = 0, row_count = 0,
+        };
+    } else {};
+    var row_h: int = 44;
+    var avail_h: int = .max(0, (wh - by - top_chrome - 32));
+    var max_fit: int = avail_h / row_h;
+    var rcnt: int = .min(10, .min(max_fit, .max(0, item_count)));
+    var[mut] bh: int = 92;
+    if (rcnt > 0) { bh = top_chrome + (rcnt * row_h) + 10; } else {};
+    return {
+        box_x = bx, box_y = by, box_w = bw, box_h = bh,
+        list_y = by + top_chrome, row_h = row_h, row_count = rcnt,
+    };
+};
+
+fun empty_dmabuf_slot(): DmabufSlot = {
+    return {
+        dmabuf_fd = 0 - 1, raw_fd = 0 - 1, format = GBM_FORMAT_XRGB8888,
+        stride = 0, mod_hi = 0, mod_lo = 0, mod_valid = false, tex = 0, fbo = 0,
+    };
+};
+
+// Compositor lifecycle: open, DMA-BUF export, resize, and teardown.
+
+pro[exp] comp_open(w: int, h: int, font_family: str, font_size: int): Compositor = {
+    var cw: int = .max(1, w);
+    var ch: int = .max(1, h);
+    var neg1: i32 = r_to_i32(0 - 1);
+    var[mut] c: Compositor = {
+        gpu_ok = false, egl_ok = false, width = cw, height = ch,
+        render_fd = 0 - 1, gbm_dev = nil,
+        bo0 = nil, bo1 = nil, img0 = nil, img1 = nil,
+        slot0 = empty_dmabuf_slot(), slot1 = empty_dmabuf_slot(),
+        egl_dpy = nil, egl_ctx = nil,
+        quad_prog = 0, quad_vao = 0, quad_vbo = 0,
+        u_tex = neg1, u_swap_rb = neg1, u_flip_y = neg1,
+        web_img = nil, web_tex = 0, web_w = 0, web_h = 0, web_stride = 0,
+        web_is_bgra = false, web_flip_y = false, web_has_frame = false,
+        web_shm_bgra = {},
+        overlay_tex = 0, overlay_tex_w = 0, overlay_tex_h = 0,
+        overlay_rgba = r_zero_bytes(cw * ch * 4), overlay_visible = false,
+        font = font_open(font_family, font_size),
+    };
+    if (cw < 16 or ch < 16 or not r_ensure_gpu_libs()) { return [mov]c; } else {};
+
+    var nodes: vec[str] = { "/dev/dri/renderD128", "/dev/dri/renderD129", "/dev/dri/renderD130" };
+    var[mut] node_ok: bol = false;
+    var[mut] ni: int = 0;
+    loop (ni < .len(nodes) and not node_ok) {
+        var rfh: int = std::fs::open_update(nodes[ni]);
+        if (rfh >= 0) {
+            var raw: int = std::unix::raw_fd(rfh);
+            c.render_fd = rfh;
+            c.gbm_dev = gbm::gbm_create_device(r_to_i32(raw));
+            var[mut] has_dev: bol = false;
+            when (c.gbm_dev) { on (_d) { has_dev = true; } * {} };
+            if (has_dev and egl_init_surfaceless([mut, bor]c)) {
+                c.egl_ok = true;
+                node_ok = true;
+            } else {
+                when (c.gbm_dev) { on (d) { gbm::gbm_device_destroy([bor]d); } * {} };
+                c.gbm_dev = nil;
+                var _cl: int = std::unix::close(c.render_fd);
+                c.render_fd = 0 - 1;
+            };
+        } else {};
+        ni = ni + 1;
+    };
+    if (not node_ok) { return [mov]c; } else {};
+    if (not gl_init_pipeline([mut, bor]c)) {
+        comp_close_gpu([mut, bor]c);
+        return [mov]c;
+    } else {};
+    if (not alloc_dmabuf_slot([mut, bor]c, 0, cw, ch) or not alloc_dmabuf_slot([mut, bor]c, 1, cw, ch)) {
+        comp_close_gpu([mut, bor]c);
+        return [mov]c;
+    } else {};
+    c.gpu_ok = true;
+    return [mov]c;
+};
+
+fun[exp] (Compositor[bor])dmabuf_pair_info(): vec[int] = {
+    if (not self.gpu_ok or self.slot0.dmabuf_fd < 0 or self.slot1.dmabuf_fd < 0) {
+        return {};
+    } else {};
+    var[mut] mhi0: int = 0x00ffffff;
+    var[mut] mlo0: int = 0xffffffff;
+    if (self.slot0.mod_valid) { mhi0 = self.slot0.mod_hi; mlo0 = self.slot0.mod_lo; } else {};
+    var[mut] mhi1: int = 0x00ffffff;
+    var[mut] mlo1: int = 0xffffffff;
+    if (self.slot1.mod_valid) { mhi1 = self.slot1.mod_hi; mlo1 = self.slot1.mod_lo; } else {};
+    return {
+        self.slot0.dmabuf_fd, self.slot0.stride, mhi0, mlo0, self.slot0.format,
+        self.slot1.dmabuf_fd, self.slot1.stride, mhi1, mlo1, self.slot1.format,
+    };
+};
+
+pro[exp] (Compositor[mut, bor])resize(w: int, h: int): bol = {
+    if (w < 1 or h < 1) { return false; } else {};
+    if (w == self.width and h == self.height) { return true; } else {};
+    self.width = w;
+    self.height = h;
+    self.overlay_rgba = r_zero_bytes(w * h * 4);
+    self.overlay_visible = false;
+    if (not self.gpu_ok) { return true; } else {};
+    if (not alloc_dmabuf_slot(self, 0, w, h) or not alloc_dmabuf_slot(self, 1, w, h)) {
+        self.gpu_ok = false;
+        return false;
+    } else {};
+    return true;
+};
+
+pro[exp] (Compositor[mut, bor])close(): non = {
+    comp_close_gpu(self);
+    font_close([mut, bor]self.font);
+    self.overlay_rgba = {};
+    self.web_shm_bgra = {};
+    return;
+};

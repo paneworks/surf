@@ -1,0 +1,442 @@
+// Surfaceless EGL, GBM DMA-BUF FBOs, GLES3 quad pass, and SHM compositor fallback.
+
+pro gl_gen_tex(): u32 = { var[mut] ids: vec[u32] = { 0 }; gl::glGenTextures(1, [mut, bor]ids); return ids[0]; };
+pro gl_del_tex(id: u32): non = { if (id != 0) { var ids: vec[u32] = { id }; gl::glDeleteTextures(1, [bor]ids); } else {}; return; };
+pro gl_gen_fbo(): u32 = { var[mut] ids: vec[u32] = { 0 }; gl::glGenFramebuffers(1, [mut, bor]ids); return ids[0]; };
+pro gl_del_fbo(id: u32): non = { if (id != 0) { var ids: vec[u32] = { id }; gl::glDeleteFramebuffers(1, [bor]ids); } else {}; return; };
+pro gl_gen_vao(): u32 = { var[mut] ids: vec[u32] = { 0 }; gl::glGenVertexArrays(1, [mut, bor]ids); return ids[0]; };
+pro gl_del_vao(id: u32): non = { if (id != 0) { var ids: vec[u32] = { id }; gl::glDeleteVertexArrays(1, [bor]ids); } else {}; return; };
+pro gl_del_buf(id: u32): non = { if (id != 0) { var ids: vec[u32] = { id }; gl::glDeleteBuffers(1, [bor]ids); } else {}; return; };
+
+pro gl_set_tex_clamp(tex: u32, filt: i32): non = {
+    gl::glBindTexture(GL_TEXTURE_2D, tex);
+    gl::glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filt);
+    gl::glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filt);
+    gl::glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    gl::glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    return;
+};
+
+fun egl_dmabuf_attribs(
+    w: int, h: int, fmt: int, fd: int, offset: int, stride: int,
+    mod_lo: int, mod_hi: int, mod_valid: bol,
+): vec[int] = {
+    var[mut] attribs: vec[int] = {
+        EGL_WIDTH, w, EGL_HEIGHT, h, EGL_LINUX_DRM_FOURCC_EXT, fmt,
+        EGL_DMA_BUF_PLANE0_FD_EXT, fd, EGL_DMA_BUF_PLANE0_OFFSET_EXT, .max(0, offset),
+        EGL_DMA_BUF_PLANE0_PITCH_EXT, stride,
+    };
+    if (mod_valid) {
+        attribs.push(EGL_DMA_BUF_PLANE0_MODIFIER_LO_EXT);
+        attribs.push(mod_lo);
+        attribs.push(EGL_DMA_BUF_PLANE0_MODIFIER_HI_EXT);
+        attribs.push(mod_hi);
+    } else {};
+    attribs.push(EGL_NONE);
+    return attribs;
+};
+
+// Surfaceless EGL display and GLES 3.0 context setup.
+
+pro egl_init_surfaceless(c[mut, bor]: Compositor): bol = {
+    var[mut] have_dpy: bol = false;
+    when (egl::eglGetPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA)) { on (d) { have_dpy = true; c.egl_dpy = [mov]d; } * {} };
+    if (not have_dpy) {
+        when (egl::eglGetDisplay()) { on (d) { have_dpy = true; c.egl_dpy = [mov]d; } * {} };
+    } else {};
+    if (not have_dpy) { return false; } else {};
+
+    var[mut] ok: bol = false;
+    when (c.egl_dpy) {
+        on (dpy) {
+            if (egl::eglInitialize([bor]dpy) != 0 and egl::eglBindAPI(EGL_OPENGL_ES_API) != 0) {
+                var attr30: vec[i32] = { r_to_i32(EGL_CONTEXT_MAJOR_VERSION), 3, r_to_i32(EGL_CONTEXT_MINOR_VERSION), 0, r_to_i32(EGL_NONE) };
+                when (egl::eglCreateContext([bor]dpy, [bor]attr30)) {
+                    on (ctx) {
+                        if (egl::eglMakeCurrent([bor]dpy, [bor]ctx) != 0) {
+                            ok = true;
+                            c.egl_ctx = [mov]ctx;
+                        } else {
+                            var _dc: u32 = egl::eglDestroyContext([bor]dpy, [bor]ctx);
+                        };
+                    }
+                    * {}
+                };
+            } else {};
+        }
+        * {}
+    };
+    if (not ok) {
+        when (c.egl_dpy) { on (dpy) { var _td: u32 = egl::eglTerminate([bor]dpy); } * {} };
+        c.egl_dpy = nil;
+    } else {};
+    return ok;
+};
+
+pro egl_destroy_web_img(c[mut, bor]: Compositor): non = {
+    when (c.egl_dpy) { on (dpy) { when (c.web_img) { on (im) { var _di: u32 = egl::eglDestroyImage([bor]dpy, [bor]im); } * {} }; } * {} };
+    c.web_img = nil;
+    return;
+};
+
+pro free_slot_handles(s[mut, bor]: DmabufSlot): non = {
+    gl_del_fbo(s.fbo);
+    gl_del_tex(s.tex);
+    if (s.dmabuf_fd >= 0) { var _cl: int = std::unix::close(s.dmabuf_fd); } else {};
+    s.fbo = 0; s.tex = 0; s.dmabuf_fd = 0 - 1; s.raw_fd = 0 - 1;
+    s.stride = 0; s.mod_hi = 0; s.mod_lo = 0; s.mod_valid = false;
+    return;
+};
+
+pro free_dmabuf_slot(c[mut, bor]: Compositor, slot_idx: int): non = {
+    if (slot_idx == 0) {
+        var[mut] s: DmabufSlot = c.slot0;
+        free_slot_handles([mut, bor]s);
+        c.slot0 = s;
+        when (c.egl_dpy) { on (dpy) { when (c.img0) { on (im) { var _di: u32 = egl::eglDestroyImage([bor]dpy, [bor]im); } * {} }; } * {} };
+        c.img0 = nil;
+        when (c.bo0) { on (b) { gbm::gbm_bo_destroy([bor]b); } * {} };
+        c.bo0 = nil;
+    } else {
+        var[mut] s: DmabufSlot = c.slot1;
+        free_slot_handles([mut, bor]s);
+        c.slot1 = s;
+        when (c.egl_dpy) { on (dpy) { when (c.img1) { on (im) { var _di: u32 = egl::eglDestroyImage([bor]dpy, [bor]im); } * {} }; } * {} };
+        c.img1 = nil;
+        when (c.bo1) { on (b) { gbm::gbm_bo_destroy([bor]b); } * {} };
+        c.bo1 = nil;
+    };
+    return;
+};
+
+pro egl_import_slot_tex(
+    c[mut, bor]: Compositor, slot_idx: int, w: int, h: int, fmt: int,
+    raw_fd: int, stride: int, mod_hi: int, mod_lo: int, mod_valid: bol,
+): u32 = {
+    var attribs: vec[int] = egl_dmabuf_attribs(w, h, fmt, raw_fd, 0, stride, mod_lo, mod_hi, mod_valid);
+    var[mut] img_opt: opt[egl::EglObj] = nil;
+    when (c.egl_dpy) { on (dpy) { img_opt = egl::eglCreateImage([bor]dpy, EGL_LINUX_DMA_BUF_EXT, [bor]attribs); } * {} };
+    var[mut] tex: u32 = 0;
+    when (img_opt) {
+        on (im) {
+            tex = gl_gen_tex();
+            gl_set_tex_clamp(tex, GL_NEAREST);
+            egl::glEGLImageTargetTexture2DOES(GL_TEXTURE_2D, [bor]im);
+            if (tex != 0) { if (slot_idx == 0) { c.img0 = [mov]im; } else { c.img1 = [mov]im; }; } else {};
+        }
+        * {}
+    };
+    return tex;
+};
+
+pro alloc_dmabuf_slot(c[mut, bor]: Compositor, slot_idx: int, w: int, h: int): bol = {
+    free_dmabuf_slot(c, slot_idx);
+    var fmts: vec[int] = { GBM_FORMAT_ARGB8888, GBM_FORMAT_XRGB8888 };
+    var uses: vec[int] = { GBM_BO_USE_RENDERING, GBM_BO_USE_RENDERING + GBM_BO_USE_LINEAR };
+    var[mut] fi: int = 0;
+    loop (fi < 2) {
+        var fmt: int = fmts[fi];
+        var[mut] ui: int = 0;
+        loop (ui < 2) {
+            var[mut] cand_bo: opt[gbm::GbmBo] = nil;
+            when (c.gbm_dev) {
+                on (dev) {
+                    when (gbm::gbm_bo_create([bor]dev, r_to_u32(w), r_to_u32(h), r_to_u32(fmt), r_to_u32(uses[ui]))) {
+                        on (b) { cand_bo = [mov]b; }
+                        * {}
+                    };
+                }
+                * {}
+            };
+            var[mut] slot_ok: bol = false;
+            when (cand_bo) {
+                on (b) {
+                    var[mut] s: DmabufSlot = empty_dmabuf_slot();
+                    s.format = fmt;
+                    s.raw_fd = .widen(gbm::gbm_bo_get_fd([bor]b));
+                    s.stride = .widen(gbm::gbm_bo_get_stride([bor]b));
+                    var m: u64 = gbm::gbm_bo_get_modifier([bor]b);
+                    var base32: u64 = 4294967296;
+                    s.mod_lo = .narrow(m % base32) || 0;
+                    s.mod_hi = .narrow(m / base32) || 0;
+                    s.mod_valid = not (s.mod_hi == 0x00ffffff and s.mod_lo == 0xffffffff);
+                    if (s.raw_fd >= 0) {
+                        s.dmabuf_fd = std::unix::adopt_fd(s.raw_fd);
+                        s.tex = egl_import_slot_tex(c, slot_idx, w, h, s.format, s.raw_fd, s.stride, s.mod_hi, s.mod_lo, s.mod_valid);
+                        if (s.tex != 0) {
+                            s.fbo = gl_gen_fbo();
+                            gl::glBindFramebuffer(GL_FRAMEBUFFER, s.fbo);
+                            gl::glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, s.tex, 0);
+                            var st: u32 = gl::glCheckFramebufferStatus(GL_FRAMEBUFFER);
+                            gl::glBindFramebuffer(GL_FRAMEBUFFER, 0);
+                            if (st == GL_FRAMEBUFFER_COMPLETE) { slot_ok = true; } else {};
+                        } else {};
+                    } else {};
+                    if (slot_ok) {
+                        if (slot_idx == 0) { c.slot0 = s; c.bo0 = [mov]b; } else { c.slot1 = s; c.bo1 = [mov]b; };
+                    } else {
+                        free_slot_handles([mut, bor]s);
+                        gbm::gbm_bo_destroy([bor]b);
+                    };
+                }
+                * {}
+            };
+            if (slot_ok) { return true; } else {};
+            free_dmabuf_slot(c, slot_idx);
+            ui = ui + 1;
+        };
+        fi = fi + 1;
+    };
+    return false;
+};
+
+// Fullscreen textured quad GLES3 program (row 0 -> NDC -1 for Wayland GBM FBOs).
+
+fun quad_vs_src(): str = {
+    return "#version 300 es\nprecision highp float;\nuniform float u_flip_y;\nout vec2 v_uv;\n"
+    + "void main() {\n  vec2 c = vec2(float(gl_VertexID & 1), float((gl_VertexID >> 1) & 1));\n"
+    + "  gl_Position = vec4(c * 2.0 - 1.0, 0.0, 1.0);\n"
+    + "  v_uv = vec2(c.x, (u_flip_y > 0.5) ? (1.0 - c.y) : c.y);\n}\n";
+};
+
+fun quad_fs_src(): str = {
+    return "#version 300 es\nprecision highp float;\nin vec2 v_uv;\nuniform sampler2D u_tex;\n"
+    + "uniform int u_swap_rb;\nout vec4 o_color;\nvoid main() {\n  vec4 c = texture(u_tex, v_uv);\n"
+    + "  if (u_swap_rb != 0) { c = vec4(c.b, c.g, c.r, c.a); }\n  o_color = c;\n}\n";
+};
+
+pro gl_compile_shader(sh_type: u32, src: str): u32 = {
+    var sh: u32 = gl::glCreateShader(sh_type);
+    if (sh == 0) { return 0; } else {};
+    var srcs: vec[str] = { src };
+    gl::glShaderSource(sh, [bor]srcs);
+    gl::glCompileShader(sh);
+    var[mut] ok: vec[i32] = { 0 };
+    gl::glGetShaderiv(sh, GL_COMPILE_STATUS, [mut, bor]ok);
+    if (ok[0] == 0) { gl::glDeleteShader(sh); return 0; } else {};
+    return sh;
+};
+
+pro gl_init_pipeline(c[mut, bor]: Compositor): bol = {
+    var vs: u32 = gl_compile_shader(GL_VERTEX_SHADER, quad_vs_src());
+    if (vs == 0) { return false; } else {};
+    var fs: u32 = gl_compile_shader(GL_FRAGMENT_SHADER, quad_fs_src());
+    if (fs == 0) { gl::glDeleteShader(vs); return false; } else {};
+    var prog: u32 = gl::glCreateProgram();
+    gl::glAttachShader(prog, vs);
+    gl::glAttachShader(prog, fs);
+    gl::glLinkProgram(prog);
+    gl::glDeleteShader(vs);
+    gl::glDeleteShader(fs);
+    var[mut] ok: vec[i32] = { 0 };
+    gl::glGetProgramiv(prog, GL_LINK_STATUS, [mut, bor]ok);
+    if (ok[0] == 0) { gl::glDeleteProgram(prog); return false; } else {};
+
+    c.quad_prog = prog;
+    var u_tex_n: str = "u_tex";
+    var u_srb_n: str = "u_swap_rb";
+    var u_fy_n: str = "u_flip_y";
+    c.u_tex = gl::glGetUniformLocation(prog, [bor]u_tex_n);
+    c.u_swap_rb = gl::glGetUniformLocation(prog, [bor]u_srb_n);
+    c.u_flip_y = gl::glGetUniformLocation(prog, [bor]u_fy_n);
+    c.quad_vao = gl_gen_vao();
+    c.web_tex = gl_gen_tex();
+    gl_set_tex_clamp(c.web_tex, GL_LINEAR);
+    c.overlay_tex = gl_gen_tex();
+    gl_set_tex_clamp(c.overlay_tex, GL_NEAREST);
+    return true;
+};
+
+pro comp_close_gpu(c[mut, bor]: Compositor): non = {
+    if (c.egl_ok) {
+        egl_destroy_web_img(c);
+        free_dmabuf_slot(c, 0);
+        free_dmabuf_slot(c, 1);
+        gl_del_tex(c.web_tex);
+        gl_del_tex(c.overlay_tex);
+        gl_del_vao(c.quad_vao);
+        gl_del_buf(c.quad_vbo);
+        if (c.quad_prog != 0) { gl::glDeleteProgram(c.quad_prog); } else {};
+        c.web_tex = 0; c.overlay_tex = 0; c.overlay_tex_w = 0; c.overlay_tex_h = 0;
+        c.quad_vao = 0; c.quad_vbo = 0; c.quad_prog = 0;
+        when (c.egl_dpy) {
+            on (dpy) {
+                when (c.egl_ctx) { on (ctx) { var _dc: u32 = egl::eglDestroyContext([bor]dpy, [bor]ctx); } * {} };
+                var _td: u32 = egl::eglTerminate([bor]dpy);
+            }
+            * {}
+        };
+        c.egl_ctx = nil; c.egl_dpy = nil; c.egl_ok = false;
+    } else {};
+    when (c.gbm_dev) { on (d) { gbm::gbm_device_destroy([bor]d); } * {} };
+    c.gbm_dev = nil;
+    if (c.render_fd >= 0) { var _cr: int = std::unix::close(c.render_fd); c.render_fd = 0 - 1; } else {};
+    c.gpu_ok = false;
+    return;
+};
+
+// Web engine frame upload and final GPU / SHM composition.
+
+pro[exp] (Compositor[mut, bor])upload_engine_dmabuf(
+    fd: int, w: int, h: int, fourcc: int, stride: int, offset: int, mod_lo: int, mod_hi: int,
+): bol = {
+    if (not self.gpu_ok or fd < 0 or w < 1 or h < 1 or stride < 1) { return false; } else {};
+    var mod_valid: bol = mod_hi >= 0 and mod_lo >= 0 and not (mod_hi == 0x00ffffff and mod_lo == 0xffffffff);
+    var attribs: vec[int] = egl_dmabuf_attribs(w, h, fourcc, fd, offset, stride, mod_lo, mod_hi, mod_valid);
+    var[mut] next_img: opt[egl::EglObj] = nil;
+    when (self.egl_dpy) { on (dpy) { next_img = egl::eglCreateImage([bor]dpy, EGL_LINUX_DMA_BUF_EXT, [bor]attribs); } * {} };
+    var[mut] imported: bol = false;
+    when (next_img) {
+        on (im) {
+            egl_destroy_web_img(self);
+            if (self.web_tex == 0) { self.web_tex = gl_gen_tex(); } else {};
+            gl_set_tex_clamp(self.web_tex, GL_LINEAR);
+            egl::glEGLImageTargetTexture2DOES(GL_TEXTURE_2D, [bor]im);
+            self.web_img = [mov]im;
+            self.web_w = w; self.web_h = h; self.web_stride = stride;
+            self.web_is_bgra = false; self.web_flip_y = false; self.web_has_frame = true;
+            imported = true;
+        }
+        * {}
+    };
+    return imported;
+};
+
+pro[exp] (Compositor[mut, bor])upload_engine_shm(pixels[bor]: vec[u8], w: int, h: int, stride: int): non = {
+    if (w < 1 or h < 1) { return; } else {};
+    var row_bytes: int = w * 4;
+    var[mut] eff_stride: int = stride;
+    if (eff_stride < row_bytes) { eff_stride = row_bytes; } else {};
+    if (.len(pixels) < ((h - 1) * eff_stride) + row_bytes) { return; } else {};
+
+    var total: int = row_bytes * h;
+    var[mut] tight: vec[u8] = {};
+    tight.reserve(total);
+    if (eff_stride == row_bytes) {
+        var[mut] i: int = 0;
+        loop (i < total) { tight.push(pixels[i]); i = i + 1; };
+    } else {
+        var[mut] y: int = 0;
+        loop (y < h) {
+            var base: int = y * eff_stride;
+            var[mut] x: int = 0;
+            loop (x < row_bytes) { tight.push(pixels[base + x]); x = x + 1; };
+            y = y + 1;
+        };
+    };
+    self.web_shm_bgra = tight;
+    self.web_w = w; self.web_h = h; self.web_stride = row_bytes;
+    self.web_is_bgra = true; self.web_flip_y = false; self.web_has_frame = true;
+
+    if (self.gpu_ok) {
+        egl_destroy_web_img(self);
+        if (self.web_tex == 0) { self.web_tex = gl_gen_tex(); } else {};
+        gl::glActiveTexture(GL_TEXTURE0);
+        gl_set_tex_clamp(self.web_tex, GL_LINEAR);
+        gl::glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+        gl::glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, r_to_i32(w), r_to_i32(h), 0, GL_RGBA, GL_UNSIGNED_BYTE, [bor]self.web_shm_bgra);
+    } else {};
+    return;
+};
+
+pro[exp] (Compositor[mut, bor])composite_gpu(slot: int, bg_rgb: int): bol = {
+    if (not self.gpu_ok or self.quad_prog == 0) { return false; } else {};
+    var[mut] fbo: u32 = self.slot0.fbo;
+    if (slot == 1) { fbo = self.slot1.fbo; } else {};
+    if (fbo == 0) { return false; } else {};
+
+    gl::glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    gl::glViewport(0, 0, r_to_i32(self.width), r_to_i32(self.height));
+    gl::glClearColor(r_rgb_ch_f32(bg_rgb, 16), r_rgb_ch_f32(bg_rgb, 8), r_rgb_ch_f32(bg_rgb, 0), r_to_f32(1.0));
+    gl::glClear(GL_COLOR_BUFFER_BIT);
+    gl::glUseProgram(self.quad_prog);
+    gl::glBindVertexArray(self.quad_vao);
+    gl::glActiveTexture(GL_TEXTURE0);
+    if (self.u_tex >= 0) { gl::glUniform1i(self.u_tex, 0); } else {};
+
+    if (self.web_has_frame and self.web_tex != 0) {
+        gl::glDisable(GL_BLEND);
+        gl::glBindTexture(GL_TEXTURE_2D, self.web_tex);
+        var[mut] srb: i32 = 0;
+        if (self.web_is_bgra) { srb = 1; } else {};
+        if (self.u_swap_rb >= 0) { gl::glUniform1i(self.u_swap_rb, srb); } else {};
+        var[mut] fy: f32 = r_to_f32(0.0);
+        if (self.web_flip_y) { fy = r_to_f32(1.0); } else {};
+        if (self.u_flip_y >= 0) { gl::glUniform1f(self.u_flip_y, fy); } else {};
+        gl::glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    } else {};
+
+    if (self.overlay_visible and self.overlay_tex != 0) {
+        gl::glEnable(GL_BLEND);
+        gl::glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+        gl::glBindTexture(GL_TEXTURE_2D, self.overlay_tex);
+        if (self.u_swap_rb >= 0) { gl::glUniform1i(self.u_swap_rb, 0); } else {};
+        if (self.u_flip_y >= 0) { gl::glUniform1f(self.u_flip_y, r_to_f32(0.0)); } else {};
+        gl::glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        gl::glDisable(GL_BLEND);
+    } else {};
+
+    gl::glFinish();
+    gl::glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    return true;
+};
+
+pro[exp] (Compositor[mut, bor])composite_shm(dst_map: int, bg_rgb: int): non = {
+    if (dst_map <= 0 or self.width < 1 or self.height < 1) { return; } else {};
+    var w: int = self.width;
+    var h: int = self.height;
+    var total: int = w * h * 4;
+    var bg_r: u8 = r_to_u8(.shr(bg_rgb, 16));
+    var bg_g: u8 = r_to_u8(.shr(bg_rgb, 8));
+    var bg_b: u8 = r_to_u8(bg_rgb);
+    var ff: u8 = r_to_u8(255);
+    var[mut] out: vec[u8] = {};
+    out.reserve(total);
+
+    var has_web: bol = self.web_has_frame and self.web_w > 0 and self.web_h > 0 and .len(self.web_shm_bgra) >= (self.web_w * self.web_h * 4);
+    if (has_web and self.web_w == w and self.web_h == h) {
+        var[mut] i: int = 0;
+        loop (i < total) { out.push(self.web_shm_bgra[i]); i = i + 1; };
+    } else if (has_web) {
+        var[mut] y: int = 0;
+        loop (y < h) {
+            var srow: int = .min(self.web_h - 1, (y * self.web_h) / h) * self.web_w;
+            var[mut] x: int = 0;
+            loop (x < w) {
+                var sp: int = (srow + .min(self.web_w - 1, (x * self.web_w) / w)) * 4;
+                out.push(self.web_shm_bgra[sp]); out.push(self.web_shm_bgra[sp + 1]); out.push(self.web_shm_bgra[sp + 2]); out.push(ff);
+                x = x + 1;
+            };
+            y = y + 1;
+        };
+    } else {
+        var[mut] p: int = 0;
+        loop (p < w * h) { out.push(bg_b); out.push(bg_g); out.push(bg_r); out.push(ff); p = p + 1; };
+    };
+
+    if (self.overlay_visible and .len(self.overlay_rgba) >= total) {
+        var[mut] off: int = 0;
+        loop (off < total) {
+            var oa: int = .widen(self.overlay_rgba[off + 3]);
+            if (oa > 0) {
+                var sr: int = .widen(self.overlay_rgba[off]);
+                var sg: int = .widen(self.overlay_rgba[off + 1]);
+                var sb: int = .widen(self.overlay_rgba[off + 2]);
+                if (oa >= 255) {
+                    out[off] = r_to_u8(sb); out[off + 1] = r_to_u8(sg); out[off + 2] = r_to_u8(sr); out[off + 3] = ff;
+                } else {
+                    var inv: int = 255 - oa;
+                    var db: int = .widen(out[off]); var dg: int = .widen(out[off + 1]); var dr: int = .widen(out[off + 2]);
+                    out[off] = r_to_u8(((sb * oa) + (db * inv) + 127) / 255);
+                    out[off + 1] = r_to_u8(((sg * oa) + (dg * inv) + 127) / 255);
+                    out[off + 2] = r_to_u8(((sr * oa) + (dr * inv) + 127) / 255);
+                    out[off + 3] = ff;
+                };
+            } else {};
+            off = off + 4;
+        };
+    } else {};
+
+    var _wr: int = std::unix::mmap_write_bytes(dst_map, 0, out);
+    return;
+};

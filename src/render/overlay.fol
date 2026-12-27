@@ -1,0 +1,308 @@
+// Overlay UI renderer for tsugumori, pixel, and material skins.
+
+pro ov_tail_text(font[mut, bor]: FontRenderer, text: str, max_w: int): str = {
+    if (.len(text) == 0 or max_w <= 0) { return ""; } else {};
+    if (measure_text(font, text) <= max_w) { return text; } else {};
+    var raw: vec[u8] = .str_bytes(text);
+    var n: int = .len(raw);
+    var[mut] start: int = 0;
+    loop (start < n) {
+        var b: int = .widen(raw[start]);
+        if (.bit_and(b, 0xC0) != 0x80) {
+            var sub: str = std::strn::sub(text, start, n - start);
+            if (measure_text(font, sub) <= max_w) { return sub; } else {};
+        } else {};
+        start = start + 1;
+    };
+    return "";
+};
+
+pro ov_draw_progress(
+    rgba[mut, bor]: vec[u8],
+    cw: int,
+    ch: int,
+    pal[bor]: core::UiPalette,
+    progress: int,
+): non = {
+    var fill_w: int = .max(2, (cw * r_clamp_i(progress, 0, 100)) / 100);
+    canvas_fill_rect(rgba, cw, ch, 0, 0, cw, 2, pal.line, 110);
+    canvas_fill_rect(rgba, cw, ch, 0, 0, fill_w, 2, pal.primary, 255);
+    return;
+};
+
+pro ov_draw_status_pill(
+    rgba[mut, bor]: vec[u8],
+    cw: int,
+    ch: int,
+    font[mut, bor]: FontRenderer,
+    pal[bor]: core::UiPalette,
+    skin: int,
+    text: str,
+): non = {
+    var max_tw: int = .max(80, .min(cw - 48, 520));
+    var tw: int = .min(max_tw, measure_text(font, text));
+    var pad_x: int = 12;
+    var pad_y: int = 5;
+    var ph: int = font.line_h + (pad_y * 2);
+    var pw: int = tw + (pad_x * 2);
+    var px: int = 10;
+    var py: int = .max(4, ch - ph - 10);
+
+    if (skin == core::SKIN_PIXEL) {
+        canvas_fill_rounded_rect(rgba, cw, ch, px, py, pw, ph, 4, pal.panel, 244);
+        canvas_draw_pixel_frame(rgba, cw, ch, px, py, pw, ph, pal.line_strong, 255);
+    } else if (skin == core::SKIN_MATERIAL) {
+        canvas_fill_rounded_rect(rgba, cw, ch, px, py + 2, pw, ph, 12, 0x000000, 64);
+        canvas_fill_rounded_rect(rgba, cw, ch, px, py, pw, ph, 12, pal.surface_high, 246);
+        canvas_stroke_rounded_rect(rgba, cw, ch, px, py, pw, ph, 12, 1, pal.line, 140);
+    } else {
+        canvas_fill_rect(rgba, cw, ch, px, py + 2, pw, ph, 0x000000, 72);
+        canvas_fill_rect(rgba, cw, ch, px, py, pw, ph, pal.panel, 244);
+        canvas_stroke_rect(rgba, cw, ch, px, py, pw, ph, 1, pal.primary, 210);
+        canvas_fill_rect(rgba, cw, ch, px, py, 3, ph, pal.primary, 255);
+    };
+    var _ex: int = draw_text(rgba, cw, ch, font, px + pad_x, py + pad_y, max_tw, text, pal.fg, 255);
+    return;
+};
+
+pro ov_draw_omni_shell(
+    rgba[mut, bor]: vec[u8],
+    cw: int,
+    ch: int,
+    pal[bor]: core::UiPalette,
+    skin: int,
+    lay: OmniLayout,
+): non = {
+    var bx: int = lay.box_x;
+    var by: int = lay.box_y;
+    var bw: int = lay.box_w;
+    var bh: int = lay.box_h;
+
+    if (skin == core::SKIN_PIXEL) {
+        canvas_fill_rounded_rect(rgba, cw, ch, bx, by, bw, bh, 4, pal.panel, 252);
+        canvas_fill_rect(rgba, cw, ch, bx + 2, by + 2, bw - 4, 30, pal.raised, 255);
+        canvas_fill_rect(rgba, cw, ch, bx + 2, by + 32, bw - 4, 1, pal.line, 255);
+        canvas_draw_pixel_frame(rgba, cw, ch, bx, by, bw, bh, pal.line_strong, 255);
+        canvas_stroke_rect(rgba, cw, ch, bx + 2, by + 2, bw - 4, bh - 4, 1, pal.primary, 130);
+    } else if (skin == core::SKIN_MATERIAL) {
+        canvas_fill_rounded_rect(rgba, cw, ch, bx, by + 6, bw, bh, 16, 0x000000, 88);
+        canvas_fill_rounded_rect(rgba, cw, ch, bx, by + 2, bw, bh, 16, 0x000000, 44);
+        canvas_fill_rounded_rect(rgba, cw, ch, bx, by, bw, bh, 16, pal.panel, 252);
+        canvas_stroke_rounded_rect(rgba, cw, ch, bx, by, bw, bh, 16, 1, pal.line, 160);
+    } else {
+        canvas_fill_rect(rgba, cw, ch, bx, by + 6, bw, bh, 0x000000, 96);
+        canvas_fill_rect(rgba, cw, ch, bx, by, bw, bh, pal.panel, 250);
+        canvas_fill_rect(rgba, cw, ch, bx + 1, by + 2, bw - 2, 30, pal.raised, 255);
+        canvas_fill_rect(rgba, cw, ch, bx + 1, by + 32, bw - 2, 1, pal.line, 255);
+        canvas_stroke_rect(rgba, cw, ch, bx, by, bw, bh, 1, pal.line_strong, 255);
+        canvas_fill_rect(rgba, cw, ch, bx, by, bw, 2, pal.primary, 255);
+        canvas_draw_ts_brackets(rgba, cw, ch, bx, by, bw, bh, 12, 2, pal.primary, 255);
+    };
+    return;
+};
+
+pro ov_draw_omni_header_input(
+    rgba[mut, bor]: vec[u8],
+    cw: int,
+    ch: int,
+    font[mut, bor]: FontRenderer,
+    pal[bor]: core::UiPalette,
+    skin: int,
+    lay: OmniLayout,
+    st[bor]: OverlayState,
+): non = {
+    var bx: int = lay.box_x;
+    var by: int = lay.box_y;
+    var bw: int = lay.box_w;
+
+    var[mut] badge: str = st.omni_badge;
+    if (.len(badge) == 0) {
+        if (st.omni_mode == 1) { badge = "FIND"; } else { badge = "URL"; };
+    } else {};
+    var bw_txt: int = measure_text(font, badge);
+    var pill_w: int = .min(bw / 2, bw_txt + 16);
+    var pill_h: int = .min(22, font.line_h + 4);
+    var pill_x: int = bx + 12;
+    var pill_y: int = by + 7;
+    var[mut] badge_r: int = 0;
+    if (skin == core::SKIN_PIXEL) { badge_r = 3; }
+    else if (skin == core::SKIN_MATERIAL) { badge_r = pill_h / 2; } else {};
+    canvas_fill_rounded_rect(rgba, cw, ch, pill_x, pill_y, pill_w, pill_h, badge_r, pal.primary, 255);
+    var bty: int = pill_y + .max(0, (pill_h - font.line_h) / 2);
+    var _be: int = draw_text(rgba, cw, ch, font, pill_x + 8, bty, pill_w - 12, badge, pal.on_primary, 255);
+
+    if (.len(st.omni_hint) > 0) {
+        var avail_hw: int = .max(0, (bx + bw - 14) - (pill_x + pill_w + 10));
+        if (avail_hw > 24) {
+            var hw: int = .min(avail_hw, measure_text(font, st.omni_hint));
+            var hx: int = (bx + bw - 14) - hw;
+            var _he: int = draw_text(rgba, cw, ch, font, hx, bty, avail_hw, st.omni_hint, pal.mute, 230);
+        } else {};
+    } else {};
+
+    var ix: int = bx + 12;
+    var iy: int = by + 39;
+    var iw: int = .max(60, bw - 24);
+    var ih: int = 38;
+    var[mut] in_r: int = 0;
+    var[mut] in_bg: int = pal.page;
+    if (skin == core::SKIN_PIXEL) {
+        in_r = 3;
+        in_bg = pal.surface_high;
+    } else if (skin == core::SKIN_MATERIAL) {
+        in_r = 10;
+        in_bg = pal.surface_high;
+    } else {};
+    canvas_fill_rounded_rect(rgba, cw, ch, ix, iy, iw, ih, in_r, in_bg, 255);
+    if (skin == core::SKIN_MATERIAL) {
+        canvas_stroke_rounded_rect(rgba, cw, ch, ix, iy, iw, ih, in_r, 2, pal.primary, 235);
+    } else if (skin == core::SKIN_PIXEL) {
+        canvas_stroke_rounded_rect(rgba, cw, ch, ix, iy, iw, ih, in_r, 1, pal.line_strong, 255);
+        canvas_fill_rect(rgba, cw, ch, ix + 2, iy + ih - 2, iw - 4, 2, pal.primary, 255);
+    } else {
+        canvas_stroke_rect(rgba, cw, ch, ix, iy, iw, ih, 1, pal.line, 255);
+        canvas_fill_rect(rgba, cw, ch, ix, iy + ih - 2, iw, 2, pal.primary, 255);
+    };
+
+    var txt_x: int = ix + 12;
+    var txt_y: int = iy + .max(2, (ih - font.line_h) / 2);
+    var txt_max: int = .max(24, iw - 28);
+    var shown: str = ov_tail_text(font, st.omni_text, txt_max);
+    var end_x: int = draw_text(rgba, cw, ch, font, txt_x, txt_y, txt_max, shown, pal.fg, 255);
+    var caret_x: int = .min(ix + iw - 10, end_x + 1);
+    canvas_fill_rect(rgba, cw, ch, caret_x, iy + 8, 2, ih - 16, pal.primary, 255);
+    return;
+};
+
+pro ov_draw_omni_rows(
+    rgba[mut, bor]: vec[u8],
+    cw: int,
+    ch: int,
+    font[mut, bor]: FontRenderer,
+    pal[bor]: core::UiPalette,
+    skin: int,
+    lay: OmniLayout,
+    st[bor]: OverlayState,
+): non = {
+    if (lay.row_count <= 0) { return; } else {};
+    var bx: int = lay.box_x;
+    var bw: int = lay.box_w;
+    var n_items: int = .min(lay.row_count, .len(st.omni_items));
+    var[mut] i: int = 0;
+    loop (i < n_items) {
+        var it: core::SourceItem = st.omni_items[i];
+        var rx: int = bx + 8;
+        var ry: int = lay.list_y + (i * lay.row_h);
+        var rw: int = .max(60, bw - 16);
+        var rh: int = lay.row_h - 2;
+        var is_sel: bol = i == st.omni_selected;
+
+        if (is_sel) {
+            if (skin == core::SKIN_MATERIAL) {
+                canvas_fill_rounded_rect(rgba, cw, ch, rx, ry, rw, rh, 10, pal.primary_container, 255);
+                canvas_fill_rounded_rect(rgba, cw, ch, rx + 3, ry + 7, 3, rh - 14, 2, pal.primary, 255);
+            } else if (skin == core::SKIN_PIXEL) {
+                canvas_fill_rounded_rect(rgba, cw, ch, rx, ry, rw, rh, 3, pal.secondary_container, 255);
+                canvas_fill_rect(rgba, cw, ch, rx, ry + 2, 3, rh - 4, pal.primary, 255);
+            } else {
+                canvas_fill_rect(rgba, cw, ch, bx + 2, ry, bw - 4, rh, pal.secondary_container, 255);
+                canvas_fill_rect(rgba, cw, ch, bx + 2, ry, 3, rh, pal.primary, 255);
+            };
+        } else if (i > 0 and skin != core::SKIN_MATERIAL) {
+            canvas_fill_rect(rgba, cw, ch, rx + 4, ry, rw - 8, 1, pal.line, 80);
+        } else {};
+
+        var[mut] tag: str = it.tag;
+        if (.len(tag) == 0) { tag = "URL"; } else {};
+        var tag_tw: int = measure_text(font, tag);
+        var tag_w: int = r_clamp_i(tag_tw + 12, 42, 86);
+        var tag_h: int = .min(20, font.line_h + 4);
+        var tag_x: int = rx + 10;
+        var tag_y: int = ry + .max(2, (rh - tag_h) / 2);
+        var[mut] tag_r: int = 0;
+        if (skin == core::SKIN_PIXEL) { tag_r = 3; }
+        else if (skin == core::SKIN_MATERIAL) { tag_r = tag_h / 2; } else {};
+        var[mut] tag_bg: int = pal.surface_high;
+        var[mut] tag_fg: int = pal.primary;
+        if (is_sel) {
+            tag_bg = pal.primary;
+            tag_fg = pal.on_primary;
+        } else {};
+        canvas_fill_rounded_rect(rgba, cw, ch, tag_x, tag_y, tag_w, tag_h, tag_r, tag_bg, 255);
+        var tty: int = tag_y + .max(0, (tag_h - font.line_h) / 2);
+        var _te: int = draw_text(rgba, cw, ch, font, tag_x + 6, tty, tag_w - 10, tag, tag_fg, 255);
+
+        var text_x: int = tag_x + tag_w + 10;
+        var text_max: int = .max(20, (rx + rw - 10) - text_x);
+        var title_y: int = ry + 4;
+        var sub_y: int = ry + 22;
+        var _t1: int = draw_text(rgba, cw, ch, font, text_x, title_y, text_max, it.title, pal.fg, 255);
+        var[mut] sub: str = it.subtitle;
+        if (.len(sub) == 0) { sub = it.url; } else {};
+        if (.len(sub) > 0) {
+            var _t2: int = draw_text(rgba, cw, ch, font, text_x, sub_y, text_max, sub, pal.mute, 225);
+        } else {};
+        i = i + 1;
+    };
+    return;
+};
+
+pro[exp] (Compositor[mut, bor])update_overlay(
+    pal[bor]: core::UiPalette,
+    cfg[bor]: core::ThemeConfig,
+    st[bor]: OverlayState,
+): non = {
+    var cw: int = self.width;
+    var ch: int = self.height;
+    if (cw < 1 or ch < 1) {
+        self.overlay_visible = false;
+        return;
+    } else {};
+
+    var show_prog: bol = st.show_progress_bar and st.progress > 0 and st.progress < 100;
+    var show_status: bol = st.status_visible and .len(st.status_text) > 0 and not st.omni_open;
+    var show_omni: bol = st.omni_open;
+    if (not show_prog and not show_status and not show_omni) {
+        self.overlay_visible = false;
+        return;
+    } else {};
+
+    var needed: int = cw * ch * 4;
+    if (.len(self.overlay_rgba) != needed) {
+        self.overlay_rgba = r_zero_bytes(needed);
+    } else {
+        canvas_clear([mut, bor]self.overlay_rgba, cw, ch);
+    };
+
+    var skin: int = cfg.skin;
+    if (show_prog) {
+        ov_draw_progress([mut, bor]self.overlay_rgba, cw, ch, pal, st.progress);
+    } else {};
+
+    if (show_status) {
+        ov_draw_status_pill([mut, bor]self.overlay_rgba, cw, ch, [mut, bor]self.font, pal, skin, st.status_text);
+    } else {};
+
+    if (show_omni) {
+        canvas_fill_rect([mut, bor]self.overlay_rgba, cw, ch, 0, 0, cw, ch, 0x000000, 140);
+        var lay: OmniLayout = compute_omni_layout(cw, ch, .len(st.omni_items), st.omni_mode);
+        ov_draw_omni_shell([mut, bor]self.overlay_rgba, cw, ch, pal, skin, lay);
+        ov_draw_omni_header_input([mut, bor]self.overlay_rgba, cw, ch, [mut, bor]self.font, pal, skin, lay, st);
+        ov_draw_omni_rows([mut, bor]self.overlay_rgba, cw, ch, [mut, bor]self.font, pal, skin, lay, st);
+    } else {};
+
+    self.overlay_visible = true;
+    if (self.gpu_ok and self.overlay_tex != 0) {
+        gl::glActiveTexture(GL_TEXTURE0);
+        gl::glBindTexture(GL_TEXTURE_2D, self.overlay_tex);
+        gl::glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+        if (self.overlay_tex_w == cw and self.overlay_tex_h == ch) {
+            gl::glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, r_to_i32(cw), r_to_i32(ch), GL_RGBA, GL_UNSIGNED_BYTE, [bor]self.overlay_rgba);
+        } else {
+            gl::glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, r_to_i32(cw), r_to_i32(ch), 0, GL_RGBA, GL_UNSIGNED_BYTE, [bor]self.overlay_rgba);
+            self.overlay_tex_w = cw;
+            self.overlay_tex_h = ch;
+        };
+    } else {};
+    return;
+};
