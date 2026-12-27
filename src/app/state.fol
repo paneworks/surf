@@ -71,6 +71,11 @@ typ[exp] App: rec = {
     status_visible: bol,
     pointer_x: flt,
     pointer_y: flt,
+    sandbox_cfg: core::SandboxConfig,
+    containers: vec[core::ContainerDef],
+    active_container: core::ContainerDef,
+    in_container: bol,
+    vim: core::VimState,
 };
 
 // Read the current process PID from /proc/self/status.

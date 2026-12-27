@@ -8,6 +8,9 @@ typ[exp] LuaPatchOut: rec = {
     default_engine: str,
     zen_history_enabled: bol,
     custom_sources: vec[core::SourceDef],
+    sandbox_cfg: core::SandboxConfig,
+    containers: vec[core::ContainerDef],
+    vim_mode: bol,
 };
 
 // Map an option or parameter key name to its ParamName index, or -1 if not a ParamName.
@@ -122,6 +125,7 @@ fun[exp] apply_lua_patch(
     var[mut] theme_cfg: core::ThemeConfig = core::default_theme_config();
     var[mut] default_engine: str = "duckduckgo";
     var[mut] zen_history_enabled: bol = true;
+    var[mut] vim_mode: bol = true;
 
     var[mut] ii: int = 0;
     loop (ii < .len(patch.ints)) {
@@ -148,6 +152,8 @@ fun[exp] apply_lua_patch(
                         } else {
                             if (item.key == "zen_history") {
                                 zen_history_enabled = item.value != 0;
+                            } else if (item.key == "vim_mode") {
+                                vim_mode = item.value != 0;
                             } else {
                                 var pidx: int = param_idx_from_key(item.key);
                                 if (pidx >= 0) {
@@ -405,6 +411,9 @@ fun[exp] apply_lua_patch(
         default_engine = default_engine,
         zen_history_enabled = zen_history_enabled,
         custom_sources = custom_sources,
+        sandbox_cfg = convert_lua_sandbox([bor]patch.sandbox),
+        containers = ensure_default_container(convert_lua_containers([bor]patch.containers)),
+        vim_mode = vim_mode,
     };
 };
 

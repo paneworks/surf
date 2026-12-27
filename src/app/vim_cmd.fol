@@ -1,0 +1,286 @@
+// Modal Vim key integration, Ex command execution, @container omnibar picker, and Vim RPC.
+
+fun vim_split_at_ws(s: str): vec[str] = {
+    var bs: vec[u8] = .str_bytes(s);
+    var n: int = .len(bs);
+    var[mut] i: int = 0;
+    loop (i < n) {
+        var b: int = .widen(bs[i]);
+        if (b == 32 or b == 9) {
+            return { std::strn::sub(s, 0, i), std::strn::trim(std::strn::sub(s, i + 1, n - i - 1)) };
+        } else {};
+        i = i + 1;
+    };
+    return { s, "" };
+};
+
+fun vim_parse_zoom_flt(raw: str): flt = {
+    var bs: vec[u8] = .str_bytes(std::strn::trim(raw));
+    var n: int = .len(bs);
+    if (n == 0) { return 0.0; } else {};
+    var[mut] ip: flt = 0.0; var[mut] fp: flt = 0.0; var[mut] sc: flt = 1.0;
+    var[mut] dot: bol = false; var[mut] dig: int = 0; var[mut] i: int = 0;
+    loop (i < n) {
+        var b: int = .widen(bs[i]);
+        if (b >= 48 and b <= 57) {
+            var d: flt = .int_to_flt(b - 48);
+            if (dot) { sc = sc * 0.1; fp = fp + (d * sc); } else { ip = (ip * 10.0) + d; };
+            dig = dig + 1;
+        } else if (b == 46 and not dot) { dot = true; } else { return 0.0; };
+        i = i + 1;
+    };
+    if (dig == 0) { return 0.0; } else {};
+    var[mut] v: flt = ip + fp;
+    if (v >= 10.0) { v = v / 100.0; } else {};
+    return v;
+};
+
+fun ctn_summary_subtitle(c[bor]: core::ContainerDef): str = {
+    var[mut] s: str = "net:" + core::net_mode_name(c.net_mode);
+    if (c.proxy.mode == core::PROXY_CUSTOM and .len(c.proxy.default_uri) > 0) { s = s + " · " + c.proxy.default_uri; }
+    else if (c.proxy.mode == core::PROXY_NONE) { s = s + " · direct"; } else {};
+    if (c.ephemeral) { s = s + " · ephemeral"; } else {};
+    if (c.strict) { s = s + " · strict"; } else {};
+    return s;
+};
+
+// Build scored omnibar items listing configured containers for an "@..." query.
+pro[exp] build_container_items(app[bor]: App, query: str): vec[core::SourceItem] = {
+    var[mut] q: str = std::strn::trim(query);
+    if (std::strn::starts_with(q, "@")) { q = std::strn::sub(q, 1, .len(q) - 1); } else {};
+    var parts: vec[str] = vim_split_at_ws(q);
+    var name_q: str = std::strn::to_lower(parts[0]); var rest_url: str = parts[1];
+    var[mut] out: vec[core::SourceItem] = {}; var[mut] i: int = 0;
+    loop (i < .len(app.containers)) {
+        var c: core::ContainerDef = app.containers[i];
+        var low: str = std::strn::to_lower(c.name); var[mut] sc: int = 0;
+        if (.len(name_q) == 0) { sc = 1000 - i; }
+        else if (low == name_q) { sc = 10000; }
+        else if (std::strn::starts_with(low, name_q)) { sc = 9000 - i; }
+        else if (std::strn::contains(low, name_q)) { sc = 7000 - i; } else {};
+        if (sc > 0) {
+            var[mut] tag: str = c.badge; if (.len(tag) == 0) { tag = "CTN"; } else {};
+            var[mut] title: str = "@" + c.name; var[mut] url: str = "@" + c.name;
+            if (.len(rest_url) > 0) { title = title + "  " + rest_url; url = url + " " + rest_url; } else {};
+            out.push({ title = title, url = url, subtitle = ctn_summary_subtitle([bor]c), tag = tag, score = sc });
+        } else {};
+        i = i + 1;
+    };
+    return core::rank_and_dedupe([bor]out, 12);
+};
+
+pro[exp] open_command_bar(app[mut, bor]: App, idx: int): non = {
+    if (idx < 0 or idx >= .len(app.clients)) { return; } else {};
+    app.omni_open = true; app.omni_cid = app.clients[idx].cid; app.omni_mode = 2;
+    app.omni_text = ""; app.omni_selected_all = false;
+    app.omni_badge = "CMD"; app.omni_hint = ""; app.omni_selected = 0 - 1;
+    app.omni_items = core::vim_command_suggestions("");
+    app.dirty_overlay = true; app.dirty_present = true;
+    return;
+};
+
+pro[exp] open_container_picker(app[mut, bor]: App, idx: int): non = {
+    if (idx < 0 or idx >= .len(app.clients)) { return; } else {};
+    app.omni_open = true; app.omni_cid = app.clients[idx].cid; app.omni_mode = 0;
+    app.omni_text = "@"; app.omni_selected_all = false;
+    app.omni_badge = "CTN · " + core::skin_name(app.theme_cfg.skin);
+    app.omni_hint = ""; app.omni_selected = 0 - 1;
+    app.omni_items = build_container_items([bor]app, "@");
+    app.dirty_overlay = true; app.dirty_present = true;
+    return;
+};
+
+// Handle special omnibar refresh modes (mode 2 command bar and "@" container prefix).
+pro[exp] try_refresh_special_omni(app[mut, bor]: App, mode: int, query: str): bol = {
+    if (mode == 2) {
+        app.omni_items = core::vim_command_suggestions(query);
+        app.omni_selected = 0 - 1; app.dirty_overlay = true; app.dirty_present = true;
+        return true;
+    } else {};
+    if (mode == 0 and std::strn::starts_with(std::strn::trim(query), "@")) {
+        app.omni_items = build_container_items([bor]app, query);
+        app.omni_selected = 0 - 1; app.dirty_overlay = true; app.dirty_present = true;
+        return true;
+    } else {};
+    return false;
+};
+
+pro resolve_nav_target(app[bor]: App, raw: str): str = {
+    var t: str = std::strn::trim(raw);
+    if (.len(t) == 0) { return ""; } else {};
+    if (core::is_web_address(t) or .file_exists(t)) { return core::normalize_uri(t, app.home_dir); } else {};
+    var direct: vec[core::SourceItem] = core::build_direct_items(t, [bor]app.engines, app.default_engine);
+    if (.len(direct) > 0 and .len(direct[0].url) > 0) { return direct[0].url; } else {};
+    return t;
+};
+
+// Route an "@<container> [url]" omnibar entry through the host broker.
+pro[exp] handle_at_container_input(b[bor]: bridge::Bridge, app[mut, bor]: App, idx: int, raw: str): bol = {
+    var trimmed: str = std::strn::trim(raw);
+    if (not std::strn::starts_with(trimmed, "@")) { return false; } else {};
+    var parts: vec[str] = vim_split_at_ws(std::strn::sub(trimmed, 1, .len(trimmed) - 1));
+    var cname: str = std::strn::to_lower(parts[0]);
+    if (.len(cname) == 0) { return false; } else {};
+    var[mut] url: str = resolve_nav_target([bor]app, parts[1]);
+    if (.len(url) == 0) { var cur: str = get_client_uri(b, [bor]app, idx); if (cur != "about:blank") { url = cur; } else {}; } else {};
+    var _ok: bol = handoff_open_container(app, cname, url);
+    return true;
+};
+
+pro vim_apply_set(
+    b[bor]: bridge::Bridge, wl[mut, bor]: wayland::WlClient, app[mut, bor]: App, idx: int, opt: str, val: str,
+): non = {
+    var k: str = std::strn::to_lower(std::strn::trim(opt));
+    var v: str = std::strn::to_lower(std::strn::trim(val));
+    if (k == "vim") {
+        var[mut] vs: core::VimState = app.vim;
+        if (v == "on" or v == "true" or v == "1") { vs.enabled = true; }
+        else if (v == "off" or v == "false" or v == "0") { vs.enabled = false; }
+        else { vs.enabled = not vs.enabled; };
+        vs.mode = core::VIM_MODE_NORMAL; vs.pending = 0; app.vim = vs;
+        var[mut] st: str = "off"; if (vs.enabled) { st = "on"; } else {};
+        set_status_msg(app, "vim: " + st, true);
+        return;
+    } else {};
+    var pidx: int = param_idx_from_key(k);
+    if (pidx < 0) { set_status_msg(app, "Unknown option: " + k, true); return; } else {};
+    if (v == "toggle" or .len(v) == 0) {
+        toggle_param(b, wl, app, idx, pidx);
+    } else {
+        var[mut] nv: int = 0;
+        if (v == "on" or v == "true" or v == "1") { nv = 1; } else {};
+        var[mut] c: ClientState = get_client([bor]app, idx);
+        c.cur_params = core::param_set_int(c.cur_params, pidx, nv, c.cur_params[pidx].prio);
+        var ent: core::ParamEntry = c.cur_params[pidx];
+        set_client(app, idx, c);
+        set_parameter(b, wl, app, idx, false, pidx, ent);
+    };
+    var[mut] ns: str = "off";
+    if (app.clients[idx].cur_params[pidx].ival != 0) { ns = "on"; } else {};
+    set_status_msg(app, k + ": " + ns, true);
+    return;
+};
+
+// Parse and execute a Vim Ex command string against the active client.
+pro[exp] exec_vim_command(
+    b[bor]: bridge::Bridge, wl[mut, bor]: wayland::WlClient, app[mut, bor]: App, idx: int, raw: str,
+): non = {
+    if (idx < 0 or idx >= .len(app.clients)) { return; } else {};
+    var cmd: core::VimCommand = core::parse_vim_command(raw);
+    if (cmd.kind == core::VCMD_NONE) { return; } else {};
+    if (cmd.kind == core::VCMD_QUIT) { app.want_quit = true; return; } else {};
+    if (cmd.kind == core::VCMD_OPEN) {
+        if (.len(cmd.arg0) == 0) { return; } else {};
+        if (std::strn::starts_with(cmd.arg0, "@")) { var _ok: bol = handle_at_container_input(b, app, idx, cmd.arg0); return; } else {};
+        var target_u: str = resolve_nav_target([bor]app, cmd.arg0);
+        load_uri(b, wl, app, idx, target_u);
+        return;
+    } else {};
+    if (cmd.kind == core::VCMD_RELOAD) { reload_client(b, [bor]app, idx, cmd.bang); return; } else {};
+    if (cmd.kind == core::VCMD_BACK) { navigate_client(b, [bor]app, idx, 0 - 1); return; } else {};
+    if (cmd.kind == core::VCMD_FORWARD) { navigate_client(b, [bor]app, idx, 1); return; } else {};
+    if (cmd.kind == core::VCMD_STOP) { stop_client(b, [bor]app, idx); return; } else {};
+    if (cmd.kind == core::VCMD_YANK) { clipboard_copy(b, wl, app, idx); return; } else {};
+    if (cmd.kind == core::VCMD_NEW_WIN) { spawn_new_window(app, idx, cmd.arg0); return; } else {};
+    if (cmd.kind == core::VCMD_FIND) { find_text(b, app, idx, cmd.arg0); return; } else {};
+    if (cmd.kind == core::VCMD_ZOOM) {
+        if (cmd.arg0 == "in" or cmd.arg0 == "+") { zoom_client(b, app, idx, 1); }
+        else if (cmd.arg0 == "out" or cmd.arg0 == "-") { zoom_client(b, app, idx, 0 - 1); }
+        else if (.len(cmd.arg0) == 0 or cmd.arg0 == "reset" or cmd.arg0 == "0") { zoom_client(b, app, idx, 0); }
+        else {
+            var z: flt = vim_parse_zoom_flt(cmd.arg0);
+            if (z >= 0.2 and z <= 5.0) {
+                var[mut] c: ClientState = get_client([bor]app, idx);
+                bridge::view_set_zoom(b, c.cid, z);
+                var az: flt = bridge::view_get_zoom(b, c.cid);
+                c.cur_params = core::param_set_flt(c.cur_params, core::P_ZOOM_LEVEL, az, c.cur_params[core::P_ZOOM_LEVEL].prio);
+                set_client(app, idx, c);
+                set_status_msg(app, "Zoom: " + std::fmt::int_to_str(zoom_pct_int(az)) + .byte_to_str(37), true);
+            } else {};
+        };
+        return;
+    } else {};
+    if (cmd.kind == core::VCMD_SKIN) {
+        if (.len(cmd.arg0) == 0 or cmd.arg0 == "next") { cycle_ui_theme(app, idx); }
+        else {
+            var[mut] tc: core::ThemeConfig = app.theme_cfg;
+            tc.skin = core::parse_skin_name(cmd.arg0, tc.skin);
+            app.theme_cfg = tc; apply_ui_theme(app);
+            set_status_msg(app, "Skin: " + core::skin_name(tc.skin), true);
+        };
+        return;
+    } else {};
+    if (cmd.kind == core::VCMD_CONTAINER) {
+        if (.len(cmd.arg0) == 0) { open_container_picker(app, idx); return; } else {};
+        var[mut] url: str = resolve_nav_target([bor]app, cmd.arg1);
+        if (.len(url) == 0) { var cur: str = get_client_uri(b, [bor]app, idx); if (cur != "about:blank") { url = cur; } else {}; } else {};
+        var _ok: bol = handoff_open_container(app, cmd.arg0, url);
+        return;
+    } else {};
+    if (cmd.kind == core::VCMD_SET) { vim_apply_set(b, wl, app, idx, cmd.arg0, cmd.arg1); return; } else {};
+    if (cmd.kind == core::VCMD_HELP) { set_status_msg(app, ":q :o :r :b :f :z :c :skin :set :y", true); return; } else {};
+    set_status_msg(app, "Unknown command: :" + cmd.arg0, true);
+    return;
+};
+
+pro[exp] submit_vim_cmd_bar(
+    b[bor]: bridge::Bridge, wl[mut, bor]: wayland::WlClient, app[mut, bor]: App,
+    idx: int, items[bor]: vec[core::SourceItem], row_idx: int, raw_text: str,
+): non = {
+    var[mut] cmd_s: str = raw_text;
+    if (row_idx >= 0 and row_idx < .len(items) and .len(items[row_idx].url) > 0) {
+        var t0: str = std::strn::trim(raw_text);
+        var sel_u: str = items[row_idx].url;
+        if (.len(t0) == 0 or .len(sel_u) >= .len(t0)) { cmd_s = sel_u; } else {};
+    } else {};
+    exec_vim_command(b, wl, app, idx, cmd_s);
+    return;
+};
+
+// Advance modal Vim state for a key press; return true if consumed or dispatched.
+pro[exp] handle_vim_key_event(
+    b[bor]: bridge::Bridge, wl[mut, bor]: wayland::WlClient, app[mut, bor]: App,
+    idx: int, mods: int, keyval: int, text: str,
+): bol = {
+    var tr: core::VimTransition = core::vim_transition([bor]app.vim, normalize_mods(mods), keyval, text);
+    app.vim = tr.state;
+    var sk: int = tr.step.kind;
+    if (sk == core::VIM_STEP_PASS) { return false; } else {};
+    if (sk == core::VIM_STEP_MODE_CHANGED or sk == core::VIM_STEP_CONSUMED) {
+        if (.len(tr.step.status) > 0) { set_status_msg(app, tr.step.status, true); }
+        else { app.dirty_overlay = true; app.dirty_present = true; };
+        return true;
+    } else {};
+    if (sk == core::VIM_STEP_ACTION) {
+        var act: int = tr.step.action;
+        if (act == core::ACT_OMNIBAR_OPEN and tr.step.arg_s == "empty") {
+            open_omnibar(b, app, idx, 0);
+            app.omni_text = ""; app.omni_selected_all = false;
+            refresh_omnibar_results(b, app, app.clients[idx].cid, 0, "");
+        } else if (act == core::ACT_CMD_OPEN) { open_command_bar(app, idx); }
+        else if (act == core::ACT_CONTAINER_PICK) { open_container_picker(app, idx); }
+        else { dispatch_action(b, wl, app, idx, act, tr.step.arg_i, tr.step.arg_s); };
+        return true;
+    } else {};
+    return false;
+};
+
+// Dispatch RPC `vim normal | insert | cmd <line>` commands.
+pro[exp] handle_rpc_vim(
+    b[bor]: bridge::Bridge, wl[mut, bor]: wayland::WlClient, app[mut, bor]: App, sub: str, arg: str,
+): str = {
+    var k: str = std::strn::to_lower(std::strn::trim(sub));
+    if (k == "normal" or k == "insert") {
+        var[mut] vs: core::VimState = app.vim;
+        if (k == "insert") { vs.mode = core::VIM_MODE_INSERT; } else { vs.mode = core::VIM_MODE_NORMAL; };
+        vs.pending = 0; app.vim = vs;
+        app.dirty_overlay = true; app.dirty_present = true;
+        return "ok " + k;
+    } else if (k == "cmd") {
+        var idx: int = active_client_idx([bor]app);
+        if (idx < 0) { return "err no active instance"; } else {};
+        exec_vim_command(b, wl, app, idx, arg);
+        return "ok";
+    } else {};
+    return "err invalid vim subcommand";
+};

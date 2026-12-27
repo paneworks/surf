@@ -66,11 +66,19 @@ pro[exp] handle_wayland_events(
             } else {
                 var aidx: int = active_client_idx([bor]app);
                 if (aidx >= 0) {
-                    var bid: int = match_key_bind([bor]app, ev.mods, ev.keyval);
-                    if (bid >= 0) {
-                        dispatch_key_bind(b, wl, app, aidx, bid);
+                    var vim_ins_esc: bol = app.vim.enabled
+                        and app.vim.mode == core::VIM_MODE_INSERT
+                        and ev.keyval == core::GDK_KEY_Escape
+                        and normalize_mods(ev.mods) == 0;
+                    if (vim_ins_esc) {
+                        var _vh: bol = handle_vim_key_event(b, wl, app, aidx, ev.mods, ev.keyval, ev.text);
                     } else {
-                        bridge::input_key(b, app.clients[aidx].cid, true, ev.time_ms, ev.mods, ev.keycode, ev.keyval);
+                        var bid: int = match_key_bind([bor]app, ev.mods, ev.keyval);
+                        if (bid >= 0) {
+                            dispatch_key_bind(b, wl, app, aidx, bid);
+                        } else if (not handle_vim_key_event(b, wl, app, aidx, ev.mods, ev.keyval, ev.text)) {
+                            bridge::input_key(b, app.clients[aidx].cid, true, ev.time_ms, ev.mods, ev.keycode, ev.keyval);
+                        } else {};
                     };
                 } else {};
             };
@@ -109,14 +117,23 @@ pro[exp] handle_wayland_events(
                 var aidx: int = active_client_idx([bor]app);
                 if (aidx >= 0) {
                     var[mut] stop: bol = false;
-                    if (not ev.pressed) {
+                    if (ev.pressed) {
+                        if (app.vim.enabled and .bit_and(app.clients[aidx].hit_ctx, bridge::HIT_EDITABLE) != 0) {
+                            var[mut] vs: core::VimState = app.vim;
+                            vs.mode = core::VIM_MODE_INSERT;
+                            vs.pending = 0;
+                            app.vim = vs;
+                            app.dirty_overlay = true;
+                            app.dirty_present = true;
+                        } else {};
+                    } else {
                         var c: ClientState = app.clients[aidx];
                         var bid: int = match_button_bind([bor]app, c.hit_ctx, ev.mods, ev.button);
                         if (bid >= 0) {
                             stop = app.buttons[bid].stop_event;
                             dispatch_button_bind(b, app, aidx, bid, c.target_uri, c.media_uri);
                         } else {};
-                    } else {};
+                    };
                     if (not stop) {
                         bridge::input_pointer_button(b, app.clients[aidx].cid, ev.pressed, ev.time_ms, ev.mods, ev.button, ev.x, ev.y);
                     } else {};
@@ -435,6 +452,9 @@ pro[exp] handle_rpc_events(
             } else if (idx >= 0 and req.id == "find") {
                 open_omnibar(b, app, idx, 1);
                 app.rpc.reply(req.client_fd, "ok");
+            } else if (idx >= 0 and req.id == "cmd") {
+                open_command_bar(app, idx);
+                app.rpc.reply(req.client_fd, "ok");
             } else if (idx >= 0) {
                 open_omnibar(b, app, idx, 0);
                 if (.len(req.arg) > 0) {
@@ -455,6 +475,8 @@ pro[exp] handle_rpc_events(
                 apply_ui_theme(app);
             };
             app.rpc.reply(req.client_fd, "ok " + core::skin_name(app.theme_cfg.skin));
+        } else if (req.cmd == "vim") {
+            app.rpc.reply(req.client_fd, handle_rpc_vim(b, wl, app, req.id, req.arg));
         } else {
             app.rpc.reply(req.client_fd, "err unknown command: " + req.cmd);
         };

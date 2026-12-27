@@ -5,6 +5,7 @@ use core: loc = {"../core"};
 use cli: loc = {"../cli"};
 use config: loc = {"../config"};
 use ipc: loc = {"../ipc"};
+use sandbox: loc = {"../sandbox"};
 use bridge: loc = {"../platform"};
 use wayland: loc = {"../wayland"};
 use render: loc = {"../render"};

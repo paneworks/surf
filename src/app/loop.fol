@@ -85,6 +85,9 @@ pro reload_lua_config(
     var[mut] next_default_engine: str = "duckduckgo";
     var[mut] next_zen: bol = true;
     var[mut] next_sources: vec[core::SourceDef] = {};
+    var[mut] next_scfg: core::SandboxConfig = core::default_sandbox_config();
+    var[mut] next_ctns: vec[core::ContainerDef] = default_containers();
+    var[mut] next_vim_en: bol = app.vim.enabled;
     if (lsr.cfg.found) {
         var patched: LuaPatchOut = apply_lua_patch(next_cfg, next_keys, [bor]lsr.cfg);
         next_cfg = patched.cfg;
@@ -94,9 +97,21 @@ pro reload_lua_config(
         next_default_engine = patched.default_engine;
         next_zen = patched.zen_history_enabled;
         next_sources = patched.custom_sources;
+        next_scfg = patched.sandbox_cfg;
+        next_ctns = patched.containers;
+        next_vim_en = patched.vim_mode;
     } else {};
+    if (.len(app.cli_res.sandbox_engine) > 0) { next_scfg.engine = app.cli_res.sandbox_engine; } else {};
     next_cfg = apply_cli_overrides(next_cfg, [bor]app.cli_res);
     next_cfg = setup_filesystem(next_cfg, app.home_dir);
+    var ac_idx: int = core::find_container_idx([bor]next_ctns, app.active_container.name);
+    if (ac_idx >= 0) { app.active_container = next_ctns[ac_idx]; } else {};
+    var cm: ContainerMergeOut = apply_container_overrides(
+        next_cfg, next_theme, [bor]app.active_container, app.home_dir, app.in_container, app.history_path, next_zen,
+    );
+    next_cfg = cm.cfg;
+    next_theme = cm.theme;
+    next_zen = cm.zen_history;
 
     if (app.dbus.fd_handle() >= 0) {
         var cs: int = app.dbus.color_scheme_val();
@@ -116,7 +131,13 @@ pro reload_lua_config(
     app.engines = next_engines;
     app.default_engine = next_default_engine;
     app.zen_history_enabled = next_zen;
+    app.history_path = cm.history_path;
     app.custom_sources = next_sources;
+    app.sandbox_cfg = next_scfg;
+    app.containers = next_ctns;
+    var[mut] next_vim: core::VimState = app.vim;
+    next_vim.enabled = next_vim_en;
+    app.vim = next_vim;
     app.lua_session = [mov]lsr.session;
     apply_ui_theme(app);
 
@@ -137,8 +158,10 @@ pro reload_lua_config(
 
 // Initialize Wayland, compositor, pluggable engine, and run the main browser event loop.
 pro[exp] run_browser(cli_res: cli::CliResult): int = {
+    if (cli_res.broker_mode) { return run_broker_daemon(cli_res); } else {};
     var nl: str = .byte_to_str(10);
     var home_dir: str = core::current_home_dir();
+    var pid: int = read_self_pid();
 
     var[mut] cfg_path: str = cli_res.cfg_path;
     if (.len(cfg_path) == 0 and not cli_res.clean) {
@@ -153,6 +176,9 @@ pro[exp] run_browser(cli_res: cli::CliResult): int = {
     var[mut] default_engine: str = "duckduckgo";
     var[mut] zen_history_enabled: bol = true;
     var[mut] custom_sources: vec[core::SourceDef] = {};
+    var[mut] sandbox_cfg: core::SandboxConfig = core::default_sandbox_config();
+    var[mut] containers: vec[core::ContainerDef] = default_containers();
+    var[mut] vim_enabled: bol = true;
     var[mut] lua_sess: config::LuaSession = config::empty_lua_session();
 
     if (not cli_res.clean and .len(cfg_path) > 0) {
@@ -167,24 +193,66 @@ pro[exp] run_browser(cli_res: cli::CliResult): int = {
             default_engine = patched.default_engine;
             zen_history_enabled = patched.zen_history_enabled;
             custom_sources = patched.custom_sources;
+            sandbox_cfg = patched.sandbox_cfg;
+            containers = patched.containers;
+            vim_enabled = patched.vim_mode;
             lua_sess = [mov]lsr.session;
+        } else {};
+    } else {};
+    if (.len(cli_res.sandbox_engine) > 0) { sandbox_cfg.engine = cli_res.sandbox_engine; } else {};
+
+    var[mut] in_ctn_name: str = cli_res.in_container;
+    if (.len(in_ctn_name) == 0) { in_ctn_name = std::os::env("SURF_IN_CONTAINER"); } else {};
+    var in_container: bol = .len(in_ctn_name) > 0;
+    var active_ctn: core::ContainerDef = resolve_startup_container(
+        [bor]containers, [mut, bor]lua_sess, [bor]cli_res, in_ctn_name, pid,
+    );
+    if (.len(active_ctn.name) == 0) {
+        std::io::write_err("surf: invalid container name: " + cli_res.container_name + nl);
+        return 2;
+    } else {};
+    if (active_ctn.name == "!block") { return 0; } else {};
+
+    if (not in_container) {
+        var[mut] eff_iso: int = sandbox_cfg.default_isolation;
+        if (active_ctn.has_isolation) { eff_iso = active_ctn.isolation; } else {};
+        if (eff_iso == core::ISO_FULL and sandbox_cfg.engine != "none" and not cli_res.clean) {
+            var[mut] target_u: str = "";
+            if (cli_res.has_uri) { target_u = cli_res.uri; } else {};
+            var cpid: int = spawn_jailed_container([bor]sandbox_cfg, [bor]active_ctn, [bor]cli_res, cfg_path, home_dir, target_u);
+            if (cpid < 0) { return 1; } else {};
+            wait_pid_exit(cpid);
+            return 0;
         } else {};
     } else {};
 
     base_cfg = apply_cli_overrides(base_cfg, [bor]cli_res);
     base_cfg = setup_filesystem(base_cfg, home_dir);
 
-    var[mut] history_path: str = "";
+    var[mut] default_hist: str = "";
     if (.len(home_dir) > 0) {
-        history_path = std::path::join(std::path::join(home_dir, ".surf"), "history.tsv");
+        default_hist = std::path::join(std::path::join(home_dir, ".surf"), "history.tsv");
     } else {};
-    var surf_history: vec[core::SourceItem] = core::load_surf_history(history_path, 500);
+    var cmerge: ContainerMergeOut = apply_container_overrides(
+        base_cfg, theme_cfg, [bor]active_ctn, home_dir, in_container, default_hist, zen_history_enabled,
+    );
+    base_cfg = cmerge.cfg;
+    theme_cfg = cmerge.theme;
+    var history_path: str = cmerge.history_path;
+    zen_history_enabled = cmerge.zen_history;
+    if (in_container or active_ctn.name != "default") {
+        ensure_container_dirs(home_dir, [bor]active_ctn, in_container);
+    } else {};
+    var[mut] surf_history: vec[core::SourceItem] = {};
+    if (.len(history_path) > 0) { surf_history = core::load_surf_history(history_path, 500); } else {};
 
     // Install signalfd before opening Wayland/GL/engine worker threads.
     var sig_fd: int = std::unix::signalfd_open({ std::os::SIGHUP, SIG_CHLD, std::os::SIGINT, std::os::SIGTERM });
     if (sig_fd >= 0) { var _snb: int = std::unix::set_nonblock(sig_fd, true); } else {};
 
-    var[mut] wl: wayland::WlClient = wayland::wl_open("surf", "surf", base_cfg.winsize_w, base_cfg.winsize_h);
+    var[mut] app_id: str = "surf";
+    if (in_container or active_ctn.name != "default") { app_id = "surf." + active_ctn.name; } else {};
+    var[mut] wl: wayland::WlClient = wayland::wl_open(app_id, app_id, base_cfg.winsize_w, base_cfg.winsize_h);
     if (wl.sock < 0 or wl.closed) {
         if (sig_fd >= 0) { var _csf: int = std::unix::close(sig_fd); } else {};
         std::io::write_err("surf: failed to connect to Wayland display" + nl);
@@ -202,7 +270,6 @@ pro[exp] run_browser(cli_res: cli::CliResult): int = {
         return 1;
     } else {};
 
-    var pid: int = read_self_pid();
     var[mut] db: ipc::DbusClient = ipc::dbus_open();
     var[mut] prefer_light: bol = false;
     if (db.fd_handle() >= 0) {
@@ -218,7 +285,8 @@ pro[exp] run_browser(cli_res: cli::CliResult): int = {
         } else {};
     } else {};
 
-    var rpc: ipc::RpcServer = ipc::rpc_open(pid);
+    var rpc: ipc::RpcServer = ipc::rpc_open_at(ipc::container_rpc_sock_path(active_ctn.name, pid));
+    if (in_container) { apply_in_container_hardening([bor]sandbox_cfg, [bor]active_ctn, home_dir); } else {};
     var[mut] ino_fd: int = 0 - 1;
     if (not cli_res.clean and .len(cfg_path) > 0) {
         ino_fd = config::open_config_watcher(cfg_path);
@@ -272,6 +340,11 @@ pro[exp] run_browser(cli_res: cli::CliResult): int = {
         status_visible = false,
         pointer_x = 0.0,
         pointer_y = 0.0,
+        sandbox_cfg = sandbox_cfg,
+        containers = containers,
+        active_container = active_ctn,
+        in_container = in_container,
+        vim = core::default_vim_state(vim_enabled),
     };
 
     rebind_presenter_buffers([mut, bor]wl, [mut, bor]comp, [mut, bor]app);
@@ -293,6 +366,15 @@ pro[exp] run_browser(cli_res: cli::CliResult): int = {
     var inst0: str = generate_instance_id([mut, bor]app, true);
     var c0: ClientState = new_client_state(cid0, inst0, app.cfg.params);
     var idx0: int = push_client([mut, bor]app, c0);
+    if (app.active_container.proxy.mode != core::PROXY_DEFAULT) {
+        bridge::set_proxy(
+            [bor]b, cid0, app.active_container.proxy.mode,
+            app.active_container.proxy.default_uri,
+            core::proxy_ignore_csv([bor]app.active_container.proxy),
+            core::proxy_scheme_csv([bor]app.active_container.proxy),
+        );
+    } else {};
+    bridge::set_itp([bor]b, cid0, true);
     apply_all_initial_settings([bor]b, [mut, bor]app, idx0);
     show_client_view([bor]b, [mut, bor]wl, [mut, bor]app, idx0);
 

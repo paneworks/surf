@@ -1,0 +1,287 @@
+// Jailed container launcher, broker handoff client, and host broker daemon loop.
+
+pro ctn_self_exe(): str = {
+    var exe: str = std::fs::resolve("/proc/self/exe");
+    if (.len(exe) == 0 or exe == "/proc/self/exe") { return "surf"; } else {};
+    return exe;
+};
+
+pro ctn_host_wayland_sock(): str = {
+    var rdir: str = std::os::env("XDG_RUNTIME_DIR");
+    var disp: str = std::os::env("WAYLAND_DISPLAY");
+    if (.len(disp) > 0) {
+        if (std::strn::byte_at(disp, 0) == 47) { return disp; } else {};
+        if (.len(rdir) > 0) { return std::path::join(rdir, disp); } else {};
+        return "";
+    } else {};
+    if (.len(rdir) == 0) { return ""; } else {};
+    var cands: vec[str] = { "wayland-0", "wayland-1", "wayland-2", "wayland-3" };
+    var[mut] i: int = 0;
+    loop (i < .len(cands)) {
+        var p: str = std::path::join(rdir, cands[i]);
+        if (.file_exists(p)) { return p; } else {};
+        i = i + 1;
+    };
+    return "";
+};
+
+fun ctn_join_nl(items[bor]: vec[str]): str = {
+    var nl: str = .byte_to_str(10);
+    var[mut] out: str = "";
+    var[mut] i: int = 0;
+    loop (i < .len(items)) {
+        if (i > 0) { out = out + nl; } else {};
+        out = out + items[i];
+        i = i + 1;
+    };
+    return out;
+};
+
+// Ensure the host broker daemon is running and responding to ping on broker.sock.
+pro[exp] ensure_broker_running(cfg_path: str, clean: bol): str = {
+    var bsock: str = ipc::broker_default_sock_path();
+    if (ipc::broker_send_req(bsock, "ping") == "ok pong") { return bsock; } else {};
+    var[mut] argv: vec[str] = { "--broker" };
+    if (clean) {
+        argv.push("--clean");
+    } else if (.len(cfg_path) > 0) {
+        argv.push("--config");
+        argv.push(cfg_path);
+    } else {};
+    var _h: int = std::os::spawn(ctn_self_exe(), argv);
+    var[mut] i: int = 0;
+    loop (i < 15) {
+        var ef0: vec[int] = {};
+        var ef1: vec[int] = {};
+        var _p: vec[int] = std::unix::poll(ef0, ef1, 20);
+        if (ipc::broker_send_req(bsock, "ping") == "ok pong") { return bsock; } else {};
+        i = i + 1;
+    };
+    return bsock;
+};
+
+// Spawn a container process through the configured pluggable sandbox engine (fail-closed).
+pro[exp] spawn_jailed_container(
+    scfg[bor]: core::SandboxConfig,
+    cdef[bor]: core::ContainerDef,
+    cli_res[bor]: cli::CliResult,
+    cfg_path: str,
+    home_dir: str,
+    target_uri: str,
+): int = {
+    var nl: str = .byte_to_str(10);
+    var[mut] eff_iso: int = scfg.default_isolation;
+    if (cdef.has_isolation) { eff_iso = cdef.isolation; } else {};
+    var exe: str = ctn_self_exe();
+    var direct_fs: bol = (eff_iso == core::ISO_NONE) or (scfg.engine == "none") or (scfg.engine == "landlock");
+
+    var[mut] child_argv: vec[str] = { exe, "--in-container", cdef.name };
+    if (cdef.ephemeral) { child_argv.push("--ephemeral"); } else {};
+    if (cli_res.clean) { child_argv.push("--clean"); } else {};
+    if (cli_res.noplugin) { child_argv.push("--noplugin"); } else {};
+    if (.len(cli_res.engine_name) > 0) { child_argv.push("--engine"); child_argv.push(cli_res.engine_name); } else {};
+    if (not cli_res.clean and .len(cfg_path) > 0 and .file_exists(cfg_path)) {
+        child_argv.push("--config");
+        if (direct_fs) { child_argv.push(cfg_path); } else { child_argv.push("/home/surf/.config/surf/init.lua"); };
+    } else {};
+    if (.len(target_uri) > 0) { child_argv.push("--"); child_argv.push(target_uri); } else {};
+
+    if (eff_iso == core::ISO_NONE or scfg.engine == "none") {
+        var[mut] sargs: vec[str] = {};
+        var[mut] ai: int = 1;
+        loop (ai < .len(child_argv)) { sargs.push(child_argv[ai]); ai = ai + 1; };
+        return std::os::spawn(exe, sargs);
+    } else {};
+
+    ensure_container_dirs(home_dir, cdef, false);
+    var rpc_dir: str = ipc::surf_runtime_dir();
+    var _rd: bol = core::mkdir_p(rpc_dir, 448);
+    var[mut] bsock: str = ipc::broker_default_sock_path();
+    if (not cli_res.broker_mode) {
+        bsock = ensure_broker_running(cfg_path, cli_res.clean);
+    } else {};
+    var wsock: str = ctn_host_wayland_sock();
+
+    var[mut] spec: sandbox::SandboxSpec = sandbox::build_sandbox_spec(
+        scfg, cdef, home_dir, wsock, bsock, rpc_dir, child_argv,
+    );
+    if (not cli_res.clean and .len(cfg_path) > 0 and .file_exists(cfg_path)) {
+        var[mut] rbs: vec[sandbox::BindMount] = spec.ro_binds;
+        rbs.push({ src = cfg_path, dst = "/home/surf/.config/surf/init.lua", writable = false, optional = false });
+        spec.ro_binds = rbs;
+    } else {};
+
+    var[mut] sc_fd: int = 0 - 1;
+    if (spec.engine == "bwrap" and spec.seccomp_profile != core::SECCOMP_OFF) {
+        if (bridge::ensure_sandbox()) {
+            var sc_res: bridge::SandboxCallResult = bridge::sandbox_seccomp_make_fd(spec.seccomp_profile);
+            if (sc_res.ok) { sc_fd = sc_res.pid_or_fd; }
+            else { std::io::write_err("surf: seccomp setup failed: " + sc_res.err + nl); return 0 - 1; };
+        } else {};
+    } else {};
+
+    var bwrap_bin: str = sandbox::resolve_exe_in_path("bwrap");
+    var pasta_bin: str = sandbox::resolve_exe_in_path("pasta");
+    var plan: sandbox::SandboxLaunchPlan = sandbox::plan_launch([bor]spec, bwrap_bin, pasta_bin, sc_fd);
+    if (not plan.ok) {
+        std::io::write_err("surf: sandbox error: " + plan.err + nl);
+        return 0 - 1;
+    } else {};
+
+    if (plan.mode == sandbox::LAUNCH_EXEC) {
+        var r: bridge::SandboxCallResult = bridge::sandbox_spawn_with_fd(plan.binary, ctn_join_nl([bor]plan.argv), "", sc_fd);
+        if (not r.ok) { std::io::write_err("surf: sandbox spawn failed: " + r.err + nl); return 0 - 1; } else {};
+        return r.pid_or_fd;
+    } else if (plan.mode == sandbox::LAUNCH_LANDLOCK) {
+        var env_nl: str = "SURF_LANDLOCK_ONLY=1" + nl + "SURF_IN_CONTAINER=" + cdef.name + nl + "SURF_BROKER_SOCK=" + bsock;
+        var r: bridge::SandboxCallResult = bridge::sandbox_spawn_with_fd(plan.binary, ctn_join_nl([bor]plan.argv), env_nl, 0 - 1);
+        if (not r.ok) { std::io::write_err("surf: landlock spawn failed: " + r.err + nl); return 0 - 1; } else {};
+        return r.pid_or_fd;
+    } else if (plan.mode == sandbox::LAUNCH_PLUGIN) {
+        var r: bridge::SandboxCallResult = bridge::sandbox_plugin_spawn(plan.plugin_name, plan.spec_json);
+        if (not r.ok) { std::io::write_err("surf: sandbox plugin failed: " + r.err + nl); return 0 - 1; } else {};
+        return r.pid_or_fd;
+    } else if (plan.mode == sandbox::LAUNCH_CMD) {
+        var r: bridge::SandboxCallResult = bridge::sandbox_run_cmd_spec(plan.cmd_path, plan.spec_json);
+        if (not r.ok) { std::io::write_err("surf: sandbox cmd failed: " + r.err + nl); return 0 - 1; } else {};
+        return r.pid_or_fd;
+    } else {};
+
+    var[mut] tail: vec[str] = {};
+    var[mut] ti: int = 1;
+    loop (ti < .len(plan.argv)) { tail.push(plan.argv[ti]); ti = ti + 1; };
+    return std::os::spawn(plan.binary, tail);
+};
+
+// Request host broker (or local host spawn fallback) to open a URL in a target container.
+pro[exp] handoff_open_container(app[mut, bor]: App, target_name: str, url: str): bol = {
+    if (not core::valid_container_name(target_name)) {
+        if (app.theme_cfg.show_status_pill) { set_status_msg(app, "Invalid container: " + target_name, true); } else {};
+        return false;
+    } else {};
+    var bsock: str = ipc::broker_client_sock_path();
+    var[mut] req: str = "open " + target_name;
+    if (.len(url) > 0) { req = req + " " + url; } else {};
+    var rep: str = ipc::broker_send_req(bsock, req);
+    if (std::strn::starts_with(rep, "ok")) {
+        if (app.theme_cfg.show_status_pill) { set_status_msg(app, "Opened in @" + target_name, true); } else {};
+        return true;
+    } else {};
+    if (not app.in_container) {
+        var idx: int = core::find_container_idx([bor]app.containers, target_name);
+        var[mut] cdef: core::ContainerDef = core::default_container_def(target_name);
+        if (idx >= 0) { cdef = app.containers[idx]; } else {};
+        var pid: int = spawn_jailed_container([bor]app.sandbox_cfg, [bor]cdef, [bor]app.cli_res, app.cfg_path, app.home_dir, url);
+        if (pid >= 0) {
+            if (app.theme_cfg.show_status_pill) { set_status_msg(app, "Opened in @" + target_name, true); } else {};
+            return true;
+        } else {};
+    } else {};
+    if (app.theme_cfg.show_status_pill) { set_status_msg(app, "Failed to open @" + target_name, true); } else {};
+    return false;
+};
+
+pro broker_dispatch_open(
+    scfg[bor]: core::SandboxConfig,
+    containers[bor]: vec[core::ContainerDef],
+    cli_res[bor]: cli::CliResult,
+    cfg_path: str,
+    home_dir: str,
+    name: str,
+    url: str,
+): str = {
+    if (not core::valid_container_name(name)) { return "err invalid container name"; } else {};
+    var live: str = ipc::find_container_rpc_sock(name);
+    if (.len(live) > 0) {
+        if (.len(url) == 0) { return "ok reused " + name; } else {};
+        var r: str = ipc::rpc_send_line(live, "go active " + url);
+        if (std::strn::starts_with(r, "ok")) { return "ok reused " + name; } else {};
+    } else {};
+    var idx: int = core::find_container_idx(containers, name);
+    var[mut] cdef: core::ContainerDef = core::default_container_def(name);
+    if (idx >= 0) { cdef = containers[idx]; } else {};
+    var pid: int = spawn_jailed_container(scfg, [bor]cdef, cli_res, cfg_path, home_dir, url);
+    if (pid >= 0) { return "ok spawned " + name; } else {};
+    return "err spawn failed";
+};
+
+// Host broker daemon loop serving ping, list, open, and route over broker.sock.
+pro[exp] run_broker_daemon(cli_res: cli::CliResult): int = {
+    var home_dir: str = core::current_home_dir();
+    var[mut] cfg_path: str = cli_res.cfg_path;
+    if (.len(cfg_path) == 0 and not cli_res.clean) { cfg_path = config::default_config_path(); } else {};
+    var[mut] scfg: core::SandboxConfig = core::default_sandbox_config();
+    var[mut] containers: vec[core::ContainerDef] = default_containers();
+    var[mut] lua_sess: config::LuaSession = config::empty_lua_session();
+    if (not cli_res.clean and .len(cfg_path) > 0) {
+        var lsr: config::LuaSessionResult = config::load_lua_session(cfg_path);
+        if (lsr.cfg.ok and lsr.cfg.found) {
+            scfg = convert_lua_sandbox([bor]lsr.cfg.sandbox);
+            containers = ensure_default_container(convert_lua_containers([bor]lsr.cfg.containers));
+            lua_sess = [mov]lsr.session;
+        } else {};
+    } else {};
+    if (.len(cli_res.sandbox_engine) > 0) { scfg.engine = cli_res.sandbox_engine; } else {};
+
+    var[mut] broker: ipc::BrokerServer = ipc::broker_open_default();
+    if (not broker.is_open()) { return 1; } else {};
+    var sig_fd: int = std::unix::signalfd_open({ std::os::SIGINT, std::os::SIGTERM, SIG_CHLD });
+    if (sig_fd >= 0) { var _nb: int = std::unix::set_nonblock(sig_fd, true); } else {};
+
+    var sp: str = .byte_to_str(32);
+    var[mut] running: bol = true;
+    loop (running) {
+        var bfds: vec[int] = broker.collect_fds();
+        var[mut] pfds: vec[int] = {};
+        var[mut] pevs: vec[int] = {};
+        var[mut] fi: int = 0;
+        loop (fi < .len(bfds)) { pfds.push(bfds[fi]); pevs.push(std::unix::POLL_IN); fi = fi + 1; };
+        if (sig_fd >= 0) { pfds.push(sig_fd); pevs.push(std::unix::POLL_IN); } else {};
+        var _pr: vec[int] = std::unix::poll(pfds, pevs, 250);
+
+        if (sig_fd >= 0) {
+            var[mut] sn: int = 0;
+            loop (sn < 8) {
+                var sinfo: vec[int] = std::unix::signalfd_read(sig_fd);
+                if (.len(sinfo) == 0) { break; } else {};
+                if (sinfo[0] == std::os::SIGINT or sinfo[0] == std::os::SIGTERM) { running = false; } else {};
+                sn = sn + 1;
+            };
+        } else {};
+
+        var reqs: vec[ipc::RpcRequest] = broker.poll_requests();
+        var[mut] ri: int = 0;
+        loop (ri < .len(reqs)) {
+            var req: ipc::RpcRequest = reqs[ri];
+            if (not ipc::broker_verb_allowed(req.cmd)) {
+                broker.reply(req.client_fd, "err verb not allowed");
+            } else if (req.cmd == "ping") {
+                broker.reply(req.client_fd, "ok pong");
+            } else if (req.cmd == "list") {
+                var active: vec[str] = ipc::list_active_containers();
+                var[mut] out: str = "ok";
+                var[mut] ai: int = 0;
+                loop (ai < .len(active)) { out = out + sp + active[ai]; ai = ai + 1; };
+                broker.reply(req.client_fd, out);
+            } else if (req.cmd == "open") {
+                broker.reply(req.client_fd, broker_dispatch_open([bor]scfg, [bor]containers, [bor]cli_res, cfg_path, home_dir, req.id, req.arg));
+            } else if (req.cmd == "route") {
+                var rt: vec[str] = resolve_route_target([bor]containers, [mut, bor]lua_sess, req.id, req.arg, true);
+                if (.len(rt) >= 2 and rt[0] == "block") {
+                    broker.reply(req.client_fd, "ok block");
+                } else if (.len(rt) >= 2 and rt[0] == "route") {
+                    var rep: str = broker_dispatch_open([bor]scfg, [bor]containers, [bor]cli_res, cfg_path, home_dir, rt[1], req.arg);
+                    if (std::strn::starts_with(rep, "ok")) { broker.reply(req.client_fd, "ok routed " + rt[1]); }
+                    else { broker.reply(req.client_fd, rep); };
+                } else {
+                    broker.reply(req.client_fd, "ok stay");
+                };
+            } else {};
+            ri = ri + 1;
+        };
+    };
+
+    broker.close();
+    if (sig_fd >= 0) { var _cs: int = std::unix::close(sig_fd); } else {};
+    return 0;
+};

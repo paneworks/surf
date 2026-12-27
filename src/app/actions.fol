@@ -365,6 +365,65 @@ pro[exp] spawn_new_window(app[mut, bor]: App, idx: int, target_uri: str): non = 
     return;
 };
 
+// Dispatch a browser action by code and integer/string arguments.
+pro[exp] dispatch_action(
+    b[bor]: bridge::Bridge,
+    wl[mut, bor]: wayland::WlClient,
+    app[mut, bor]: App,
+    idx: int,
+    act: int,
+    arg_i: int,
+    arg_s: str,
+): non = {
+    if (idx < 0 or idx >= .len(app.clients)) { return; } else {};
+    if (act == core::ACT_PROMPT_GO) {
+        var[mut] lbl: str = arg_s;
+        if (.len(lbl) == 0) { lbl = "Go:"; } else {};
+        start_prompt_for(b, app, idx, core::PROMPT_KIND_GO, lbl);
+        return;
+    } else {};
+    if (act == core::ACT_PROMPT_FIND) {
+        var[mut] lbl: str = arg_s;
+        if (.len(lbl) == 0) { lbl = "Find:"; } else {};
+        start_prompt_for(b, app, idx, core::PROMPT_KIND_FIND, lbl);
+        return;
+    } else {};
+    if (act == core::ACT_STOP) { stop_client(b, [bor]app, idx); return; } else {};
+    if (act == core::ACT_RELOAD) { reload_client(b, [bor]app, idx, arg_i != 0); return; } else {};
+    if (act == core::ACT_NAVIGATE) { navigate_client(b, [bor]app, idx, arg_i); return; } else {};
+    if (act == core::ACT_SCROLL_V) { scroll_v(b, [bor]app, idx, arg_i); return; } else {};
+    if (act == core::ACT_SCROLL_H) { scroll_h(b, [bor]app, idx, arg_i); return; } else {};
+    if (act == core::ACT_ZOOM) { zoom_client(b, app, idx, arg_i); return; } else {};
+    if (act == core::ACT_CLIPBOARD) {
+        if (arg_i != 0) { clipboard_paste(b, wl, app, idx); } else { clipboard_copy(b, wl, app, idx); };
+        return;
+    } else {};
+    if (act == core::ACT_FIND_STEP) { find_step(b, [bor]app, idx, arg_i); return; } else {};
+    if (act == core::ACT_PRINT) { print_page(b, [bor]app, idx); return; } else {};
+    if (act == core::ACT_SHOW_CERT) { show_cert(b, wl, app, idx); return; } else {};
+    if (act == core::ACT_TOGGLE_COOKIE) { toggle_cookie_policy(b, wl, app, idx); return; } else {};
+    if (act == core::ACT_TOGGLE_FULLSCREEN) { toggle_fullscreen(wl, app, idx); return; } else {};
+    if (act == core::ACT_TOGGLE_INSPECTOR) { toggle_inspector(b, app, idx); return; } else {};
+    if (act == core::ACT_TOGGLE_PARAM) { toggle_param(b, wl, app, idx, arg_i); return; } else {};
+    if (act == core::ACT_SHOW_XID) { show_instance_id([bor]app, idx); return; } else {};
+    if (act == core::ACT_SPAWN) { spawn_shell_cmd(app, arg_s); return; } else {};
+    if (act == core::ACT_OMNIBAR_OPEN) { open_omnibar(b, app, idx, 0); return; } else {};
+    if (act == core::ACT_FINDBAR_OPEN) { open_omnibar(b, app, idx, 1); return; } else {};
+    if (act == core::ACT_CMD_OPEN) { open_command_bar(app, idx); return; } else {};
+    if (act == core::ACT_CONTAINER_PICK) { open_container_picker(app, idx); return; } else {};
+    if (act == core::ACT_CYCLE_UI_THEME) { cycle_ui_theme(app, idx); return; } else {};
+    if (act == core::ACT_SCROLL_TOP) { scroll_edge(b, [bor]app, idx, false); return; } else {};
+    if (act == core::ACT_SCROLL_BOTTOM) { scroll_edge(b, [bor]app, idx, true); return; } else {};
+    if (act == core::ACT_NEW_WINDOW) {
+        var[mut] u: str = "";
+        if (arg_i != 0) { u = get_client_uri(b, [bor]app, idx); } else {};
+        spawn_new_window(app, idx, u);
+        return;
+    } else {};
+    if (act == core::ACT_CLOSE_WINDOW) { app.want_quit = true; return; } else {};
+    return;
+};
+
 // Dispatch a matched declarative keybinding by index.
 pro[exp] dispatch_key_bind(
     b[bor]: bridge::Bridge,
@@ -375,50 +434,7 @@ pro[exp] dispatch_key_bind(
 ): non = {
     if (bind_id < 0 or bind_id >= .len(app.keys) or idx < 0 or idx >= .len(app.clients)) { return; } else {};
     var kb: core::KeyBind = app.keys[bind_id];
-    var act: int = kb.action;
-    if (act == core::ACT_PROMPT_GO) {
-        var[mut] lbl: str = kb.arg_s;
-        if (.len(lbl) == 0) { lbl = "Go:"; } else {};
-        start_prompt_for(b, app, idx, core::PROMPT_KIND_GO, lbl);
-        return;
-    } else {};
-    if (act == core::ACT_PROMPT_FIND) {
-        var[mut] lbl: str = kb.arg_s;
-        if (.len(lbl) == 0) { lbl = "Find:"; } else {};
-        start_prompt_for(b, app, idx, core::PROMPT_KIND_FIND, lbl);
-        return;
-    } else {};
-    if (act == core::ACT_STOP) { stop_client(b, [bor]app, idx); return; } else {};
-    if (act == core::ACT_RELOAD) { reload_client(b, [bor]app, idx, kb.arg_i != 0); return; } else {};
-    if (act == core::ACT_NAVIGATE) { navigate_client(b, [bor]app, idx, kb.arg_i); return; } else {};
-    if (act == core::ACT_SCROLL_V) { scroll_v(b, [bor]app, idx, kb.arg_i); return; } else {};
-    if (act == core::ACT_SCROLL_H) { scroll_h(b, [bor]app, idx, kb.arg_i); return; } else {};
-    if (act == core::ACT_ZOOM) { zoom_client(b, app, idx, kb.arg_i); return; } else {};
-    if (act == core::ACT_CLIPBOARD) {
-        if (kb.arg_i != 0) { clipboard_paste(b, wl, app, idx); } else { clipboard_copy(b, wl, app, idx); };
-        return;
-    } else {};
-    if (act == core::ACT_FIND_STEP) { find_step(b, [bor]app, idx, kb.arg_i); return; } else {};
-    if (act == core::ACT_PRINT) { print_page(b, [bor]app, idx); return; } else {};
-    if (act == core::ACT_SHOW_CERT) { show_cert(b, wl, app, idx); return; } else {};
-    if (act == core::ACT_TOGGLE_COOKIE) { toggle_cookie_policy(b, wl, app, idx); return; } else {};
-    if (act == core::ACT_TOGGLE_FULLSCREEN) { toggle_fullscreen(wl, app, idx); return; } else {};
-    if (act == core::ACT_TOGGLE_INSPECTOR) { toggle_inspector(b, app, idx); return; } else {};
-    if (act == core::ACT_TOGGLE_PARAM) { toggle_param(b, wl, app, idx, kb.arg_i); return; } else {};
-    if (act == core::ACT_SHOW_XID) { show_instance_id([bor]app, idx); return; } else {};
-    if (act == core::ACT_SPAWN) { spawn_shell_cmd(app, kb.arg_s); return; } else {};
-    if (act == core::ACT_OMNIBAR_OPEN) { open_omnibar(b, app, idx, 0); return; } else {};
-    if (act == core::ACT_FINDBAR_OPEN) { open_omnibar(b, app, idx, 1); return; } else {};
-    if (act == core::ACT_CYCLE_UI_THEME) { cycle_ui_theme(app, idx); return; } else {};
-    if (act == core::ACT_SCROLL_TOP) { scroll_edge(b, [bor]app, idx, false); return; } else {};
-    if (act == core::ACT_SCROLL_BOTTOM) { scroll_edge(b, [bor]app, idx, true); return; } else {};
-    if (act == core::ACT_NEW_WINDOW) {
-        var[mut] u: str = "";
-        if (kb.arg_i != 0) { u = get_client_uri(b, [bor]app, idx); } else {};
-        spawn_new_window(app, idx, u);
-        return;
-    } else {};
-    if (act == core::ACT_CLOSE_WINDOW) { app.want_quit = true; return; } else {};
+    dispatch_action(b, wl, app, idx, kb.action, kb.arg_i, kb.arg_s);
     return;
 };
 

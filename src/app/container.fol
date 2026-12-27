@@ -1,0 +1,330 @@
+// Container config conversion, overrides, routing, directory setup, and inner hardening.
+
+typ[exp] ContainerMergeOut: rec = {
+    cfg: core::Config,
+    theme: core::ThemeConfig,
+    history_path: str,
+    zen_history: bol,
+};
+
+// Convert LuaSandboxPatch into core::SandboxConfig with global defaults.
+fun[exp] convert_lua_sandbox(p[bor]: config::LuaSandboxPatch): core::SandboxConfig = {
+    var[mut] out: core::SandboxConfig = core::default_sandbox_config();
+    if (p.has_engine and .len(p.engine) > 0) { out.engine = p.engine; } else {};
+    if (p.has_default_isolation) { out.default_isolation = core::parse_isolation_mode(p.default_isolation, out.default_isolation); } else {};
+    if (p.has_seccomp) { out.seccomp = core::parse_seccomp_profile(p.seccomp, out.seccomp); } else {};
+    if (p.has_landlock) { out.landlock = p.landlock; } else {};
+    if (p.has_gpu) { out.gpu = p.gpu; } else {};
+    if (p.has_audio) { out.audio = p.audio; } else {};
+    if (p.has_dbus) { out.dbus = core::parse_dbus_mode(p.dbus, out.dbus); } else {};
+    if (.len(p.ro_binds) > 0) { out.ro_binds = p.ro_binds; } else {};
+    if (.len(p.rw_binds) > 0) { out.rw_binds = p.rw_binds; } else {};
+    if (p.max_mem_mb > 0) { out.max_mem_mb = p.max_mem_mb; } else {};
+    if (p.max_pids > 0) { out.max_pids = p.max_pids; } else {};
+    return out;
+};
+
+fun convert_lua_proxy(p[bor]: config::LuaProxyPatch): core::ProxyConfig = {
+    var[mut] out: core::ProxyConfig = core::empty_proxy_config();
+    if (not p.has_proxy) { return out; } else {};
+    var m: str = std::strn::to_lower(std::strn::trim(p.mode));
+    if (m == "none" or m == "direct") { out.mode = core::PROXY_NONE; }
+    else if (m == "custom") { out.mode = core::PROXY_CUSTOM; }
+    else { out.mode = core::PROXY_DEFAULT; };
+    out.default_uri = p.default_uri;
+    out.http_uri = p.http_uri;
+    out.https_uri = p.https_uri;
+    out.bypass = p.bypass;
+    return out;
+};
+
+fun convert_lua_ctn_sandbox(p[bor]: config::LuaContainerSandboxPatch): core::SandboxOverrides = {
+    var[mut] ov: core::SandboxOverrides = core::empty_sandbox_overrides();
+    ov.has_gpu = p.has_gpu; ov.gpu = p.gpu;
+    ov.has_audio = p.has_audio; ov.audio = p.audio;
+    ov.has_dbus = p.has_dbus;
+    if (p.has_dbus) { ov.dbus = core::parse_dbus_mode(p.dbus, core::DBUS_NONE); } else {};
+    ov.has_seccomp = p.has_seccomp;
+    if (p.has_seccomp) { ov.seccomp = core::parse_seccomp_profile(p.seccomp, core::SECCOMP_BROWSER); } else {};
+    ov.has_landlock = p.has_landlock; ov.landlock = p.landlock;
+    ov.has_allow_handoff = p.has_allow_handoff; ov.allow_handoff = p.allow_handoff;
+    ov.downloads = p.downloads;
+    ov.ro_binds = p.ro_binds; ov.rw_binds = p.rw_binds;
+    ov.max_mem_mb = p.max_mem_mb; ov.max_pids = p.max_pids;
+    return ov;
+};
+
+// Convert LuaContainerPatch entries into core::ContainerDef records.
+fun[exp] convert_lua_containers(ps[bor]: vec[config::LuaContainerPatch]): vec[core::ContainerDef] = {
+    var[mut] out: vec[core::ContainerDef] = {};
+    var[mut] i: int = 0;
+    loop (i < .len(ps)) {
+        var lp: config::LuaContainerPatch = ps[i];
+        var[mut] c: core::ContainerDef = core::default_container_def(lp.name);
+        if (.len(lp.badge) > 0) { c.badge = lp.badge; } else {};
+        c.color_hex = lp.color;
+        if (.len(lp.isolation) > 0) {
+            c.has_isolation = true;
+            c.isolation = core::parse_isolation_mode(lp.isolation, core::ISO_FULL);
+        } else {};
+        c.ephemeral = lp.ephemeral;
+        c.strict = lp.strict;
+        if (.len(lp.fallback) > 0) { c.fallback_container = lp.fallback; } else {};
+        if (.len(lp.net) > 0) { c.net_mode = core::parse_net_mode(lp.net, core::NET_HOST); } else {};
+        c.proxy = convert_lua_proxy([bor]lp.proxy);
+        c.timezone = lp.timezone;
+        c.locale = lp.locale;
+        c.user_agent = lp.user_agent;
+        c.match_hosts = lp.match_hosts;
+        c.match_regex = lp.match_regex;
+
+        var[mut] oints: vec[core::ContainerOptInt] = {};
+        var[mut] oi: int = 0;
+        loop (oi < .len(lp.option_ints)) { oints.push({ key = lp.option_ints[oi].key, val = lp.option_ints[oi].value }); oi = oi + 1; };
+        var[mut] ostrs: vec[core::ContainerOptStr] = {};
+        var[mut] os: int = 0;
+        loop (os < .len(lp.option_strs)) { ostrs.push({ key = lp.option_strs[os].key, val = lp.option_strs[os].value }); os = os + 1; };
+        var[mut] oflts: vec[core::ContainerOptFlt] = {};
+        var[mut] ofi: int = 0;
+        loop (ofi < .len(lp.option_flts)) { oflts.push({ key = lp.option_flts[ofi].key, val = lp.option_flts[ofi].value }); ofi = ofi + 1; };
+        c.option_ints = oints; c.option_strs = ostrs; c.option_flts = oflts;
+        c.sandbox_ov = convert_lua_ctn_sandbox([bor]lp.sandbox);
+        out.push(c);
+        i = i + 1;
+    };
+    return out;
+};
+
+fun[exp] default_containers(): vec[core::ContainerDef] = {
+    return { core::default_container_def("default") };
+};
+
+fun[exp] ensure_default_container(cs: vec[core::ContainerDef]): vec[core::ContainerDef] = {
+    if (core::find_container_idx([bor]cs, "default") >= 0) { return cs; } else {};
+    var[mut] out: vec[core::ContainerDef] = { core::default_container_def("default") };
+    var[mut] i: int = 0;
+    loop (i < .len(cs)) { out.push(cs[i]); i = i + 1; };
+    return out;
+};
+
+fun[exp] container_accent_rgb(c[bor]: core::ContainerDef): int = {
+    if (.len(c.color_hex) == 0) { return 0 - 1; } else {};
+    return core::parse_hex_rgb(c.color_hex);
+};
+
+// Merge per-container storage paths, browser options, UA, and accent color into Config/ThemeConfig.
+fun[exp] apply_container_overrides(
+    cfg: core::Config,
+    theme: core::ThemeConfig,
+    cdef[bor]: core::ContainerDef,
+    home_dir: str,
+    in_container: bol,
+    default_hist: str,
+    default_zen: bol,
+): ContainerMergeOut = {
+    var[mut] out_cfg: core::Config = cfg;
+    var[mut] out_theme: core::ThemeConfig = theme;
+    var[mut] ps: vec[core::ParamEntry] = out_cfg.params;
+    var[mut] hist: str = default_hist;
+    var[mut] zen: bol = default_zen;
+
+    if (cdef.ephemeral) {
+        ps = core::param_set_int(ps, core::P_EPHEMERAL, 1, core::PRIO_CLI);
+        out_cfg.cachedir = "";
+        out_cfg.cookiefile = "";
+        hist = "";
+        zen = false;
+    } else if (in_container or cdef.name != "default") {
+        var[mut] base: str = core::container_root_dir(home_dir, cdef.name);
+        if (in_container) { base = "/home/surf"; } else {};
+        if (.len(base) > 0) {
+            out_cfg.cachedir = std::path::join(base, "data") + "|" + std::path::join(base, "cache");
+            out_cfg.cookiefile = std::path::join(base, "cookies.txt");
+            out_cfg.certdir = std::path::join(base, "certificates");
+            hist = std::path::join(base, "history.tsv");
+        } else {};
+    } else {};
+
+    if (.len(cdef.user_agent) > 0) { out_cfg.full_useragent = cdef.user_agent; } else {};
+
+    var[mut] ii: int = 0;
+    loop (ii < .len(cdef.option_ints)) {
+        var oi: core::ContainerOptInt = cdef.option_ints[ii];
+        if (oi.key == "zen_history") {
+            zen = (oi.val != 0);
+        } else if (oi.key == "dark_mode") {
+            if (oi.val == 2) { out_cfg.dark_mode_auto = true; }
+            else { out_cfg.dark_mode_auto = false; ps = core::param_set_int(ps, core::P_DARK_MODE, oi.val, core::PRIO_DEFAULT); };
+        } else if (oi.key == "surf_useragent") {
+            out_cfg.surf_useragent = (oi.val != 0);
+        } else if (oi.key == "strict_disable_js") {
+            out_cfg.strict_disable_js = (oi.val != 0);
+        } else {
+            var pidx: int = param_idx_from_key(oi.key);
+            if (pidx >= 0) { ps = core::param_set_int(ps, pidx, oi.val, core::PRIO_DEFAULT); } else {};
+        };
+        ii = ii + 1;
+    };
+
+    var[mut] si: int = 0;
+    loop (si < .len(cdef.option_strs)) {
+        var os: core::ContainerOptStr = cdef.option_strs[si];
+        if (os.key == "dark_mode") {
+            if (os.val == "auto") { out_cfg.dark_mode_auto = true; }
+            else {
+                out_cfg.dark_mode_auto = false;
+                var[mut] dv: int = 0;
+                if (os.val == "dark") { dv = 1; } else {};
+                ps = core::param_set_int(ps, core::P_DARK_MODE, dv, core::PRIO_DEFAULT);
+            };
+        } else if (os.key == "useragent") {
+            out_cfg.full_useragent = os.val;
+        } else {
+            var spidx: int = param_idx_from_key(os.key);
+            if (spidx >= 0) { ps = core::param_set_str(ps, spidx, os.val, core::PRIO_DEFAULT); } else {};
+        };
+        si = si + 1;
+    };
+
+    var[mut] fi: int = 0;
+    loop (fi < .len(cdef.option_flts)) {
+        var opt_f: core::ContainerOptFlt = cdef.option_flts[fi];
+        var fpidx: int = param_idx_from_key(opt_f.key);
+        if (fpidx >= 0) { ps = core::param_set_flt(ps, fpidx, opt_f.val, core::PRIO_DEFAULT); } else {};
+        fi = fi + 1;
+    };
+
+    out_cfg.params = ps;
+    if (.len(cdef.color_hex) > 0) { out_theme.accent_hex = cdef.color_hex; } else {};
+    return { cfg = out_cfg, theme = out_theme, history_path = hist, zen_history = zen };
+};
+
+// Evaluate Lua route hooks, container domain/regex match rules, and strict fallback routing.
+pro[exp] resolve_route_target(
+    containers[bor]: vec[core::ContainerDef],
+    sess[mut, bor]: config::LuaSession,
+    src_name: str,
+    url: str,
+    is_click: bol,
+): vec[str] = {
+    var host: str = core::extract_uri_host(url);
+    var scheme: str = core::extract_uri_scheme(url);
+    var dec: config::LuaRouteDecision = config::eval_lua_route(sess, url, host, scheme, src_name, is_click);
+    if (dec.kind == config::ROUTE_BLOCK) { return { "block", "" }; } else {};
+    if (dec.kind == config::ROUTE_CONTAINER and .len(dec.container) > 0) {
+        if (dec.container == src_name) { return { "stay", src_name }; } else {};
+        return { "route", dec.container };
+    } else {};
+
+    var midx: int = core::find_matching_container_idx(containers, url, host);
+    if (midx >= 0) {
+        var mname: str = containers[midx].name;
+        if (mname == src_name) { return { "stay", src_name }; } else {};
+        return { "route", mname };
+    } else {};
+
+    var sidx: int = core::find_container_idx(containers, src_name);
+    if (sidx >= 0 and containers[sidx].strict) {
+        if (not core::match_container_uri([bor]containers[sidx], url, host)) {
+            var[mut] fb: str = containers[sidx].fallback_container;
+            if (.len(fb) == 0) { fb = "default"; } else {};
+            if (fb != src_name) { return { "route", fb }; } else {};
+        } else {};
+    } else {};
+    return { "stay", src_name };
+};
+
+// Ensure container data, cache, cert, and download directories exist with 0700 permissions.
+pro[exp] ensure_container_dirs(home_dir: str, cdef[bor]: core::ContainerDef, in_container: bol): non = {
+    if (cdef.ephemeral) { return; } else {};
+    var[mut] root: str = core::container_root_dir(home_dir, cdef.name);
+    if (in_container) { root = "/home/surf"; } else {};
+    if (.len(root) == 0) { return; } else {};
+    var _r0: bol = core::mkdir_p(root, 448);
+    var _r1: bol = core::mkdir_p(std::path::join(root, "data"), 448);
+    var _r2: bol = core::mkdir_p(std::path::join(root, "cache"), 448);
+    var _r3: bol = core::mkdir_p(std::path::join(root, "certificates"), 448);
+    var _r4: bol = core::mkdir_p(std::path::join(root, "downloads"), 448);
+    var _r5: bol = core::mkdir_p(std::path::join(root, ".config/surf"), 448);
+    if (not in_container and .len(cdef.sandbox_ov.downloads) > 0) {
+        var _r6: bol = core::mkdir_p(core::expand_tilde(cdef.sandbox_ov.downloads, home_dir), 448);
+    } else {};
+    return;
+};
+
+// Apply in-process Landlock and optional seccomp hardening inside a container child.
+pro[exp] apply_in_container_hardening(
+    scfg[bor]: core::SandboxConfig,
+    cdef[bor]: core::ContainerDef,
+    home_dir: str,
+): non = {
+    var ll_only: bol = std::os::env("SURF_LANDLOCK_ONLY") == "1";
+    var[mut] want_ll: bol = scfg.landlock;
+    if (cdef.sandbox_ov.has_landlock) { want_ll = cdef.sandbox_ov.landlock; } else {};
+    if (not want_ll and not ll_only) { return; } else {};
+    var empty_av: vec[str] = {};
+    var spec: sandbox::SandboxSpec = sandbox::build_sandbox_spec(scfg, cdef, home_dir, "", "", ipc::surf_runtime_dir(), empty_av);
+    var ro_nl: str = sandbox::spec_landlock_ro_nl([bor]spec);
+    var rw_nl: str = sandbox::spec_landlock_rw_nl([bor]spec);
+    var _lr: bridge::SandboxCallResult = bridge::sandbox_landlock_restrict(ro_nl, rw_nl, spec.max_mem_mb, spec.max_pids);
+    if (ll_only and spec.seccomp_profile != core::SECCOMP_OFF) {
+        var _sr: bridge::SandboxCallResult = bridge::sandbox_seccomp_apply_self(spec.seccomp_profile);
+    } else {};
+    return;
+};
+
+// Wait for a foreground sandboxed container PID to exit so --die-with-parent remains active.
+pro[exp] wait_pid_exit(pid: int): non = {
+    if (pid <= 0) { return; } else {};
+    var status_p: str = "/proc/" + std::fmt::int_to_str(pid) + "/status";
+    var zombie: str = "State:" + .byte_to_str(9) + "Z";
+    loop (.file_exists(status_p)) {
+        var txt: str = std::fs::read_file(status_p);
+        if (.len(txt) == 0 or std::strn::contains(txt, zombie)) { break; } else {};
+        var ef0: vec[int] = {};
+        var ef1: vec[int] = {};
+        var _p: vec[int] = std::unix::poll(ef0, ef1, 50);
+    };
+    return;
+};
+
+// Resolve target container at startup from CLI flags, --in-container, or URI routing rules.
+pro[exp] resolve_startup_container(
+    containers[bor]: vec[core::ContainerDef],
+    sess[mut, bor]: config::LuaSession,
+    cli_res[bor]: cli::CliResult,
+    in_ctn_name: str,
+    pid: int,
+): core::ContainerDef = {
+    if (.len(in_ctn_name) > 0) {
+        var idx: int = core::find_container_idx(containers, in_ctn_name);
+        var[mut] c: core::ContainerDef = core::default_container_def(in_ctn_name);
+        if (idx >= 0) { c = containers[idx]; } else {};
+        if (cli_res.ephemeral) { c.ephemeral = true; } else {};
+        return c;
+    } else {};
+    if (cli_res.ephemeral) {
+        var[mut] ec: core::ContainerDef = core::default_container_def("tmp-" + std::fmt::int_to_str(pid));
+        ec.badge = "TMP";
+        ec.ephemeral = true;
+        return ec;
+    } else {};
+    if (.len(cli_res.container_name) > 0) {
+        if (not core::valid_container_name(cli_res.container_name)) { return core::default_container_def(""); } else {};
+        var idx: int = core::find_container_idx(containers, cli_res.container_name);
+        if (idx >= 0) { return containers[idx]; } else {};
+        return core::default_container_def(cli_res.container_name);
+    } else {};
+    if (cli_res.has_uri) {
+        var rt: vec[str] = resolve_route_target(containers, sess, "default", cli_res.uri, false);
+        if (.len(rt) >= 2 and rt[0] == "block") { return core::default_container_def("!block"); } else {};
+        if (.len(rt) >= 2 and rt[0] == "route" and .len(rt[1]) > 0) {
+            var ridx: int = core::find_container_idx(containers, rt[1]);
+            if (ridx >= 0) { return containers[ridx]; } else {};
+            return core::default_container_def(rt[1]);
+        } else {};
+    } else {};
+    var didx: int = core::find_container_idx(containers, "default");
+    if (didx >= 0) { return containers[didx]; } else {};
+    return core::default_container_def("default");
+};

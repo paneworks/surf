@@ -62,15 +62,12 @@ pro[exp] refresh_omnibar_results(
 ): non = {
     if (mode == 1) {
         var fidx: int = find_client_idx_by_cid([bor]app, cid);
-        if (fidx >= 0) {
-            find_text(b, app, fidx, query);
-        } else {};
-        app.omni_items = {};
-        app.omni_selected = 0 - 1;
-        app.dirty_overlay = true;
-        app.dirty_present = true;
+        if (fidx >= 0) { find_text(b, app, fidx, query); } else {};
+        app.omni_items = {}; app.omni_selected = 0 - 1;
+        app.dirty_overlay = true; app.dirty_present = true;
         return;
     } else {};
+    if (try_refresh_special_omni(app, mode, query)) { return; } else {};
 
     ensure_mozilla_places_fresh(app);
     var now_ms: int = std::time::now_ms();
@@ -134,13 +131,7 @@ pro[exp] refresh_omnibar_results(
                         var[mut] tg: str = lq.tag;
                         if (.len(tg) == 0) { tg = def.tag; } else {};
                         if (.len(tg) == 0) { tg = def.name; } else {};
-                        collected.push({
-                            title = lq.title,
-                            url = lq.url,
-                            subtitle = lq.subtitle,
-                            tag = tg,
-                            score = lsc,
-                        });
+                        collected.push({ title = lq.title, url = lq.url, subtitle = lq.subtitle, tag = tg, score = lsc });
                     } else {};
                     li = li + 1;
                 };
@@ -149,10 +140,7 @@ pro[exp] refresh_omnibar_results(
             var citems: vec[core::SourceItem] = core::query_cmd_source([mut, bor]def, query, now_ms);
             defs[si] = def;
             var[mut] ci: int = 0;
-            loop (ci < .len(citems)) {
-                collected.push(citems[ci]);
-                ci = ci + 1;
-            };
+            loop (ci < .len(citems)) { collected.push(citems[ci]); ci = ci + 1; };
         };
         si = si + 1;
     };
@@ -236,13 +224,20 @@ pro[exp] handle_omnibar_submit(
         return;
     } else {};
 
+    if (mode == 2) {
+        submit_vim_cmd_bar(b, wl, app, idx, [bor]items, row_idx, raw_text);
+        return;
+    } else {};
+
     if (row_idx >= 0 and row_idx < .len(items) and .len(items[row_idx].url) > 0) {
+        if (handle_at_container_input(b, app, idx, items[row_idx].url)) { return; } else {};
         load_uri(b, wl, app, idx, items[row_idx].url);
         return;
     } else {};
 
     var trimmed: str = std::strn::trim(raw_text);
     if (.len(trimmed) == 0) { return; } else {};
+    if (handle_at_container_input(b, app, idx, trimmed)) { return; } else {};
 
     if (core::is_web_address(trimmed) or .file_exists(trimmed)) {
         load_uri(b, wl, app, idx, trimmed);
@@ -423,19 +418,19 @@ pro[exp] sync_overlay_and_present(
         var[mut] prog: int = 100;
         var aidx: int = active_client_idx([bor]app);
         if (aidx >= 0) { prog = app.clients[aidx].progress; } else {};
+        var[mut] cbadge: str = "";
+        if (app.in_container or app.active_container.name != "default") { cbadge = app.active_container.badge; } else {};
+        var[mut] vmode: str = "";
+        if (app.vim.enabled) { vmode = core::vim_mode_label(app.vim.mode); } else {};
         var ost: render::OverlayState = {
-            progress = prog,
-            show_progress_bar = app.theme_cfg.show_progress_bar,
-            status_text = app.status_text,
-            status_visible = app.status_visible,
-            omni_open = app.omni_open,
-            omni_mode = app.omni_mode,
-            omni_badge = app.omni_badge,
-            omni_hint = app.omni_hint,
-            omni_text = app.omni_text,
-            omni_selected_all = app.omni_selected_all,
-            omni_selected = app.omni_selected,
-            omni_items = app.omni_items,
+            progress = prog, show_progress_bar = app.theme_cfg.show_progress_bar,
+            status_text = app.status_text, status_visible = app.status_visible,
+            omni_open = app.omni_open, omni_mode = app.omni_mode,
+            omni_badge = app.omni_badge, omni_hint = app.omni_hint,
+            omni_text = app.omni_text, omni_selected_all = app.omni_selected_all,
+            omni_selected = app.omni_selected, omni_items = app.omni_items,
+            container_badge = cbadge, container_color = container_accent_rgb([bor]app.active_container),
+            vim_mode = vmode,
         };
         comp.update_overlay([bor]pal, [bor]app.theme_cfg, [bor]ost);
         app.dirty_overlay = false;

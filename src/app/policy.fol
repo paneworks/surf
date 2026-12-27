@@ -13,6 +13,27 @@ pro[exp] handle_decide_policy(
         return;
     } else {};
 
+    if ((ev.code == bridge::POLICY_NAVIGATION or ev.code == bridge::POLICY_NEW_WINDOW)
+        and ev.ival == bridge::NAV_LINK_CLICKED and .len(ev.str0) > 0
+        and (app.active_container.strict or app.in_container)) {
+        var bsock: str = ipc::broker_client_sock_path();
+        var rep: str = ipc::broker_send_req(bsock, "route " + app.active_container.name + " " + ev.str0);
+        if (std::strn::starts_with(rep, "ok routed") or std::strn::starts_with(rep, "ok block")) {
+            bridge::policy_respond(b, decision_id, false);
+            return;
+        } else if (.len(rep) == 0 and not app.in_container and app.active_container.strict) {
+            var rt: vec[str] = resolve_route_target([bor]app.containers, [mut, bor]app.lua_session, app.active_container.name, ev.str0, true);
+            if (.len(rt) >= 2 and rt[0] == "block") {
+                bridge::policy_respond(b, decision_id, false);
+                return;
+            } else if (.len(rt) >= 2 and rt[0] == "route") {
+                var _ok: bol = handoff_open_container(app, rt[1], ev.str0);
+                bridge::policy_respond(b, decision_id, false);
+                return;
+            } else {};
+        } else {};
+    } else {};
+
     if (ev.code == bridge::POLICY_NAVIGATION) {
         var has_frame: bol = .bit_and(ev.flags, bridge::POLICY_FLAG_HAS_FRAME_NAME) != 0;
         if (has_frame) {
