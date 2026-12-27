@@ -196,14 +196,10 @@ embed_display_get_preferred_buffer_formats(WPEDisplay *display)
     builder = wpe_buffer_formats_builder_new(self->drm_device);
     wpe_buffer_formats_builder_append_group(builder, NULL,
                                             WPE_BUFFER_FORMAT_USAGE_RENDERING);
-    wpe_buffer_formats_builder_append_format(builder, DRM_FORMAT_ARGB8888,
-                                             DRM_FORMAT_MOD_LINEAR);
-    wpe_buffer_formats_builder_append_format(builder, DRM_FORMAT_ARGB8888,
-                                             DRM_FORMAT_MOD_INVALID);
     wpe_buffer_formats_builder_append_format(builder, DRM_FORMAT_XRGB8888,
                                              DRM_FORMAT_MOD_LINEAR);
-    wpe_buffer_formats_builder_append_format(builder, DRM_FORMAT_XRGB8888,
-                                             DRM_FORMAT_MOD_INVALID);
+    wpe_buffer_formats_builder_append_format(builder, DRM_FORMAT_ARGB8888,
+                                             DRM_FORMAT_MOD_LINEAR);
     return wpe_buffer_formats_builder_end(builder);
 }
 

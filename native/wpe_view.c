@@ -365,17 +365,23 @@ impl_engine_frame_acquire(EngineRuntime *rt, uint64_t vid, EngineFrame *out_fram
 
     if (WPE_IS_BUFFER_DMA_BUF(buf)) {
         WPEBufferDMABuf *dmabuf = WPE_BUFFER_DMA_BUF(buf);
+        guint32 np = wpe_buffer_dma_buf_get_n_planes(dmabuf);
         uint64_t mod = wpe_buffer_dma_buf_get_modifier(dmabuf);
-        out_frame->kind = ENGINE_FRAME_DMABUF;
-        out_frame->format = wpe_buffer_dma_buf_get_format(dmabuf);
-        out_frame->n_planes = wpe_buffer_dma_buf_get_n_planes(dmabuf);
-        if (out_frame->n_planes > 0) {
+        if (np == 1u) {
+            out_frame->kind = ENGINE_FRAME_DMABUF;
+            out_frame->format = wpe_buffer_dma_buf_get_format(dmabuf);
+            out_frame->n_planes = np;
             out_frame->fd = wpe_buffer_dma_buf_get_fd(dmabuf, 0);
             out_frame->offset = wpe_buffer_dma_buf_get_offset(dmabuf, 0);
             out_frame->stride = wpe_buffer_dma_buf_get_stride(dmabuf, 0);
+            out_frame->mod_lo = (uint32_t)(mod & 0xFFFFFFFFu);
+            out_frame->mod_hi = (uint32_t)(mod >> 32);
+        } else {
+            out_frame->kind = ENGINE_FRAME_SHM;
+            out_frame->format = DRM_FORMAT_ARGB8888;
+            out_frame->stride = out_frame->width * 4u;
+            out_frame->n_planes = 1u;
         }
-        out_frame->mod_lo = (uint32_t)(mod & 0xFFFFFFFFu);
-        out_frame->mod_hi = (uint32_t)(mod >> 32);
     } else if (WPE_IS_BUFFER_SHM(buf)) {
         WPEBufferSHM *shm = WPE_BUFFER_SHM(buf);
         out_frame->kind = ENGINE_FRAME_SHM;

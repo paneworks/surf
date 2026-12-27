@@ -240,25 +240,13 @@ pro[exp] handle_bridge_event(
     if (idx < 0) { return; } else {};
 
     if (k == bridge::EV_FRAME_READY) {
-        var fr: bridge::FrameInfo = bridge::frame_acquire(b, ev.view_id);
-        if (fr.ok) {
-            if (idx == active_client_idx([bor]app)) {
-                if (fr.kind == bridge::FRAME_DMABUF and comp.gpu_ok) {
-                    if (comp.upload_engine_dmabuf(fr.fd, fr.width, fr.height, fr.format, fr.stride, fr.offset, fr.mod_lo, fr.mod_hi)) {
-                        app.dirty_present = true;
-                    } else {};
-                } else if (fr.kind == bridge::FRAME_SHM and fr.width > 0 and fr.height > 0) {
-                    var need: int = .max(fr.stride * fr.height, fr.width * fr.height * 4);
-                    ensure_shm_scratch(app, need);
-                    var got: int = bridge::frame_copy_shm(b, ev.view_id, [mut, bor]app.shm_scratch);
-                    if (got > 0) {
-                        comp.upload_engine_shm([bor]app.shm_scratch, fr.width, fr.height, fr.stride);
-                        app.dirty_present = true;
-                    } else {};
-                } else {};
-            } else {};
-            bridge::frame_release(b, ev.view_id, fr.frame_id);
-        } else {};
+        if (idx == active_client_idx([bor]app)) {
+            app.engine_frame_pending = true;
+            app.dirty_present = true;
+        } else {
+            var fr: bridge::FrameInfo = bridge::frame_acquire(b, ev.view_id);
+            if (fr.ok) { bridge::frame_release(b, ev.view_id, fr.frame_id); } else {};
+        };
         return;
     } else {};
     if (k == bridge::EV_CURSOR_CHANGED) { wl.set_cursor_name(ev.str0); return; } else {};

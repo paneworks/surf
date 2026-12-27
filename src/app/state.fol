@@ -45,6 +45,7 @@ typ[exp] App: rec = {
     use_dmabuf: bol,
     dirty_overlay: bol,
     dirty_present: bol,
+    engine_frame_pending: bol,
     shm_scratch: vec[u8],
     theme_cfg: core::ThemeConfig,
     prefer_light: bol,

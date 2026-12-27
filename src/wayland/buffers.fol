@@ -1,13 +1,13 @@
 // Wayland DMA-BUF and SHM double-buffered presentation and HiDPI surface scaling.
 
 fun wl_scale_px(logical: int, scale_120: int): int = {
-    if (scale_120 <= 120) { return logical; } else {};
-    return ((logical * scale_120) + 60) / 120;
+    if (scale_120 == 120) { return logical; } else {};
+    return .max(1, ((logical * scale_120) + 60) / 120);
 };
 
 fun (WlClient[bor])effective_scale_120(): int = {
     var[mut] s: int = self.scale_120;
-    if (s < 120) { s = 120; } else {};
+    if (s < 60) { s = 60; } else {};
     if (s > 480) { s = 480; } else {};
     if (self.viewport_id != 0) { return s; } else {};
     if (self.compositor_ver >= 3) {
@@ -19,7 +19,7 @@ fun (WlClient[bor])effective_scale_120(): int = {
 
 fun[exp] (WlClient[bor])scale_flt(): flt = {
     var es: int = self.effective_scale_120();
-    if (es <= 120) { return 1.0; } else {};
+    if (es == 120) { return 1.0; } else {};
     return .int_to_flt(es) / 120.0;
 };
 

@@ -246,6 +246,7 @@ pro[exp] run_browser(cli_res: cli::CliResult): int = {
         use_dmabuf = false,
         dirty_overlay = true,
         dirty_present = true,
+        engine_frame_pending = false,
         shm_scratch = {},
         theme_cfg = theme_cfg,
         prefer_light = prefer_light,
@@ -298,12 +299,12 @@ pro[exp] run_browser(cli_res: cli::CliResult): int = {
     if (.len(app.cli_res.uri) > 0) { init_uri = app.cli_res.uri; } else {};
     load_uri([bor]b, [mut, bor]wl, [mut, bor]app, idx0, init_uri);
     update_title([mut, bor]wl, [mut, bor]app, idx0);
-    sync_overlay_and_present([mut, bor]wl, [mut, bor]comp, [mut, bor]app);
+    sync_overlay_and_present([bor]b, [mut, bor]wl, [mut, bor]comp, [mut, bor]app);
 
     loop (app.running and not app.want_quit and not wl.closed and .len(app.clients) > 0) {
         var extra_fds: vec[int] = collect_poll_fds([bor]wl, [bor]app);
         var[mut] timeout_ms: int = 100;
-        if (app.dirty_present or app.prompt.active) { timeout_ms = 16; } else {};
+        if (app.dirty_present or app.engine_frame_pending or app.prompt.active) { timeout_ms = 16; } else {};
         var _mask: int = bridge::poll_step([bor]b, [bor]extra_fds, timeout_ms);
 
         handle_wayland_events([bor]b, [mut, bor]wl, [mut, bor]comp, [mut, bor]app);
@@ -342,7 +343,7 @@ pro[exp] run_browser(cli_res: cli::CliResult): int = {
         reap_children([mut, bor]app);
 
         if (app.running and not app.want_quit and not wl.closed) {
-            sync_overlay_and_present([mut, bor]wl, [mut, bor]comp, [mut, bor]app);
+            sync_overlay_and_present([bor]b, [mut, bor]wl, [mut, bor]comp, [mut, bor]app);
         } else {};
     };
 

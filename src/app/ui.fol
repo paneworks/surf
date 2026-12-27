@@ -396,8 +396,9 @@ pro[exp] handle_omnibar_click(
     return true;
 };
 
-// Rasterize dirty overlay UI and present the composed frame to Wayland.
+// Rasterize dirty overlay UI, acquire pending engine frame, composite, release, and present.
 pro[exp] sync_overlay_and_present(
+    b[bor]: bridge::Bridge,
     wl[mut, bor]: wayland::WlClient,
     comp[mut, bor]: render::Compositor,
     app[mut, bor]: App,
@@ -424,7 +425,32 @@ pro[exp] sync_overlay_and_present(
         app.dirty_overlay = false;
     } else {};
 
-    if (app.dirty_present and not wl.frame_pending) {
+    if ((app.dirty_present or app.engine_frame_pending) and not wl.frame_pending) {
+        var[mut] rel_vid: int = 0;
+        var[mut] rel_fid: int = 0;
+        if (app.engine_frame_pending) {
+            app.engine_frame_pending = false;
+            var aidx2: int = active_client_idx([bor]app);
+            if (aidx2 >= 0) {
+                var avid: int = app.clients[aidx2].cid;
+                var fr: bridge::FrameInfo = bridge::frame_acquire(b, avid);
+                if (fr.ok) {
+                    rel_vid = avid;
+                    rel_fid = fr.frame_id;
+                    if (fr.kind == bridge::FRAME_DMABUF and comp.gpu_ok) {
+                        var _uok: bol = comp.upload_engine_dmabuf(fr.fd, fr.width, fr.height, fr.format, fr.stride, fr.offset, fr.mod_lo, fr.mod_hi);
+                    } else if (fr.width > 0 and fr.height > 0) {
+                        var need: int = .max(fr.stride * fr.height, fr.width * fr.height * 4);
+                        ensure_shm_scratch(app, need);
+                        var got: int = bridge::frame_copy_shm(b, avid, [mut, bor]app.shm_scratch);
+                        if (got > 0) {
+                            comp.upload_engine_shm([bor]app.shm_scratch, fr.width, fr.height, fr.stride);
+                        } else {};
+                    } else {};
+                } else {};
+            } else {};
+        } else {};
+
         if (app.use_dmabuf and comp.gpu_ok) {
             var slot: int = wl.next_free_slot(true);
             if (comp.composite_gpu(slot, pal.page)) {
@@ -437,6 +463,9 @@ pro[exp] sync_overlay_and_present(
                 var _ok: bol = wl.present_shm(slot, wl.width, wl.height);
             } else {};
         };
+        if (rel_vid > 0) {
+            bridge::frame_release(b, rel_vid, rel_fid);
+        } else {};
         app.dirty_present = false;
     } else {};
     return;
