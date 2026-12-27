@@ -8,6 +8,8 @@ con SURF_FILE_EXISTS: int = 3;
 con SURF_ENV: int = 4;
 con SFN_URL_ENCODE: int = 5;
 con SURF_SOURCE: int = 6;
+con SURF_CONTAINER: int = 7;
+con SURF_ON_ROUTE: int = 8;
 con SURF_EXEC_MAX_BYTES: int = 262144;
 
 typ SurfExtractCtx: rec = {
@@ -32,6 +34,9 @@ typ SurfExtractCtx: rec = {
     engines: vec[LuaEnginePatch],
     sources: vec[LuaSourcePatch],
     fn_sources: vec[LuaFnSource],
+    sandbox: LuaSandboxPatch,
+    containers: vec[LuaContainerPatch],
+    route_hooks: vec[lval::Value],
 };
 
 fun empty_next_pair(): lheap::NextPair = {
@@ -273,4 +278,124 @@ fun lua_err_to_diag(err: lval::LuaErr, fallback_file: str): ConfigDiag = {
         } else {};
     } else {};
     return { level = DIAG_ERROR, file = file, line = line, message = msg };
+};
+
+fun is_valid_container_name(name: str): bol = {
+    var n: int = .len(name);
+    if (n == 0 or n > 32) { return false; } else {};
+    var[mut] i: int = 0;
+    loop (i < n) {
+        var b: int = std::strn::byte_at(name, i);
+        var ok: bol = (b >= 97 and b <= 122) or (b >= 48 and b <= 57) or b == 45 or b == 95;
+        if (not ok) { return false; } else {};
+        i = i + 1;
+    };
+    return true;
+};
+
+fun is_valid_sandbox_engine(eng: str): bol = {
+    if (eng == "bwrap" or eng == "landlock" or eng == "none") { return true; } else {};
+    if (std::strn::starts_with(eng, "plugin:") and .len(eng) > 7) { return true; } else {};
+    if (std::strn::starts_with(eng, "cmd:") and .len(eng) > 4) { return true; } else {};
+    return false;
+};
+
+fun is_valid_proxy_uri(uri: str): bol = {
+    var lower: str = std::strn::to_lower(uri);
+    var[mut] plen: int = 0;
+    if (std::strn::starts_with(lower, "http://")) { plen = 7; }
+    else if (std::strn::starts_with(lower, "https://")) { plen = 8; }
+    else if (std::strn::starts_with(lower, "socks4://")) { plen = 9; }
+    else if (std::strn::starts_with(lower, "socks4a://")) { plen = 10; }
+    else if (std::strn::starts_with(lower, "socks5://")) { plen = 9; }
+    else if (std::strn::starts_with(lower, "socks5h://")) { plen = 10; }
+    else { return false; };
+    var n: int = .len(uri);
+    if (n <= plen) { return false; } else {};
+    var[mut] i: int = plen;
+    loop (i < n) {
+        if (std::strn::byte_at(uri, i) <= 32) { return false; } else {};
+        i = i + 1;
+    };
+    return true;
+};
+
+pro (SurfExtractCtx[mut, bor])opt_bool_field(
+    v[bor]: lheap::Vm,
+    tid: int,
+    key: str,
+    label: str,
+): int = {
+    var val: lval::Value = tbl_get(v, tid, key);
+    if (lval::is_nil([bor]val)) { return 0 - 1; } else {};
+    when (lval_bool_int_opt([bor]val)) {
+        on (iv) { return iv; }
+        * { self.err(label + "." + key + " must be a boolean"); return 0 - 1; }
+    };
+};
+
+pro (SurfExtractCtx[mut, bor])opt_enum_field(
+    v[bor]: lheap::Vm,
+    tid: int,
+    key: str,
+    label: str,
+    allowed[bor]: vec[str],
+    hint: str,
+): str = {
+    var val: lval::Value = tbl_get(v, tid, key);
+    if (lval::is_nil([bor]val)) { return ""; } else {};
+    when (lval_str_opt(v, [bor]val)) {
+        on (raw) {
+            var s: str = std::strn::to_lower(std::strn::trim(raw));
+            if (str_in_list(allowed, s)) { return s; } else {};
+            self.err(label + "." + key + " must be " + hint);
+            return "";
+        }
+        * { self.err(label + "." + key + " must be a string"); return ""; }
+    };
+};
+
+pro (SurfExtractCtx[mut, bor])opt_nonneg_int_field(
+    v[bor]: lheap::Vm,
+    tid: int,
+    key: str,
+    label: str,
+): int = {
+    var val: lval::Value = tbl_get(v, tid, key);
+    if (lval::is_nil([bor]val)) { return 0 - 1; } else {};
+    when (lval_int_opt([bor]val)) {
+        on (n) {
+            if (n < 0) { self.err(label + "." + key + " must be >= 0"); return 0 - 1; }
+            else { return n; };
+        }
+        * { self.err(label + "." + key + " must be an integer"); return 0 - 1; }
+    };
+};
+
+pro (SurfExtractCtx[mut, bor])opt_str_field(
+    v[bor]: lheap::Vm,
+    tid: int,
+    key: str,
+    label: str,
+): str = {
+    var val: lval::Value = tbl_get(v, tid, key);
+    if (lval::is_nil([bor]val)) { return ""; } else {};
+    when (lval_str_opt(v, [bor]val)) {
+        on (s) { return std::strn::trim(s); }
+        * { self.err(label + "." + key + " must be a string"); return ""; }
+    };
+};
+
+pro (SurfExtractCtx[mut, bor])opt_str_array_field(
+    v[bor]: lheap::Vm,
+    tid: int,
+    key: str,
+    label: str,
+): vec[str] = {
+    var val: lval::Value = tbl_get(v, tid, key);
+    if (lval::is_nil([bor]val)) { return {}; } else {};
+    when ([bor]val) {
+        is (lval::Value::Table(atid)) { return self.extract_str_array(v, atid, label + "." + key); }
+        * { self.err(label + "." + key + " must be a table"); return {}; }
+    };
 };

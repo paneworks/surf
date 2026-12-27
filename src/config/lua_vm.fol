@@ -66,6 +66,47 @@ pro call_surf_native(
         };
         return lstd::ret_none();
     } else {};
+    if (tag == SURF_CONTAINER) {
+        var cname: str = lstd::check_str_arg(v, tid, base, argc, 0, "surf.container") || on(e) { return lstd::ret_err(e); };
+        var spec_tid: int = lstd::check_table_arg([bor]v, tid, base, argc, 1, "surf.container") || on(e) { return lstd::ret_err(e); };
+        var reg: int = v.registry_table;
+        var mod_v: lval::Value = lheap::table_raw_get_cstr([bor]v, reg, "_SURF_MOD");
+        when ([bor]mod_v) {
+            is (lval::Value::Table(mtid)) {
+                var cv: lval::Value = lheap::table_raw_get_cstr([bor]v, mtid, "containers");
+                when ([bor]cv) {
+                    is (lval::Value::Table(ctid)) {
+                        lheap::set_field_str(v, ctid, cname, lval::Value::Table(spec_tid));
+                    }
+                    * {
+                        var nctid: int = set_sub_table(v, mtid, "containers", 0, 8);
+                        lheap::set_field_str(v, nctid, cname, lval::Value::Table(spec_tid));
+                    }
+                };
+            }
+            * {}
+        };
+        return lstd::ret_none();
+    } else {};
+    if (tag == SURF_ON_ROUTE) {
+        var fn_v: lval::Value = lstd::arg_at([bor]v, tid, base, argc, 0);
+        if (not is_lua_callable([bor]v, [bor]fn_v)) {
+            return lstd::ret_err("bad argument #1 to 'surf.on.route' (function expected, got " + lstd::arg_type_desc([bor]v, tid, base, argc, 0) + ")");
+        } else {};
+        var reg: int = v.registry_table;
+        var hv: lval::Value = lheap::table_raw_get_cstr([bor]v, reg, "_SURF_ROUTE_HOOKS");
+        when ([bor]hv) {
+            is (lval::Value::Table(htid)) {
+                var next_i: int = lheap::table_raw_len([bor]v, htid) + 1;
+                var _sr: int = lheap::table_raw_set(v, htid, lval::Value::Int(next_i), fn_v) || on(e) { return lstd::ret_err(e); };
+            }
+            * {
+                var nhtid: int = set_sub_table(v, reg, "_SURF_ROUTE_HOOKS", 4, 0);
+                var _sr: int = lheap::table_raw_set(v, nhtid, lval::Value::Int(1), fn_v) || on(e) { return lstd::ret_err(e); };
+            }
+        };
+        return lstd::ret_none();
+    } else {};
     var _nid: int = native_id;
     return lstd::ret_err("unknown surf native callback");
 };
@@ -102,6 +143,9 @@ pro init_surf_vm(): lheap::Vm = {
     var _ui: int = set_sub_table([mut, bor]v, mod_tid, "ui", 0, 8);
     var _eng: int = set_sub_table([mut, bor]v, mod_tid, "engines", 0, 8);
     var _src: int = set_sub_table([mut, bor]v, mod_tid, "sources", 0, 8);
+    var _sb: int = set_sub_table([mut, bor]v, mod_tid, "sandbox", 0, 12);
+    var _ctr: int = set_sub_table([mut, bor]v, mod_tid, "containers", 0, 8);
+    var on_tid: int = set_sub_table([mut, bor]v, mod_tid, "on", 0, 4);
 
     var _n1: int = lheap::register_native([mut, bor]v, mod_tid, "exec", NK_SURF, SURF_EXEC);
     var _n2: int = lheap::register_native([mut, bor]v, mod_tid, "read_file", NK_SURF, SURF_READ_FILE);
@@ -109,10 +153,13 @@ pro init_surf_vm(): lheap::Vm = {
     var _n4: int = lheap::register_native([mut, bor]v, mod_tid, "env", NK_SURF, SURF_ENV);
     var _n5: int = lheap::register_native([mut, bor]v, mod_tid, "url_encode", NK_SURF, SFN_URL_ENCODE);
     var _n6: int = lheap::register_native([mut, bor]v, mod_tid, "source", NK_SURF, SURF_SOURCE);
+    var _n7: int = lheap::register_native([mut, bor]v, mod_tid, "container", NK_SURF, SURF_CONTAINER);
+    var _n8: int = lheap::register_native([mut, bor]v, on_tid, "route", NK_SURF, SURF_ON_ROUTE);
 
     var reg: int = v.registry_table;
     lheap::set_field_str([mut, bor]v, reg, "_SURF_MOD", lval::Value::Table(mod_tid));
     var _fns: int = set_sub_table([mut, bor]v, reg, "_SURF_FN_SOURCES", 0, 8);
+    var _rh: int = set_sub_table([mut, bor]v, reg, "_SURF_ROUTE_HOOKS", 4, 0);
 
     var g_id: int = v.globals_table;
     lheap::set_field_str([mut, bor]v, g_id, "surf", lval::Value::Table(mod_tid));
@@ -156,7 +203,7 @@ pro (SurfExtractCtx[mut, bor])extract_all(v[mut, bor]: lheap::Vm): non = {
 
     var top_keys: vec[str] = {
         "options", "paths", "commands", "keys", "uri_rules", "styles", "certs",
-        "theme", "ui", "engines", "sources",
+        "theme", "ui", "engines", "sources", "sandbox", "containers", "container", "on",
         "source", "exec", "read_file", "file_exists", "env", "url_encode",
     };
     self.check_known_keys([bor]v, mod_tid, "surf", [bor]top_keys);
@@ -237,6 +284,29 @@ pro (SurfExtractCtx[mut, bor])extract_all(v[mut, bor]: lheap::Vm): non = {
         is (lval::Value::Table(tid)) { self.extract_sources(v, tid); }
         * { if (not lval::is_nil([bor]srcs_v)) { self.err("surf.sources must be a table"); } else {}; }
     };
+
+    var sb_v: lval::Value = tbl_get([bor]v, mod_tid, "sandbox");
+    when ([bor]sb_v) {
+        is (lval::Value::Table(tid)) { self.extract_sandbox([bor]v, tid); }
+        * { if (not lval::is_nil([bor]sb_v)) { self.err("surf.sandbox must be a table"); } else {}; }
+    };
+
+    var ctrs_v: lval::Value = tbl_get([bor]v, mod_tid, "containers");
+    when ([bor]ctrs_v) {
+        is (lval::Value::Table(tid)) { self.extract_containers([bor]v, tid); }
+        * { if (not lval::is_nil([bor]ctrs_v)) { self.err("surf.containers must be a table"); } else {}; }
+    };
+
+    var on_v: lval::Value = tbl_get([bor]v, mod_tid, "on");
+    when ([bor]on_v) {
+        is (lval::Value::Table(tid)) {
+            var on_keys: vec[str] = { "route" };
+            self.check_known_keys([bor]v, tid, "surf.on", [bor]on_keys);
+        }
+        * { if (not lval::is_nil([bor]on_v)) { self.err("surf.on must be a table"); } else {}; }
+    };
+
+    self.extract_route_hooks([bor]v);
     return;
 };
 
@@ -258,7 +328,7 @@ pro eval_surf_lua_session_bytes(src[bor]: vec[u8], label: str, found: bol): LuaS
         err_cfg.diags = diags;
         return {
             cfg = err_cfg,
-            session = { active = false, vm = vm, fn_sources = {} },
+            session = { active = false, vm = vm, fn_sources = {}, route_hooks = {} },
         };
     } else {};
 
@@ -284,6 +354,9 @@ pro eval_surf_lua_session_bytes(src[bor]: vec[u8], label: str, found: bol): LuaS
         engines = {},
         sources = {},
         fn_sources = {},
+        sandbox = empty_lua_sandbox_patch(),
+        containers = {},
+        route_hooks = {},
     };
     ctx.extract_all([mut, bor]vm);
     var cfg: LuaConfigResult = {
@@ -308,11 +381,14 @@ pro eval_surf_lua_session_bytes(src[bor]: vec[u8], label: str, found: bol): LuaS
         ui_progress_bar = ctx.ui_progress_bar,
         engines = ctx.engines,
         sources = ctx.sources,
+        sandbox = ctx.sandbox,
+        containers = ctx.containers,
     };
     var sess: LuaSession = {
         active = ctx.ok,
         vm = vm,
         fn_sources = ctx.fn_sources,
+        route_hooks = ctx.route_hooks,
     };
     return { cfg = cfg, session = sess };
 };

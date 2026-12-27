@@ -123,6 +123,48 @@ surf.certs = {
   -- { match = "://intranet\\.local/", file = "intranet.pem" },
 }
 
+-- Pluggable sandbox defaults.
+surf.sandbox.engine = "bwrap"
+surf.sandbox.default_isolation = "full"
+surf.sandbox.seccomp = "browser"
+surf.sandbox.landlock = true
+surf.sandbox.gpu = true
+surf.sandbox.audio = false
+surf.sandbox.dbus = "none"
+
+-- Isolated container definitions and dynamic route hooks.
+-- surf.container("work", {
+--   badge = "WORK",
+--   color = "#9ece6a",
+--   isolation = "full",
+--   strict = true,
+--   fallback = "default",
+--   match = { "github.com", "*.github.com", "re:^https://docs\\." },
+--   options = { javascript = true, strict_tls = true },
+--   sandbox = { gpu = true, audio = false, dbus = "portal" },
+-- })
+--
+-- surf.container("tor", {
+--   badge = "TOR",
+--   color = "#bb9af7",
+--   isolation = "full",
+--   ephemeral = true,
+--   net = "isolated",
+--   proxy = "socks5h://127.0.0.1:9050",
+--   timezone = "UTC",
+--   locale = "en_US.UTF-8",
+--   sandbox = { gpu = false, audio = false, seccomp = "strict", allow_handoff = false },
+-- })
+--
+-- surf.on.route(function(ev)
+--   if ev.host == "ads.example.com" then
+--     return { action = "block" }
+--   end
+--   if ev.host == "github.com" then
+--     return { container = "work" }
+--   end
+-- end)
+
 -- Keybindings: action string, { action = "...", arg = ... }, or false to unbind.
 surf.keys["ctrl+l"] = "omnibar"
 surf.keys["ctrl+f"] = "findbar"

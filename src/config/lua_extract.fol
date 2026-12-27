@@ -30,6 +30,7 @@ fun surf_bool_option_keys(): vec[str] = {
         "surf_useragent",
         "strict_disable_js",
         "zen_history",
+        "vim_mode",
     };
 };
 

@@ -1,0 +1,423 @@
+// Extractors for surf.sandbox, surf.containers, surf.on.route hooks, and route evaluation.
+
+// Extract a 1-based Lua string array, recording an error for any non-string item.
+pro (SurfExtractCtx[mut, bor])extract_str_array(
+    v[bor]: lheap::Vm,
+    tid: int,
+    label: str,
+): vec[str] = {
+    var lbr: str = .byte_to_str(91);
+    var rbr: str = .byte_to_str(93);
+    var n: int = lheap::table_raw_len(v, tid);
+    var[mut] out: vec[str] = {};
+    var[mut] i: int = 1;
+    loop (i <= n) {
+        var ev: lval::Value = lheap::table_raw_get(v, tid, lval::Value::Int(i));
+        when (lval_str_opt(v, [bor]ev)) {
+            on (s) { out.push(s); }
+            * { self.err(label + lbr + std::fmt::int_to_str(i) + rbr + " must be a string"); }
+        };
+        i = i + 1;
+    };
+    return out;
+};
+
+// Extract surf.sandbox global settings into self.sandbox.
+pro (SurfExtractCtx[mut, bor])extract_sandbox(v[bor]: lheap::Vm, tid: int): non = {
+    var allowed: vec[str] = {
+        "engine", "default_isolation", "seccomp", "landlock", "gpu", "audio",
+        "dbus", "ro_binds", "rw_binds", "max_mem_mb", "max_pids",
+    };
+    self.check_known_keys(v, tid, "surf.sandbox", [bor]allowed);
+    var[mut] sb: LuaSandboxPatch = self.sandbox;
+
+    var eng_v: lval::Value = tbl_get(v, tid, "engine");
+    if (not lval::is_nil([bor]eng_v)) {
+        when (lval_str_opt(v, [bor]eng_v)) {
+            on (raw) {
+                var eng: str = std::strn::trim(raw);
+                if (is_valid_sandbox_engine(eng)) {
+                    sb.has_engine = true;
+                    sb.engine = eng;
+                } else {
+                    self.err("surf.sandbox.engine must be 'bwrap', 'landlock', 'none', 'plugin:<name>', or 'cmd:<path>'");
+                };
+            }
+            * { self.err("surf.sandbox.engine must be a string"); }
+        };
+    } else {};
+
+    var iso_vals: vec[str] = { "full", "session", "none" };
+    var iso: str = self.opt_enum_field(v, tid, "default_isolation", "surf.sandbox", [bor]iso_vals, "'full', 'session', or 'none'");
+    if (.len(iso) > 0) { sb.has_default_isolation = true; sb.default_isolation = iso; } else {};
+
+    var sec_vals: vec[str] = { "off", "browser", "strict" };
+    var sec: str = self.opt_enum_field(v, tid, "seccomp", "surf.sandbox", [bor]sec_vals, "'off', 'browser', or 'strict'");
+    if (.len(sec) > 0) { sb.has_seccomp = true; sb.seccomp = sec; } else {};
+
+    var dbus_vals: vec[str] = { "none", "portal", "session" };
+    var db: str = self.opt_enum_field(v, tid, "dbus", "surf.sandbox", [bor]dbus_vals, "'none', 'portal', or 'session'");
+    if (.len(db) > 0) { sb.has_dbus = true; sb.dbus = db; } else {};
+
+    var ll: int = self.opt_bool_field(v, tid, "landlock", "surf.sandbox");
+    if (ll >= 0) { sb.has_landlock = true; sb.landlock = (ll != 0); } else {};
+
+    var gpu: int = self.opt_bool_field(v, tid, "gpu", "surf.sandbox");
+    if (gpu >= 0) { sb.has_gpu = true; sb.gpu = (gpu != 0); } else {};
+
+    var aud: int = self.opt_bool_field(v, tid, "audio", "surf.sandbox");
+    if (aud >= 0) { sb.has_audio = true; sb.audio = (aud != 0); } else {};
+
+    sb.ro_binds = self.opt_str_array_field(v, tid, "ro_binds", "surf.sandbox");
+    sb.rw_binds = self.opt_str_array_field(v, tid, "rw_binds", "surf.sandbox");
+
+    var mem: int = self.opt_nonneg_int_field(v, tid, "max_mem_mb", "surf.sandbox");
+    if (mem >= 0) { sb.max_mem_mb = mem; } else {};
+
+    var pids: int = self.opt_nonneg_int_field(v, tid, "max_pids", "surf.sandbox");
+    if (pids >= 0) { sb.max_pids = pids; } else {};
+
+    self.sandbox = sb;
+    return;
+};
+
+// Extract a container proxy setting (URI/keyword string or structured table).
+pro (SurfExtractCtx[mut, bor])extract_proxy(
+    v[bor]: lheap::Vm,
+    val[bor]: lval::Value,
+    label: str,
+): LuaProxyPatch = {
+    var[mut] px: LuaProxyPatch = empty_lua_proxy_patch();
+    if (lval::is_nil(val)) { return px; } else {};
+    when (val) {
+        is (lval::Value::Str(sid)) {
+            var s: str = std::strn::trim(lheap::str_to_str(v, sid));
+            var sl: str = std::strn::to_lower(s);
+            if (sl == "none" or sl == "direct") {
+                px.has_proxy = true;
+                px.mode = "none";
+            } else if (sl == "default" or sl == "system") {
+                px.has_proxy = true;
+                px.mode = "default";
+            } else if (is_valid_proxy_uri(s)) {
+                px.has_proxy = true;
+                px.mode = "custom";
+                px.default_uri = s;
+            } else {
+                self.err(label + " must be 'none', 'default', or a valid proxy URI");
+            };
+        }
+        is (lval::Value::Table(ptid)) {
+            var allowed: vec[str] = { "mode", "default", "http", "https", "bypass" };
+            self.check_known_keys(v, ptid, label, [bor]allowed);
+            px.has_proxy = true;
+
+            var mv: lval::Value = tbl_get(v, ptid, "mode");
+            if (not lval::is_nil([bor]mv)) {
+                when (lval_str_opt(v, [bor]mv)) {
+                    on (raw) {
+                        var m: str = std::strn::to_lower(std::strn::trim(raw));
+                        if (m == "none" or m == "direct") { px.mode = "none"; }
+                        else if (m == "default" or m == "system") { px.mode = "default"; }
+                        else if (m == "custom") { px.mode = "custom"; }
+                        else { self.err(label + ".mode must be 'default', 'none', or 'custom'"); };
+                    }
+                    * { self.err(label + ".mode must be a string"); }
+                };
+            } else {};
+
+            var du: str = self.opt_str_field(v, ptid, "default", label);
+            if (.len(du) > 0) {
+                if (is_valid_proxy_uri(du)) { px.default_uri = du; }
+                else { self.err(label + ".default must be a valid proxy URI"); };
+            } else {};
+
+            var hu: str = self.opt_str_field(v, ptid, "http", label);
+            if (.len(hu) > 0) {
+                if (is_valid_proxy_uri(hu)) { px.http_uri = hu; }
+                else { self.err(label + ".http must be a valid proxy URI"); };
+            } else {};
+
+            var hsu: str = self.opt_str_field(v, ptid, "https", label);
+            if (.len(hsu) > 0) {
+                if (is_valid_proxy_uri(hsu)) { px.https_uri = hsu; }
+                else { self.err(label + ".https must be a valid proxy URI"); };
+            } else {};
+
+            px.bypass = self.opt_str_array_field(v, ptid, "bypass", label);
+
+            if (.len(px.mode) == 0) {
+                if (.len(px.default_uri) > 0 or .len(px.http_uri) > 0 or .len(px.https_uri) > 0) {
+                    px.mode = "custom";
+                } else {
+                    px.mode = "default";
+                };
+            } else {};
+        }
+        * { self.err(label + " must be a string or table"); }
+    };
+    return px;
+};
+
+// Extract per-container sandbox overrides.
+pro (SurfExtractCtx[mut, bor])extract_container_sandbox(
+    v[bor]: lheap::Vm,
+    tid: int,
+    label: str,
+): LuaContainerSandboxPatch = {
+    var allowed: vec[str] = {
+        "gpu", "audio", "dbus", "seccomp", "landlock", "allow_handoff",
+        "downloads", "ro_binds", "rw_binds", "max_mem_mb", "max_pids",
+    };
+    self.check_known_keys(v, tid, label, [bor]allowed);
+    var[mut] sb: LuaContainerSandboxPatch = empty_lua_container_sandbox_patch();
+
+    var gpu: int = self.opt_bool_field(v, tid, "gpu", label);
+    if (gpu >= 0) { sb.has_gpu = true; sb.gpu = (gpu != 0); } else {};
+
+    var aud: int = self.opt_bool_field(v, tid, "audio", label);
+    if (aud >= 0) { sb.has_audio = true; sb.audio = (aud != 0); } else {};
+
+    var dbus_vals: vec[str] = { "none", "portal", "session" };
+    var db: str = self.opt_enum_field(v, tid, "dbus", label, [bor]dbus_vals, "'none', 'portal', or 'session'");
+    if (.len(db) > 0) { sb.has_dbus = true; sb.dbus = db; } else {};
+
+    var sec_vals: vec[str] = { "off", "browser", "strict" };
+    var sec: str = self.opt_enum_field(v, tid, "seccomp", label, [bor]sec_vals, "'off', 'browser', or 'strict'");
+    if (.len(sec) > 0) { sb.has_seccomp = true; sb.seccomp = sec; } else {};
+
+    var ll: int = self.opt_bool_field(v, tid, "landlock", label);
+    if (ll >= 0) { sb.has_landlock = true; sb.landlock = (ll != 0); } else {};
+
+    var ah: int = self.opt_bool_field(v, tid, "allow_handoff", label);
+    if (ah >= 0) { sb.has_allow_handoff = true; sb.allow_handoff = (ah != 0); } else {};
+
+    sb.downloads = self.opt_str_field(v, tid, "downloads", label);
+    sb.ro_binds = self.opt_str_array_field(v, tid, "ro_binds", label);
+    sb.rw_binds = self.opt_str_array_field(v, tid, "rw_binds", label);
+
+    var mem: int = self.opt_nonneg_int_field(v, tid, "max_mem_mb", label);
+    if (mem >= 0) { sb.max_mem_mb = mem; } else {};
+
+    var pids: int = self.opt_nonneg_int_field(v, tid, "max_pids", label);
+    if (pids >= 0) { sb.max_pids = pids; } else {};
+    return sb;
+};
+
+// Extract a single container definition table into self.containers.
+pro (SurfExtractCtx[mut, bor])extract_container_entry(
+    v[bor]: lheap::Vm,
+    cname: str,
+    etid: int,
+    label: str,
+): non = {
+    var allowed: vec[str] = {
+        "badge", "color", "isolation", "ephemeral", "strict", "fallback",
+        "net", "proxy", "timezone", "locale", "user_agent", "match", "options", "sandbox",
+    };
+    self.check_known_keys(v, etid, label, [bor]allowed);
+
+    var badge: str = self.opt_str_field(v, etid, "badge", label);
+    var color: str = self.opt_str_field(v, etid, "color", label);
+    var iso_vals: vec[str] = { "full", "session", "none" };
+    var iso: str = self.opt_enum_field(v, etid, "isolation", label, [bor]iso_vals, "'full', 'session', or 'none'");
+    var eph_i: int = self.opt_bool_field(v, etid, "ephemeral", label);
+    var str_i: int = self.opt_bool_field(v, etid, "strict", label);
+    var fallback: str = self.opt_str_field(v, etid, "fallback", label);
+    if (.len(fallback) > 0 and not is_valid_container_name(fallback)) {
+        self.err(label + ".fallback must match [a-z0-9_-]{1,32}");
+    } else {};
+
+    var net_vals: vec[str] = { "host", "isolated", "none" };
+    var net: str = self.opt_enum_field(v, etid, "net", label, [bor]net_vals, "'host', 'isolated', or 'none'");
+    var pv: lval::Value = tbl_get(v, etid, "proxy");
+    var px: LuaProxyPatch = self.extract_proxy(v, [bor]pv, label + ".proxy");
+    var tz: str = self.opt_str_field(v, etid, "timezone", label);
+    var loc: str = self.opt_str_field(v, etid, "locale", label);
+    var ua: str = self.opt_str_field(v, etid, "user_agent", label);
+
+    var[mut] match_hosts: vec[str] = {};
+    var[mut] match_regex: vec[str] = {};
+    var raw_matches: vec[str] = self.opt_str_array_field(v, etid, "match", label);
+    var[mut] mi: int = 0;
+    loop (mi < .len(raw_matches)) {
+        var m: str = std::strn::trim(raw_matches[mi]);
+        if (std::strn::starts_with(m, "re:")) {
+            var pat: str = std::strn::sub(m, 3, .len(m) - 3);
+            if (.len(pat) == 0) {
+                self.err(label + ".match regex pattern must be non-empty");
+            } else {
+                match_regex.push(pat);
+            };
+        } else if (.len(m) == 0) {
+            self.err(label + ".match entry must be non-empty");
+        } else {
+            match_hosts.push(m);
+        };
+        mi = mi + 1;
+    };
+
+    var[mut] oints: vec[LuaIntSetting] = {};
+    var[mut] ostrs: vec[LuaStrSetting] = {};
+    var[mut] oflts: vec[LuaFltSetting] = {};
+    var ov: lval::Value = tbl_get(v, etid, "options");
+    when ([bor]ov) {
+        is (lval::Value::Table(otid)) {
+            self.extract_options_into(v, otid, label + ".options", false, [mut, bor]oints, [mut, bor]ostrs, [mut, bor]oflts);
+        }
+        * { if (not lval::is_nil([bor]ov)) { self.err(label + ".options must be a table"); } else {}; }
+    };
+
+    var[mut] csb: LuaContainerSandboxPatch = empty_lua_container_sandbox_patch();
+    var sbv: lval::Value = tbl_get(v, etid, "sandbox");
+    when ([bor]sbv) {
+        is (lval::Value::Table(stid)) {
+            csb = self.extract_container_sandbox(v, stid, label + ".sandbox");
+        }
+        * { if (not lval::is_nil([bor]sbv)) { self.err(label + ".sandbox must be a table"); } else {}; }
+    };
+
+    var[mut] ctrs: vec[LuaContainerPatch] = self.containers;
+    ctrs.push({
+        name = cname,
+        badge = badge,
+        color = color,
+        isolation = iso,
+        ephemeral = (eph_i == 1),
+        strict = (str_i == 1),
+        fallback = fallback,
+        net = net,
+        proxy = px,
+        timezone = tz,
+        locale = loc,
+        user_agent = ua,
+        match_hosts = match_hosts,
+        match_regex = match_regex,
+        option_ints = oints,
+        option_strs = ostrs,
+        option_flts = oflts,
+        sandbox = csb,
+    });
+    self.containers = ctrs;
+    return;
+};
+
+// Extract all entries in surf.containers table.
+pro (SurfExtractCtx[mut, bor])extract_containers(v[bor]: lheap::Vm, tid: int): non = {
+    var[mut] ckey: lval::Value = lval::Value::Nil;
+    loop (true) {
+        var np: lheap::NextPair = lheap::table_next(v, tid, ckey) || on(_) { empty_next_pair() };
+        if (not np.found) { break; } else {};
+        ckey = np.key;
+        when (lval_str_opt(v, [bor]np.key)) {
+            on (cname) {
+                var label: str = "surf.containers[\"" + cname + "\"]";
+                if (not is_valid_container_name(cname)) {
+                    self.err("invalid container name '" + cname + "': must match [a-z0-9_-]{1,32}");
+                } else {
+                    when ([bor]np.value) {
+                        is (lval::Value::Table(etid)) {
+                            self.extract_container_entry(v, cname, etid, label);
+                        }
+                        * { self.err(label + " must be a table"); }
+                    };
+                };
+            }
+            * { self.err("surf.containers keys must be strings"); }
+        };
+    };
+    return;
+};
+
+// Extract registered surf.on.route hooks from the VM registry.
+pro (SurfExtractCtx[mut, bor])extract_route_hooks(v[bor]: lheap::Vm): non = {
+    var reg: int = v.registry_table;
+    var hv: lval::Value = lheap::table_raw_get_cstr(v, reg, "_SURF_ROUTE_HOOKS");
+    when ([bor]hv) {
+        is (lval::Value::Table(htid)) {
+            var n: int = lheap::table_raw_len(v, htid);
+            var[mut] hooks: vec[lval::Value] = self.route_hooks;
+            var[mut] i: int = 1;
+            loop (i <= n) {
+                var fn_v: lval::Value = lheap::table_raw_get(v, htid, lval::Value::Int(i));
+                if (is_lua_callable(v, [bor]fn_v)) {
+                    hooks.push(fn_v);
+                } else {};
+                i = i + 1;
+            };
+            self.route_hooks = hooks;
+        }
+        * {}
+    };
+    return;
+};
+
+// Execute registered surf.on.route hooks in order with fault isolation.
+pro[exp] eval_lua_route(
+    sess[mut, bor]: LuaSession,
+    url: str,
+    host: str,
+    scheme: str,
+    src_container: str,
+    is_click: bol,
+): LuaRouteDecision = {
+    var[mut] out: LuaRouteDecision = { kind = ROUTE_NONE, container = "", err = "" };
+    if (not sess.active) { return out; } else {};
+    var n: int = .len(sess.route_hooks);
+    if (n == 0) { return out; } else {};
+
+    var ev_tid: int = lheap::table_new([mut, bor]sess.vm, 0, 6);
+    var u_sid: int = lheap::intern_str([mut, bor]sess.vm, url);
+    var h_sid: int = lheap::intern_str([mut, bor]sess.vm, host);
+    var s_sid: int = lheap::intern_str([mut, bor]sess.vm, scheme);
+    var c_sid: int = lheap::intern_str([mut, bor]sess.vm, src_container);
+    lheap::set_field_str([mut, bor]sess.vm, ev_tid, "url", lval::Value::Str(u_sid));
+    lheap::set_field_str([mut, bor]sess.vm, ev_tid, "host", lval::Value::Str(h_sid));
+    lheap::set_field_str([mut, bor]sess.vm, ev_tid, "scheme", lval::Value::Str(s_sid));
+    lheap::set_field_str([mut, bor]sess.vm, ev_tid, "source_container", lval::Value::Str(c_sid));
+    lheap::set_field_str([mut, bor]sess.vm, ev_tid, "is_click", lval::Value::Bool(is_click));
+    var reg: int = sess.vm.registry_table;
+    lheap::set_field_str([mut, bor]sess.vm, reg, "_SURF_ROUTE_EV", lval::Value::Table(ev_tid));
+
+    var call_args: vec[lval::Value] = { lval::Value::Table(ev_tid) };
+    var empty_ret: vec[lval::Value] = {};
+    var[mut] last_err: str = "";
+    var[mut] i: int = 0;
+    loop (i < n) {
+        var hook_fn: lval::Value = sess.route_hooks[i];
+        var res: vec[lval::Value] = lvm::run_callable([mut, bor]sess.vm, hook_fn, [bor]call_args, dispatch_surf_native) || on(e) {
+            if (.len(last_err) > 0) { last_err = last_err + "; " + e.msg; }
+            else { last_err = e.msg; };
+            empty_ret
+        };
+        if (.len(res) > 0) {
+            when ([bor]res[0]) {
+                is (lval::Value::Table(rtid)) {
+                    var av: lval::Value = tbl_get([bor]sess.vm, rtid, "action");
+                    when (lval_str_opt([bor]sess.vm, [bor]av)) {
+                        on (act) {
+                            if (std::strn::to_lower(std::strn::trim(act)) == "block") {
+                                return { kind = ROUTE_BLOCK, container = "", err = last_err };
+                            } else {};
+                        }
+                        * {}
+                    };
+                    var cv: lval::Value = tbl_get([bor]sess.vm, rtid, "container");
+                    when (lval_str_opt([bor]sess.vm, [bor]cv)) {
+                        on (cname) {
+                            var trimmed: str = std::strn::trim(cname);
+                            if (.len(trimmed) > 0) {
+                                return { kind = ROUTE_CONTAINER, container = trimmed, err = last_err };
+                            } else {};
+                        }
+                        * {}
+                    };
+                }
+                * {}
+            };
+        } else {};
+        i = i + 1;
+    };
+    out.err = last_err;
+    return out;
+};

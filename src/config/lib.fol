@@ -10,6 +10,10 @@ use lstd: pkg = {"luna/stdlib"};
 con[exp] DIAG_WARN: int = 1;
 con[exp] DIAG_ERROR: int = 2;
 
+con[exp] ROUTE_NONE: int = 0;
+con[exp] ROUTE_CONTAINER: int = 1;
+con[exp] ROUTE_BLOCK: int = 2;
+
 typ[exp] ConfigDiag: rec = {
     level: int,
     file: str,
@@ -86,10 +90,88 @@ typ[exp] LuaQueryItem: rec = {
     score: int,
 };
 
+typ[exp] LuaSandboxPatch: rec = {
+    has_engine: bol,
+    engine: str,
+    has_default_isolation: bol,
+    default_isolation: str,
+    has_seccomp: bol,
+    seccomp: str,
+    has_landlock: bol,
+    landlock: bol,
+    has_gpu: bol,
+    gpu: bol,
+    has_audio: bol,
+    audio: bol,
+    has_dbus: bol,
+    dbus: str,
+    ro_binds: vec[str],
+    rw_binds: vec[str],
+    max_mem_mb: int,
+    max_pids: int,
+};
+
+typ[exp] LuaProxyPatch: rec = {
+    has_proxy: bol,
+    mode: str,
+    default_uri: str,
+    http_uri: str,
+    https_uri: str,
+    bypass: vec[str],
+};
+
+typ[exp] LuaContainerSandboxPatch: rec = {
+    has_gpu: bol,
+    gpu: bol,
+    has_audio: bol,
+    audio: bol,
+    has_dbus: bol,
+    dbus: str,
+    has_seccomp: bol,
+    seccomp: str,
+    has_landlock: bol,
+    landlock: bol,
+    has_allow_handoff: bol,
+    allow_handoff: bol,
+    downloads: str,
+    ro_binds: vec[str],
+    rw_binds: vec[str],
+    max_mem_mb: int,
+    max_pids: int,
+};
+
+typ[exp] LuaContainerPatch: rec = {
+    name: str,
+    badge: str,
+    color: str,
+    isolation: str,
+    ephemeral: bol,
+    strict: bol,
+    fallback: str,
+    net: str,
+    proxy: LuaProxyPatch,
+    timezone: str,
+    locale: str,
+    user_agent: str,
+    match_hosts: vec[str],
+    match_regex: vec[str],
+    option_ints: vec[LuaIntSetting],
+    option_strs: vec[LuaStrSetting],
+    option_flts: vec[LuaFltSetting],
+    sandbox: LuaContainerSandboxPatch,
+};
+
+typ[exp] LuaRouteDecision: rec = {
+    kind: int,
+    container: str,
+    err: str,
+};
+
 typ[exp] LuaSession: rec = {
     active: bol,
     vm: lheap::Vm,
     fn_sources: vec[LuaFnSource],
+    route_hooks: vec[lval::Value],
 };
 
 typ[exp] LuaConfigResult: rec = {
@@ -114,11 +196,37 @@ typ[exp] LuaConfigResult: rec = {
     ui_progress_bar: int,
     engines: vec[LuaEnginePatch],
     sources: vec[LuaSourcePatch],
+    sandbox: LuaSandboxPatch,
+    containers: vec[LuaContainerPatch],
 };
 
 typ[exp] LuaSessionResult: rec = {
     cfg: LuaConfigResult,
     session: LuaSession,
+};
+
+fun[exp] empty_lua_sandbox_patch(): LuaSandboxPatch = {
+    return {
+        has_engine = false, engine = "", has_default_isolation = false, default_isolation = "",
+        has_seccomp = false, seccomp = "", has_landlock = false, landlock = false,
+        has_gpu = false, gpu = false, has_audio = false, audio = false,
+        has_dbus = false, dbus = "", ro_binds = {}, rw_binds = {}, max_mem_mb = 0, max_pids = 0,
+    };
+};
+
+fun[exp] empty_lua_proxy_patch(): LuaProxyPatch = {
+    return {
+        has_proxy = false, mode = "", default_uri = "", http_uri = "", https_uri = "", bypass = {},
+    };
+};
+
+fun[exp] empty_lua_container_sandbox_patch(): LuaContainerSandboxPatch = {
+    return {
+        has_gpu = false, gpu = false, has_audio = false, audio = false,
+        has_dbus = false, dbus = "", has_seccomp = false, seccomp = "",
+        has_landlock = false, landlock = false, has_allow_handoff = false, allow_handoff = false,
+        downloads = "", ro_binds = {}, rw_binds = {}, max_mem_mb = 0, max_pids = 0,
+    };
 };
 
 fun[exp] empty_lua_config_result(path: str, found: bol): LuaConfigResult = {
@@ -144,11 +252,13 @@ fun[exp] empty_lua_config_result(path: str, found: bol): LuaConfigResult = {
         ui_progress_bar = 0,
         engines = {},
         sources = {},
+        sandbox = empty_lua_sandbox_patch(),
+        containers = {},
     };
 };
 
 pro[exp] empty_lua_session(): LuaSession = {
-    return { active = false, vm = lheap::new_vm(), fn_sources = {} };
+    return { active = false, vm = lheap::new_vm(), fn_sources = {}, route_hooks = {} };
 };
 
 fun[exp] config_path_from(xdg_config: str, home: str): str = {
