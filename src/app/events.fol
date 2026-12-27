@@ -212,7 +212,7 @@ pro handle_load_changed(
         var inst_id: str = c.instance_id;
         set_client(app, idx, c);
         set_uri_parameters(b, wl, app, idx, ev_uri, core::LOAD_COMMITTED);
-        apply_web_theme_to_client(b, [bor]app, idx, false);
+        on_client_nav_web_theme(b, [bor]app, idx, ev_uri);
         app.dbus.emit_uri_changed(inst_id, ev_uri);
     } else if (ev.code == bridge::LOAD_FINISHED) {
         var[mut] c: ClientState = get_client([bor]app, idx);
@@ -221,7 +221,6 @@ pro handle_load_changed(
         set_client(app, idx, c);
         set_uri_parameters(b, wl, app, idx, ev_uri, core::LOAD_FINISHED);
         run_script(b, [bor]app, idx);
-        apply_web_theme_to_client(b, [bor]app, idx, false);
         if (app.cfg.params[core::P_EPHEMERAL].ival == 0) {
             core::record_surf_history(app.history_path, hist_title, ev_uri);
             app.surf_history = core::load_surf_history(app.history_path, 500);
@@ -248,6 +247,7 @@ pro[exp] handle_bridge_event(
         var c: ClientState = new_client_state(ev.view_id, inst_id, init_ps);
         var nidx: int = push_client(app, c);
         apply_all_initial_settings(b, app, nidx);
+        apply_web_theme_to_client(b, [bor]app, nidx, false);
         return;
     } else {};
     if (k == bridge::EV_DECIDE_POLICY) { handle_decide_policy(b, app, ev); return; } else {};

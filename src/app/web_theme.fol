@@ -173,7 +173,7 @@ pro[exp] sync_app_colors_from_patch(
     return;
 };
 
-// Inject or remove web-theme CSS and dynamic JS runtime on a single client view.
+// Inject or remove web-theme background, CSS, and document-start JS runtime on a client view.
 pro[exp] apply_web_theme_to_client(
     b[bor]: bridge::Bridge,
     app[bor]: App,
@@ -189,19 +189,46 @@ pro[exp] apply_web_theme_to_client(
         and not core::web_theme_excluded([bor]app.web_theme, uri);
 
     apply_client_styles(b, app, idx);
+    bridge::view_clear_scripts(b, cid);
 
     if (active) {
+        bridge::view_set_background_color(b, cid, app.ansi_palette.bg, 255);
         var css: str = core::build_web_theme_css([bor]app.ansi_palette, [bor]app.web_theme);
         if (.len(css) > 0) { bridge::view_add_style(b, cid, css); } else {};
         if (app.web_theme.mode == core::WEB_THEME_DYNAMIC) {
+            var sh_js: str = core::build_web_theme_shadow_hook_js();
+            if (.len(sh_js) > 0) { bridge::view_add_user_script(b, cid, sh_js, true, true, false); } else {};
             var js: str = core::build_web_theme_js([bor]app.ansi_palette, [bor]app.web_theme);
-            if (.len(js) > 0) { bridge::view_eval_js(b, cid, js, true); } else {};
+            if (.len(js) > 0) {
+                bridge::view_add_user_script(b, cid, js, true, true, true);
+                if (live_update) { bridge::view_eval_js(b, cid, js, true); } else {};
+            } else {};
         } else if (live_update) {
             bridge::view_eval_js(b, cid, core::build_web_theme_disable_js(), true);
         } else {};
-    } else if (live_update) {
-        bridge::view_eval_js(b, cid, core::build_web_theme_disable_js(), true);
-    } else {};
+    } else {
+        bridge::view_set_background_color(b, cid, 0xffffff, 255);
+        if (live_update) {
+            bridge::view_eval_js(b, cid, core::build_web_theme_disable_js(), true);
+        } else {};
+    };
+    return;
+};
+
+// Re-sync web-theme stylesheets/scripts after a navigation commits without double-thrashing.
+pro[exp] on_client_nav_web_theme(
+    b[bor]: bridge::Bridge,
+    app[bor]: App,
+    idx: int,
+    uri: str,
+): non = {
+    if (idx < 0 or idx >= .len(app.clients)) { return; } else {};
+    var excluded: bol = core::web_theme_excluded([bor]app.web_theme, uri);
+    var active: bol = app.web_theme.enabled
+        and app.web_theme.mode != core::WEB_THEME_OFF
+        and app.ansi_palette.loaded
+        and not excluded;
+    apply_web_theme_to_client(b, app, idx, excluded or active);
     return;
 };
 
@@ -209,9 +236,11 @@ pro[exp] apply_web_theme_to_client(
 pro[exp] apply_web_theme_all(b[bor]: bridge::Bridge, app[mut, bor]: App, live_update: bol): non = {
     if (app.ansi_palette.loaded) {
         app.prefer_light = app.ansi_palette.is_light;
-        if (app.web_theme.enabled) {
+        if (app.web_theme.enabled and app.web_theme.mode != core::WEB_THEME_OFF) {
             bridge::set_dark_mode(b, not app.ansi_palette.is_light);
-        } else {};
+        } else {
+            bridge::set_dark_mode(b, app.cfg.params[core::P_DARK_MODE].ival != 0);
+        };
     } else {};
     var n: int = .len(app.clients);
     var[mut] i: int = 0;

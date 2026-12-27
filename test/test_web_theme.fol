@@ -124,17 +124,39 @@ pro[] run_web_theme_tests(): int = {
     cfg_ov.accent_hex = "#e06c75";
     var ui_ov: core::UiPalette = core::palette_to_ui_palette([bor]pal_lule, [bor]cfg_ov);
 
+    var dk_ok_bg: core::Oklch = core::rgb_to_oklch(tok_dk.bg);
+    var dk_ok_s1: core::Oklch = core::rgb_to_oklch(tok_dk.s1);
+    var dk_ok_s2: core::Oklch = core::rgb_to_oklch(tok_dk.s2);
+    var dk_ok_s3: core::Oklch = core::rgb_to_oklch(tok_dk.s3);
+    var lule_real_json: str = "{" + wt_t_kv("theme", "dark") + "," + wt_t_q("special") + ":{"
+    + wt_t_kv("background", "#0c120b") + "," + wt_t_kv("foreground", "#f2fbf1") + ","
+    + wt_t_kv("cursor", "#93e189") + "}," + wt_t_q("colors") + ":["
+    + wt_t_q("#0c120b") + "," + wt_t_q("#93e189") + "," + wt_t_q("#83dabc") + ","
+    + wt_t_q("#7eacd1") + "," + wt_t_q("#81c678") + "," + wt_t_q("#6fbca2") + ","
+    + wt_t_q("#8270bb") + "," + wt_t_q("#70806d") + "," + wt_t_q("#a5b5a3") + ","
+    + wt_t_q("#49cd37") + "," + wt_t_q("#39be91") + "," + wt_t_q("#4aac3d") + ","
+    + wt_t_q("#4b9840") + "," + wt_t_q("#6ab560") + "," + wt_t_q("#418970") + ","
+    + wt_t_q("#f2fbf1") + "]}";
+    var pal_lule_real: core::AnsiPalette = core::parse_lule_wal_json(lule_real_json);
+    var tok_lule_real: core::WebTokens = core::derive_web_tokens([bor]pal_lule_real);
+
     bad = bad + expect_true(
-        "palette: derive_web_tokens and palette_to_ui_palette derive ramp, light mode, skins, accent",
+        "palette: Oklch 5-tier ladder, lule semantic hues, WCAG contrast, and UI skins",
         (not tok_dk.is_light) and tok_dk.bg == lc[0] and tok_dk.fg == lc[15]
         and tok_dk.accent == 0xff9e64 and tok_dk.on_accent == 0x11131a
-        and tok_dk.s1 != tok_dk.bg and tok_dk.s2 == 0x242733 and tok_dk.s3 == 0x2e3240
-        and tok_dk.border == 0x3d4254 and tok_dk.border_strong == 0x4d5368
+        and tok_dk.sunken != tok_dk.bg and tok_dk.s1 != tok_dk.bg
+        and dk_ok_bg.l < dk_ok_s1.l and dk_ok_s1.l < dk_ok_s2.l and dk_ok_s2.l < dk_ok_s3.l
+        and tok_dk.border != tok_dk.bg and tok_dk.border_strong != tok_dk.border
+        and core::wcag_contrast(tok_dk.fg, tok_dk.bg) > 10.0
         and tok_lt.is_light and tok_lt.bg == 0xf5f6fa and tok_lt.fg == 0x1c1e26
-        and tok_lt.accent == 0x2e7de9 and tok_lt.on_accent == 0xffffff
+        and tok_lt.accent == 0x2e7de9 and core::wcag_contrast(tok_lt.on_accent, tok_lt.accent) >= 4.5
         and tok_lt.s1 != tok_lt.bg and tok_lt.s2 != tok_lt.s1 and tok_lt.s3 != tok_lt.s2
+        and core::is_lule_palette([bor]pal_lule_real)
+        and tok_lule_real.accent == 0x93e189 and tok_lule_real.bad != 0x93e189
+        and tok_lule_real.fg2 == 0xa5b5a3 and tok_lule_real.muted == 0x70806d
+        and tok_lule_real.accent_deep == 0x49cd37
         and ui_tsu.skin == core::SKIN_TSUGUMORI and ui_tsu.theme_name == "lule"
-        and ui_tsu.page == 0x111318 and ui_tsu.primary == 0xff9e64 and ui_tsu.line == 0x3d4254
+        and ui_tsu.page == 0x111318 and ui_tsu.primary == 0xff9e64 and ui_tsu.line == tok_dk.border
         and ui_mat.skin == core::SKIN_MATERIAL and ui_mat.primary == 0xff9e64 and ui_mat.line != ui_tsu.line
         and ui_ov.primary == 0xe06c75 and ui_ov.line_strong != ui_tsu.line_strong
     );
@@ -151,17 +173,20 @@ pro[] run_web_theme_tests(): int = {
     var css_flt: str = core::build_web_theme_css([bor]pal_lule, [bor]wt_flt);
     var css_off: str = core::build_web_theme_css([bor]pal_lule, [bor]wt_off);
     var js_dyn: str = core::build_web_theme_js([bor]pal_lule, [bor]wt_dyn);
+    var js_upd: str = core::build_web_theme_update_js([bor]pal_lule, [bor]wt_dyn);
+    var js_shd: str = core::build_web_theme_shadow_hook_js();
     var js_off: str = core::build_web_theme_js([bor]pal_lule, [bor]wt_off);
     var js_dis: str = core::build_web_theme_disable_js();
 
     bad = bad + expect_true(
-        "web_theme: exclusion matching, CSS modes, and dynamic/disable JS builders",
+        "web_theme: exclusion matching, CSS modes, and dynamic/shadow/disable JS builders",
         core::web_theme_excluded([bor]wt_dyn, "https://figma.com/file/abc")
         and core::web_theme_excluded([bor]wt_dyn, "https://router.local/admin")
         and (not core::web_theme_excluded([bor]wt_dyn, "https://github.com/bresilla/surf"))
         and core::parse_web_theme_mode("filter", core::WEB_THEME_OFF) == core::WEB_THEME_FILTER
         and core::web_theme_mode_name(core::WEB_THEME_DYNAMIC) == "dynamic"
         and std::strn::contains(css_dyn, "--surf-bg: #111318")
+        and std::strn::contains(css_dyn, "--surf-sunken:")
         and std::strn::contains(css_dyn, "--surf-c0: #111318")
         and std::strn::contains(css_dyn, "--surf-accent: #ff9e64")
         and std::strn::contains(css_dyn, "color-scheme: dark")
@@ -172,8 +197,13 @@ pro[] run_web_theme_tests(): int = {
         and std::strn::contains(css_flt, "filter: invert")
         and .len(css_off) == 0 and .len(js_off) == 0
         and std::strn::contains(js_dyn, "__surfTheme")
-        and std::strn::contains(js_dyn, "MutationObserver")
+        and std::strn::contains(js_dyn, "@layer surf-wt")
+        and std::strn::contains(js_dyn, "adoptedStyleSheets")
+        and std::strn::contains(js_dyn, "dominantBg")
+        and std::strn::contains(js_dyn, "surfFetchCss")
         and std::strn::contains(js_dyn, "'--surf-bg':'#111318'")
+        and std::strn::contains(js_upd, "applyTokens")
+        and std::strn::contains(js_shd, "attachShadow")
         and std::strn::contains(js_dis, "__surfTheme") and std::strn::contains(js_dis, "disable()")
     );
 
