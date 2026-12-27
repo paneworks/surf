@@ -46,6 +46,7 @@ pro[] attach(app: Artifact): non = {
                     "engine_set_cookie_policy",
                     "engine_set_tls_strict",
                     "engine_set_cache_model",
+                    "engine_set_itp",
                     "engine_get_tls_pem",
                     "engine_clear_failed_cert",
                     "engine_policy_respond",
@@ -119,6 +120,10 @@ pro[] attach(app: Artifact): non = {
                 string = { "full_ua", "version" },
                 string_result = true,
             },
+            engine_set_proxy = {
+                handle_borrows = { "rt" },
+                string = { "default_uri", "ignore_csv", "scheme_csv" },
+            },
             engine_allow_tls_cert_file = {
                 handle_borrows = { "rt" },
                 string = { "cert_path", "host" },
@@ -129,6 +134,57 @@ pro[] attach(app: Artifact): non = {
                 writes = { "out_err" },
             },
             engine_get_tls_pem = { string_result = true },
+        },
+    });
+
+    app.add_c_import({
+        alias = "sandbox",
+        header = graph.file_from_root("native/sandbox.h"),
+        provider = graph.file_from_root("native/libsandbox.so"),
+        provider_kind = "dynamic",
+        system_headers = "host",
+        default_error = "infallible",
+        routines = {
+            sandbox_plugin_spawn = {
+                string = { "plugin_name", "spec_json" },
+                buffer = "err_buf",
+                buffer_length = "err_len",
+                writes = { "err_buf" },
+            },
+            sandbox_plugin_restrict = {
+                string = { "plugin_name", "spec_json" },
+                buffer = "err_buf",
+                buffer_length = "err_len",
+                writes = { "err_buf" },
+            },
+            sandbox_run_cmd_spec = {
+                string = { "cmd_path", "spec_json" },
+                buffer = "err_buf",
+                buffer_length = "err_len",
+                writes = { "err_buf" },
+            },
+            sandbox_landlock_restrict = {
+                string = { "ro_paths_nl", "rw_paths_nl" },
+                buffer = "err_buf",
+                buffer_length = "err_len",
+                writes = { "err_buf" },
+            },
+            sandbox_seccomp_make_fd = {
+                buffer = "err_buf",
+                buffer_length = "err_len",
+                writes = { "err_buf" },
+            },
+            sandbox_seccomp_apply_self = {
+                buffer = "err_buf",
+                buffer_length = "err_len",
+                writes = { "err_buf" },
+            },
+            sandbox_spawn_with_fd = {
+                string = { "exe", "argv_nl", "env_nl" },
+                buffer = "err_buf",
+                buffer_length = "err_len",
+                writes = { "err_buf" },
+            },
         },
     });
 

@@ -1,0 +1,124 @@
+// Dynamic libsandbox.so loader and FOL wrappers for plugin, Landlock, seccomp, and fd-passing spawn.
+
+use sandbox: pkg = {"sandbox"};
+
+typ[exp] SandboxCallResult: rec = {
+    ok: bol,
+    pid_or_fd: int,
+    err: str,
+};
+
+fun sb_new_err_buf(): vec[i8] = {
+    var[mut] buf: vec[i8] = {};
+    var[mut] i: int = 0;
+    loop (i < 512) {
+        buf.push(0);
+        i = i + 1;
+    };
+    return buf;
+};
+
+fun sb_cstr_from_i8(buf[bor]: vec[i8]): str = {
+    var[mut] out: vec[u8] = {};
+    var n: int = .len(buf);
+    var[mut] i: int = 0;
+    loop (i < n) {
+        var v: int = .widen(buf[i]);
+        if (v == 0) { break; } else {};
+        var b: u8 = .narrow(.bit_and(v, 255)) || 0;
+        out.push(b);
+        i = i + 1;
+    };
+    return .str_from_bytes(out);
+};
+
+pro sb_unavailable(): SandboxCallResult = {
+    var[mut] msg: str = sandbox::load_error();
+    if (.len(msg) == 0) { msg = "libsandbox.so unavailable"; } else {};
+    return { ok = false, pid_or_fd = 0 - 1, err = msg };
+};
+
+// Load libsandbox.so from SURF_SANDBOX_DIR, bridge library dirs, or system paths.
+pro[exp] ensure_sandbox(): bol = {
+    if (sandbox::available()) { return true; } else {};
+    var sdirs: vec[str] = dl_split_colon(std::os::env("SURF_SANDBOX_DIR"));
+    var sp: str = dl_try_dirs([bor]sdirs, "libsandbox.so");
+    if (.len(sp) > 0 and sandbox::load([bor]sp)) { return true; } else {};
+    var p: str = find_bridge_library("libsandbox.so");
+    if (.len(p) > 0 and sandbox::load([bor]p)) { return true; } else {};
+    var bare: str = "libsandbox.so";
+    if (sandbox::load([bor]bare)) { return true; } else {};
+    return false;
+};
+
+pro[exp] sandbox_load_error(): str = {
+    return sandbox::load_error();
+};
+
+pro[exp] sandbox_plugin_spawn(plugin_name: str, spec_json: str): SandboxCallResult = {
+    if (not ensure_sandbox()) { return sb_unavailable(); } else {};
+    var pn: str = plugin_name;
+    var sj: str = spec_json;
+    var[mut] ebuf: vec[i8] = sb_new_err_buf();
+    var rc: int = i32_to_int(sandbox::sandbox_plugin_spawn([bor]pn, [bor]sj, [mut, bor]ebuf));
+    return { ok = rc > 0, pid_or_fd = rc, err = sb_cstr_from_i8([bor]ebuf) };
+};
+
+pro[exp] sandbox_plugin_restrict(plugin_name: str, spec_json: str): SandboxCallResult = {
+    if (not ensure_sandbox()) { return sb_unavailable(); } else {};
+    var pn: str = plugin_name;
+    var sj: str = spec_json;
+    var[mut] ebuf: vec[i8] = sb_new_err_buf();
+    var rc: int = i32_to_int(sandbox::sandbox_plugin_restrict([bor]pn, [bor]sj, [mut, bor]ebuf));
+    return { ok = rc >= 0, pid_or_fd = rc, err = sb_cstr_from_i8([bor]ebuf) };
+};
+
+pro[exp] sandbox_run_cmd_spec(cmd_path: str, spec_json: str): SandboxCallResult = {
+    if (not ensure_sandbox()) { return sb_unavailable(); } else {};
+    var cp: str = cmd_path;
+    var sj: str = spec_json;
+    var[mut] ebuf: vec[i8] = sb_new_err_buf();
+    var rc: int = i32_to_int(sandbox::sandbox_run_cmd_spec([bor]cp, [bor]sj, [mut, bor]ebuf));
+    return { ok = rc > 0, pid_or_fd = rc, err = sb_cstr_from_i8([bor]ebuf) };
+};
+
+pro[exp] sandbox_landlock_restrict(
+    ro_paths_nl: str, rw_paths_nl: str, max_mem_mb: int, max_pids: int,
+): SandboxCallResult = {
+    if (not ensure_sandbox()) { return sb_unavailable(); } else {};
+    var ro: str = ro_paths_nl;
+    var rw: str = rw_paths_nl;
+    var[mut] ebuf: vec[i8] = sb_new_err_buf();
+    var rc: int = i32_to_int(sandbox::sandbox_landlock_restrict(
+        [bor]ro, [bor]rw, to_u64(max_mem_mb), to_u64(max_pids), [mut, bor]ebuf,
+    ));
+    return { ok = rc >= 0, pid_or_fd = rc, err = sb_cstr_from_i8([bor]ebuf) };
+};
+
+pro[exp] sandbox_seccomp_make_fd(profile: int): SandboxCallResult = {
+    if (not ensure_sandbox()) { return sb_unavailable(); } else {};
+    var[mut] ebuf: vec[i8] = sb_new_err_buf();
+    var rc: int = i32_to_int(sandbox::sandbox_seccomp_make_fd(to_u32(profile), [mut, bor]ebuf));
+    return { ok = rc >= 0, pid_or_fd = rc, err = sb_cstr_from_i8([bor]ebuf) };
+};
+
+pro[exp] sandbox_seccomp_apply_self(profile: int): SandboxCallResult = {
+    if (not ensure_sandbox()) { return sb_unavailable(); } else {};
+    var[mut] ebuf: vec[i8] = sb_new_err_buf();
+    var rc: int = i32_to_int(sandbox::sandbox_seccomp_apply_self(to_u32(profile), [mut, bor]ebuf));
+    return { ok = rc >= 0, pid_or_fd = rc, err = sb_cstr_from_i8([bor]ebuf) };
+};
+
+pro[exp] sandbox_spawn_with_fd(
+    exe: str, argv_nl: str, env_nl: str, pass_fd: int,
+): SandboxCallResult = {
+    if (not ensure_sandbox()) { return sb_unavailable(); } else {};
+    var ex: str = exe;
+    var av: str = argv_nl;
+    var ev: str = env_nl;
+    var[mut] ebuf: vec[i8] = sb_new_err_buf();
+    var rc: int = i32_to_int(sandbox::sandbox_spawn_with_fd(
+        [bor]ex, [bor]av, [bor]ev, to_i32(pass_fd), [mut, bor]ebuf,
+    ));
+    return { ok = rc > 0, pid_or_fd = rc, err = sb_cstr_from_i8([bor]ebuf) };
+};

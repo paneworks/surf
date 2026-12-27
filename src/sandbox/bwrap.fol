@@ -1,0 +1,206 @@
+// Bubblewrap and pasta argv compiler for SandboxSpec with fail-closed validation.
+
+pro bw_push_bind(args[mut, bor]: vec[str], b[bor]: BindMount, is_rw: bol): non = {
+    if (.len(b.src) == 0 or .len(b.dst) == 0) { return; } else {};
+    if (is_rw) {
+        if (b.optional) {
+            args.push("--bind-try");
+        } else {
+            args.push("--bind");
+        };
+    } else {
+        if (b.optional) {
+            args.push("--ro-bind-try");
+        } else {
+            args.push("--ro-bind");
+        };
+    };
+    args.push(b.src);
+    args.push(b.dst);
+    return;
+};
+
+// Compile a SandboxSpec into a deterministic bwrap (and optional pasta) launch plan.
+pro[exp] compile_bwrap_plan(
+    spec[bor]: SandboxSpec,
+    bwrap_bin: str,
+    pasta_bin: str,
+    seccomp_fd: int,
+): SandboxLaunchPlan = {
+    if (.len(bwrap_bin) == 0) {
+        return err_launch_plan("bwrap binary not found; refusing unsandboxed fallback");
+    } else {};
+
+    if (spec.net_mode == core::NET_ISOLATED
+        and spec.proxy_bridge_port <= 0
+        and .len(spec.proxy_bridge_host) > 0) {
+        return err_launch_plan("invalid isolated proxy bridge: host set without valid port");
+    } else {};
+
+    var use_pasta: bol = spec.net_mode == core::NET_ISOLATED and spec.proxy_bridge_port > 0;
+    if (use_pasta and .len(pasta_bin) == 0) {
+        return err_launch_plan("pasta binary not found for isolated proxy bridge; refusing host-network fallback");
+    } else {};
+
+    var[mut] bw: vec[str] = { bwrap_bin };
+    if (spec.unshare_user and not use_pasta) { bw.push("--unshare-user"); } else {};
+    if (spec.unshare_pid) { bw.push("--unshare-pid"); } else {};
+    if (spec.unshare_ipc) { bw.push("--unshare-ipc"); } else {};
+    if (spec.unshare_uts) { bw.push("--unshare-uts"); } else {};
+    if (spec.net_mode == core::NET_NONE or (spec.net_mode == core::NET_ISOLATED and not use_pasta)) {
+        bw.push("--unshare-net");
+    } else {};
+
+    bw.push("--die-with-parent");
+    bw.push("--new-session");
+    bw.push("--cap-drop");
+    bw.push("ALL");
+
+    if (spec.unshare_uts and .len(spec.hostname) > 0) {
+        bw.push("--hostname");
+        bw.push(spec.hostname);
+    } else {};
+
+    bw.push("--tmpfs");
+    bw.push("/");
+    bw.push("--proc");
+    bw.push("/proc");
+    bw.push("--dev");
+    bw.push("/dev");
+    bw.push("--tmpfs");
+    bw.push("/dev/shm");
+    bw.push("--tmpfs");
+    bw.push("/tmp");
+    bw.push("--tmpfs");
+    bw.push("/run");
+    bw.push("--dir");
+    bw.push("/run/surf");
+    bw.push("--dir");
+    bw.push("/home/surf");
+
+    if (spec.ephemeral) {
+        bw.push("--tmpfs");
+        bw.push("/home/surf");
+    } else {
+        if (.len(spec.home_host_dir) > 0) {
+            bw.push("--bind");
+            bw.push(spec.home_host_dir);
+            bw.push("/home/surf");
+        } else {};
+    };
+
+    if (.len(spec.downloads_host_dir) > 0) {
+        bw.push("--bind");
+        bw.push(spec.downloads_host_dir);
+        bw.push("/home/surf/Downloads");
+    } else {};
+
+    if (spec.gpu) {
+        bw.push("--dev-bind-try");
+        bw.push("/dev/dri");
+        bw.push("/dev/dri");
+        bw.push("--ro-bind-try");
+        bw.push("/sys/dev/char");
+        bw.push("/sys/dev/char");
+        bw.push("--ro-bind-try");
+        bw.push("/sys/devices");
+        bw.push("/sys/devices");
+        bw.push("--ro-bind-try");
+        bw.push("/sys/bus/pci");
+        bw.push("/sys/bus/pci");
+    } else {};
+
+    if (.len(spec.wayland_sock) > 0) {
+        bw.push("--bind");
+        bw.push(spec.wayland_sock);
+        bw.push("/run/surf/wayland-0");
+    } else {};
+
+    if (spec.allow_handoff and .len(spec.broker_sock) > 0) {
+        bw.push("--bind");
+        bw.push(spec.broker_sock);
+        bw.push("/run/surf/broker.sock");
+    } else {};
+
+    if (.len(spec.rpc_sock_dir) > 0) {
+        bw.push("--bind");
+        bw.push(spec.rpc_sock_dir);
+        bw.push("/run/surf/surf");
+    } else {};
+
+    var ro_b: vec[BindMount] = spec.ro_binds;
+    var[mut] ri: int = 0;
+    loop (ri < .len(ro_b)) {
+        var bm: BindMount = ro_b[ri];
+        bw_push_bind([mut, bor]bw, [bor]bm, false);
+        ri = ri + 1;
+    };
+
+    var rw_b: vec[BindMount] = spec.rw_binds;
+    var[mut] wi: int = 0;
+    loop (wi < .len(rw_b)) {
+        var bm: BindMount = rw_b[wi];
+        bw_push_bind([mut, bor]bw, [bor]bm, true);
+        wi = wi + 1;
+    };
+
+    bw.push("--clearenv");
+    var ek: vec[str] = spec.env_keys;
+    var ev: vec[str] = spec.env_vals;
+    var en: int = .min(.len(ek), .len(ev));
+    var[mut] ei: int = 0;
+    loop (ei < en) {
+        if (.len(ek[ei]) > 0) {
+            bw.push("--setenv");
+            bw.push(ek[ei]);
+            bw.push(ev[ei]);
+        } else {};
+        ei = ei + 1;
+    };
+
+    if (seccomp_fd >= 0) {
+        bw.push("--seccomp");
+        bw.push(std::fmt::int_to_str(seccomp_fd));
+    } else {};
+
+    bw.push("--");
+    var argv: vec[str] = spec.argv;
+    var[mut] ai: int = 0;
+    loop (ai < .len(argv)) {
+        bw.push(argv[ai]);
+        ai = ai + 1;
+    };
+
+    var[mut] final_bin: str = bwrap_bin;
+    var[mut] final_argv: vec[str] = bw;
+    if (use_pasta) {
+        final_bin = pasta_bin;
+        var[mut] pa: vec[str] = {
+            pasta_bin,
+            "--config-net",
+            "--no-dhcp",
+            "--no-dns",
+            "-T",
+            std::fmt::int_to_str(spec.proxy_bridge_port),
+            "--",
+        };
+        var[mut] bi: int = 0;
+        loop (bi < .len(bw)) {
+            pa.push(bw[bi]);
+            bi = bi + 1;
+        };
+        final_argv = pa;
+    } else {};
+
+    var[mut] plan: SandboxLaunchPlan = empty_launch_plan();
+    plan.ok = true;
+    plan.mode = LAUNCH_EXEC;
+    plan.binary = final_bin;
+    plan.argv = final_argv;
+    plan.env_keys = spec.env_keys;
+    plan.env_vals = spec.env_vals;
+    plan.spec_json = serialize_spec_json(spec);
+    plan.need_seccomp_fd = spec.seccomp_profile != core::SECCOMP_OFF;
+    plan.seccomp_profile = spec.seccomp_profile;
+    return plan;
+};

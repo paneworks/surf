@@ -1,0 +1,435 @@
+// SandboxSpec builder, JSON serializer, and Landlock path-list extractors.
+
+fun sp_u8_i(b: u8): int = {
+    var v: int = .widen(b);
+    return v;
+};
+
+fun sp_hex_digit(n: int): str = {
+    if (n < 10) { return std::strn::from_byte(48 + n); } else {};
+    return std::strn::from_byte(87 + n);
+};
+
+pro sp_push_bind_spec(
+    out[mut, bor]: vec[BindMount],
+    raw: str,
+    home_dir: str,
+    writable: bol,
+): non = {
+    var t: str = std::strn::trim(raw);
+    if (.len(t) == 0) { return; } else {};
+    var col: int = std::strn::find(t, std::strn::from_byte(58));
+    var[mut] src: str = t;
+    var[mut] dst: str = t;
+    if (col > 0 and col + 1 < .len(t)) {
+        src = std::strn::sub(t, 0, col);
+        dst = std::strn::sub(t, col + 1, .len(t) - col - 1);
+    } else {};
+    src = core::expand_tilde(src, home_dir);
+    dst = core::expand_tilde(dst, home_dir);
+    if (.len(src) > 0 and .len(dst) > 0) {
+        out.push({ src = src, dst = dst, writable = writable, optional = true });
+    } else {};
+    return;
+};
+
+pro sp_push_env(keys[mut, bor]: vec[str], vals[mut, bor]: vec[str], k: str, v: str): non = {
+    if (.len(k) == 0) { return; } else {};
+    keys.push(k);
+    vals.push(v);
+    return;
+};
+
+pro sp_pass_host_env(keys[mut, bor]: vec[str], vals[mut, bor]: vec[str], name: str): non = {
+    var v: str = std::os::env(name);
+    if (.len(v) > 0) {
+        keys.push(name);
+        vals.push(v);
+    } else {};
+    return;
+};
+
+// Build a SandboxSpec by merging global SandboxConfig and per-container overrides.
+pro[exp] build_sandbox_spec(
+    scfg[bor]: core::SandboxConfig,
+    cdef[bor]: core::ContainerDef,
+    home_dir: str,
+    wayland_sock: str,
+    broker_sock: str,
+    rpc_sock_dir: str,
+    child_argv: vec[str],
+): SandboxSpec = {
+    var[mut] engine: str = std::strn::trim(scfg.engine);
+    if (.len(engine) == 0) { engine = "bwrap"; } else {};
+
+    var ov: core::SandboxOverrides = cdef.sandbox_ov;
+    var prx: core::ProxyConfig = cdef.proxy;
+
+    var[mut] gpu: bol = scfg.gpu;
+    if (ov.has_gpu) { gpu = ov.gpu; } else {};
+    var[mut] audio: bol = scfg.audio;
+    if (ov.has_audio) { audio = ov.audio; } else {};
+    var[mut] dbus_mode: int = scfg.dbus;
+    if (ov.has_dbus) { dbus_mode = ov.dbus; } else {};
+    var[mut] seccomp_profile: int = scfg.seccomp;
+    if (ov.has_seccomp) { seccomp_profile = ov.seccomp; } else {};
+    var[mut] landlock_inner: bol = scfg.landlock;
+    if (ov.has_landlock) { landlock_inner = ov.landlock; } else {};
+    var[mut] allow_handoff: bol = true;
+    if (ov.has_allow_handoff) { allow_handoff = ov.allow_handoff; } else {};
+
+    var[mut] max_mem_mb: int = scfg.max_mem_mb;
+    if (ov.max_mem_mb > 0) { max_mem_mb = ov.max_mem_mb; } else {};
+    var[mut] max_pids: int = scfg.max_pids;
+    if (ov.max_pids > 0) { max_pids = ov.max_pids; } else {};
+
+    var[mut] hostname: str = "surf";
+    if (.len(cdef.name) > 0) { hostname = "surf-" + cdef.name; } else {};
+
+    var[mut] home_host_dir: str = "";
+    if (not cdef.ephemeral) {
+        home_host_dir = core::container_root_dir(home_dir, cdef.name);
+    } else {};
+
+    var[mut] downloads_host_dir: str = "";
+    if (.len(ov.downloads) > 0) {
+        downloads_host_dir = core::expand_tilde(ov.downloads, home_dir);
+    } else {
+        if (not cdef.ephemeral) {
+            downloads_host_dir = core::container_downloads_dir(home_dir, cdef.name);
+        } else {};
+    };
+
+    var[mut] proxy_host: str = "";
+    var[mut] proxy_port: int = 0;
+    if (cdef.net_mode == core::NET_ISOLATED
+        and prx.mode != core::PROXY_NONE
+        and .len(prx.default_uri) > 0) {
+        var ep: core::ProxyEndpoint = core::parse_proxy_endpoint(prx.default_uri);
+        if (ep.ok) {
+            proxy_host = ep.host;
+            proxy_port = ep.port;
+        } else {};
+    } else {};
+
+    var sys_ro: vec[str] = {
+        "/nix/store",
+        "/run/opengl-driver",
+        "/run/current-system/sw",
+        "/run/systemd/resolve",
+        "/etc/static",
+        "/etc/ssl",
+        "/etc/ca-certificates",
+        "/etc/pki",
+        "/etc/fonts",
+        "/etc/resolv.conf",
+        "/etc/hosts",
+        "/etc/nsswitch.conf",
+        "/etc/localtime",
+        "/usr",
+        "/lib",
+        "/lib64",
+        "/bin",
+    };
+    var[mut] ro_binds: vec[BindMount] = {};
+    var[mut] si: int = 0;
+    loop (si < .len(sys_ro)) {
+        var p: str = sys_ro[si];
+        ro_binds.push({ src = p, dst = p, writable = false, optional = true });
+        si = si + 1;
+    };
+    var scfg_ro: vec[str] = scfg.ro_binds;
+    var[mut] ri: int = 0;
+    loop (ri < .len(scfg_ro)) {
+        sp_push_bind_spec([mut, bor]ro_binds, scfg_ro[ri], home_dir, false);
+        ri = ri + 1;
+    };
+    var ov_ro: vec[str] = ov.ro_binds;
+    var[mut] cri: int = 0;
+    loop (cri < .len(ov_ro)) {
+        sp_push_bind_spec([mut, bor]ro_binds, ov_ro[cri], home_dir, false);
+        cri = cri + 1;
+    };
+
+    var[mut] rw_binds: vec[BindMount] = {};
+    var scfg_rw: vec[str] = scfg.rw_binds;
+    var[mut] wi: int = 0;
+    loop (wi < .len(scfg_rw)) {
+        sp_push_bind_spec([mut, bor]rw_binds, scfg_rw[wi], home_dir, true);
+        wi = wi + 1;
+    };
+    var ov_rw: vec[str] = ov.rw_binds;
+    var[mut] cwi: int = 0;
+    loop (cwi < .len(ov_rw)) {
+        sp_push_bind_spec([mut, bor]rw_binds, ov_rw[cwi], home_dir, true);
+        cwi = cwi + 1;
+    };
+
+    var[mut] tmpfs_paths: vec[str] = { "/", "/tmp", "/run" };
+    if (cdef.ephemeral) { tmpfs_paths.push("/home/surf"); } else {};
+
+    var[mut] env_keys: vec[str] = {};
+    var[mut] env_vals: vec[str] = {};
+    sp_push_env([mut, bor]env_keys, [mut, bor]env_vals, "HOME", "/home/surf");
+    sp_push_env([mut, bor]env_keys, [mut, bor]env_vals, "XDG_RUNTIME_DIR", "/run/surf");
+    sp_push_env([mut, bor]env_keys, [mut, bor]env_vals, "XDG_CONFIG_HOME", "/home/surf/.config");
+    sp_push_env([mut, bor]env_keys, [mut, bor]env_vals, "XDG_DATA_HOME", "/home/surf/.local/share");
+    sp_push_env([mut, bor]env_keys, [mut, bor]env_vals, "XDG_CACHE_HOME", "/home/surf/.cache");
+    if (.len(wayland_sock) > 0) {
+        sp_push_env([mut, bor]env_keys, [mut, bor]env_vals, "WAYLAND_DISPLAY", "wayland-0");
+    } else {};
+    sp_push_env([mut, bor]env_keys, [mut, bor]env_vals, "SURF_IN_CONTAINER", cdef.name);
+    if (allow_handoff and .len(broker_sock) > 0) {
+        sp_push_env([mut, bor]env_keys, [mut, bor]env_vals, "SURF_BROKER_SOCK", "/run/surf/broker.sock");
+    } else {};
+    sp_push_env([mut, bor]env_keys, [mut, bor]env_vals, "WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS", "1");
+    if (.len(cdef.timezone) > 0) {
+        sp_push_env([mut, bor]env_keys, [mut, bor]env_vals, "TZ", cdef.timezone);
+    } else {};
+    if (.len(cdef.locale) > 0) {
+        sp_push_env([mut, bor]env_keys, [mut, bor]env_vals, "LANG", cdef.locale);
+        sp_push_env([mut, bor]env_keys, [mut, bor]env_vals, "LC_ALL", cdef.locale);
+    } else {};
+    sp_pass_host_env([mut, bor]env_keys, [mut, bor]env_vals, "SURF_ENGINE_DIR");
+    sp_pass_host_env([mut, bor]env_keys, [mut, bor]env_vals, "GIO_EXTRA_MODULES");
+    sp_pass_host_env([mut, bor]env_keys, [mut, bor]env_vals, "GST_PLUGIN_SYSTEM_PATH_1_0");
+    sp_pass_host_env([mut, bor]env_keys, [mut, bor]env_vals, "LD_LIBRARY_PATH");
+    sp_pass_host_env([mut, bor]env_keys, [mut, bor]env_vals, "PATH");
+
+    return {
+        engine = engine,
+        container_name = cdef.name,
+        ephemeral = cdef.ephemeral,
+        unshare_user = true,
+        unshare_pid = true,
+        unshare_ipc = true,
+        unshare_uts = true,
+        net_mode = cdef.net_mode,
+        proxy_bridge_host = proxy_host,
+        proxy_bridge_port = proxy_port,
+        seccomp_profile = seccomp_profile,
+        landlock_inner = landlock_inner,
+        gpu = gpu,
+        audio = audio,
+        dbus_mode = dbus_mode,
+        allow_handoff = allow_handoff,
+        hostname = hostname,
+        home_host_dir = home_host_dir,
+        downloads_host_dir = downloads_host_dir,
+        wayland_sock = wayland_sock,
+        broker_sock = broker_sock,
+        rpc_sock_dir = rpc_sock_dir,
+        ro_binds = ro_binds,
+        rw_binds = rw_binds,
+        tmpfs_paths = tmpfs_paths,
+        env_keys = env_keys,
+        env_vals = env_vals,
+        max_mem_mb = max_mem_mb,
+        max_pids = max_pids,
+        argv = child_argv,
+    };
+};
+
+fun json_escape_str(s: str): str = {
+    var q: str = std::strn::from_byte(34);
+    var bs_ch: str = std::strn::from_byte(92);
+    var bytes: vec[u8] = .str_bytes(s);
+    var n: int = .len(bytes);
+    var[mut] out: str = q;
+    var[mut] i: int = 0;
+    loop (i < n) {
+        var b: int = sp_u8_i(bytes[i]);
+        if (b == 34) {
+            out = out + bs_ch + q;
+        } else {
+            if (b == 92) {
+                out = out + bs_ch + bs_ch;
+            } else {
+                if (b == 8) {
+                    out = out + bs_ch + "b";
+                } else {
+                    if (b == 12) {
+                        out = out + bs_ch + "f";
+                    } else {
+                        if (b == 10) {
+                            out = out + bs_ch + "n";
+                        } else {
+                            if (b == 13) {
+                                out = out + bs_ch + "r";
+                            } else {
+                                if (b == 9) {
+                                    out = out + bs_ch + "t";
+                                } else {
+                                    if (b < 32) {
+                                        out = out + bs_ch + "u00" + sp_hex_digit(.shr(b, 4)) + sp_hex_digit(.bit_and(b, 15));
+                                    } else {
+                                        out = out + std::strn::from_byte(b);
+                                    };
+                                };
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        i = i + 1;
+    };
+    return out + q;
+};
+
+fun json_bool(v: bol): str = {
+    if (v) { return "true"; } else {};
+    return "false";
+};
+
+fun json_str_array(items[bor]: vec[str]): str = {
+    var[mut] out: str = "[";
+    var[mut] i: int = 0;
+    loop (i < .len(items)) {
+        if (i > 0) { out = out + ","; } else {};
+        out = out + json_escape_str(items[i]);
+        i = i + 1;
+    };
+    return out + "]";
+};
+
+fun json_bind_array(binds[bor]: vec[BindMount]): str = {
+    var[mut] out: str = "[";
+    var[mut] i: int = 0;
+    loop (i < .len(binds)) {
+        if (i > 0) { out = out + ","; } else {};
+        var b: BindMount = binds[i];
+        out = out + "{"
+        + json_escape_str("src") + ":" + json_escape_str(b.src) + ","
+        + json_escape_str("dst") + ":" + json_escape_str(b.dst) + ","
+        + json_escape_str("writable") + ":" + json_bool(b.writable) + ","
+        + json_escape_str("optional") + ":" + json_bool(b.optional)
+        + "}";
+        i = i + 1;
+    };
+    return out + "]";
+};
+
+// Serialize a SandboxSpec into a self-contained JSON document for plugins and external runners.
+fun[exp] serialize_spec_json(spec[bor]: SandboxSpec): str = {
+    var ek: vec[str] = spec.env_keys;
+    var ev: vec[str] = spec.env_vals;
+    var[mut] env_obj: str = "{";
+    var en: int = .min(.len(ek), .len(ev));
+    var[mut] ei: int = 0;
+    loop (ei < en) {
+        if (ei > 0) { env_obj = env_obj + ","; } else {};
+        env_obj = env_obj + json_escape_str(ek[ei]) + ":" + json_escape_str(ev[ei]);
+        ei = ei + 1;
+    };
+    env_obj = env_obj + "}";
+
+    var ro_b: vec[BindMount] = spec.ro_binds;
+    var rw_b: vec[BindMount] = spec.rw_binds;
+    var tmpfs: vec[str] = spec.tmpfs_paths;
+    var argv: vec[str] = spec.argv;
+
+    var[mut] out: str = "{";
+    out = out + json_escape_str("engine") + ":" + json_escape_str(spec.engine) + ",";
+    out = out + json_escape_str("container_name") + ":" + json_escape_str(spec.container_name) + ",";
+    out = out + json_escape_str("ephemeral") + ":" + json_bool(spec.ephemeral) + ",";
+    out = out + json_escape_str("unshare_user") + ":" + json_bool(spec.unshare_user) + ",";
+    out = out + json_escape_str("unshare_pid") + ":" + json_bool(spec.unshare_pid) + ",";
+    out = out + json_escape_str("unshare_ipc") + ":" + json_bool(spec.unshare_ipc) + ",";
+    out = out + json_escape_str("unshare_uts") + ":" + json_bool(spec.unshare_uts) + ",";
+    out = out + json_escape_str("net_mode") + ":" + std::fmt::int_to_str(spec.net_mode) + ",";
+    out = out + json_escape_str("proxy_bridge_host") + ":" + json_escape_str(spec.proxy_bridge_host) + ",";
+    out = out + json_escape_str("proxy_bridge_port") + ":" + std::fmt::int_to_str(spec.proxy_bridge_port) + ",";
+    out = out + json_escape_str("seccomp_profile") + ":" + std::fmt::int_to_str(spec.seccomp_profile) + ",";
+    out = out + json_escape_str("landlock_inner") + ":" + json_bool(spec.landlock_inner) + ",";
+    out = out + json_escape_str("gpu") + ":" + json_bool(spec.gpu) + ",";
+    out = out + json_escape_str("audio") + ":" + json_bool(spec.audio) + ",";
+    out = out + json_escape_str("dbus_mode") + ":" + std::fmt::int_to_str(spec.dbus_mode) + ",";
+    out = out + json_escape_str("allow_handoff") + ":" + json_bool(spec.allow_handoff) + ",";
+    out = out + json_escape_str("hostname") + ":" + json_escape_str(spec.hostname) + ",";
+    out = out + json_escape_str("home_host_dir") + ":" + json_escape_str(spec.home_host_dir) + ",";
+    out = out + json_escape_str("downloads_host_dir") + ":" + json_escape_str(spec.downloads_host_dir) + ",";
+    out = out + json_escape_str("wayland_sock") + ":" + json_escape_str(spec.wayland_sock) + ",";
+    out = out + json_escape_str("broker_sock") + ":" + json_escape_str(spec.broker_sock) + ",";
+    out = out + json_escape_str("rpc_sock_dir") + ":" + json_escape_str(spec.rpc_sock_dir) + ",";
+    out = out + json_escape_str("ro_binds") + ":" + json_bind_array([bor]ro_b) + ",";
+    out = out + json_escape_str("rw_binds") + ":" + json_bind_array([bor]rw_b) + ",";
+    out = out + json_escape_str("tmpfs_paths") + ":" + json_str_array([bor]tmpfs) + ",";
+    out = out + json_escape_str("env") + ":" + env_obj + ",";
+    out = out + json_escape_str("max_mem_mb") + ":" + std::fmt::int_to_str(spec.max_mem_mb) + ",";
+    out = out + json_escape_str("max_pids") + ":" + std::fmt::int_to_str(spec.max_pids) + ",";
+    out = out + json_escape_str("argv") + ":" + json_str_array([bor]argv);
+    return out + "}";
+};
+
+pro sp_push_uniq(list[mut, bor]: vec[str], path: str): non = {
+    if (.len(path) == 0) { return; } else {};
+    var[mut] i: int = 0;
+    loop (i < .len(list)) {
+        if (list[i] == path) { return; } else {};
+        i = i + 1;
+    };
+    list.push(path);
+    return;
+};
+
+fun sp_join_nl(list[bor]: vec[str]): str = {
+    var nl: str = .byte_to_str(10);
+    var[mut] out: str = "";
+    var[mut] i: int = 0;
+    loop (i < .len(list)) {
+        if (i > 0) { out = out + nl; } else {};
+        out = out + list[i];
+        i = i + 1;
+    };
+    return out;
+};
+
+// Build newline-separated read-only path list for the in-process Landlock ruleset.
+pro[exp] spec_landlock_ro_nl(spec[bor]: SandboxSpec): str = {
+    var[mut] paths: vec[str] = {};
+    sp_push_uniq([mut, bor]paths, "/proc");
+    if (spec.gpu) {
+        sp_push_uniq([mut, bor]paths, "/sys/dev/char");
+        sp_push_uniq([mut, bor]paths, "/sys/devices");
+        sp_push_uniq([mut, bor]paths, "/sys/bus/pci");
+    } else {};
+    var ro_b: vec[BindMount] = spec.ro_binds;
+    var[mut] i: int = 0;
+    loop (i < .len(ro_b)) {
+        var b: BindMount = ro_b[i];
+        sp_push_uniq([mut, bor]paths, b.dst);
+        if (b.src != b.dst) { sp_push_uniq([mut, bor]paths, b.src); } else {};
+        i = i + 1;
+    };
+    return sp_join_nl([bor]paths);
+};
+
+// Build newline-separated read-write path list for the in-process Landlock ruleset.
+pro[exp] spec_landlock_rw_nl(spec[bor]: SandboxSpec): str = {
+    var[mut] paths: vec[str] = {};
+    sp_push_uniq([mut, bor]paths, "/tmp");
+    sp_push_uniq([mut, bor]paths, "/dev/shm");
+    sp_push_uniq([mut, bor]paths, "/dev/null");
+    sp_push_uniq([mut, bor]paths, "/dev/urandom");
+    sp_push_uniq([mut, bor]paths, "/dev/zero");
+    sp_push_uniq([mut, bor]paths, "/run/surf");
+    sp_push_uniq([mut, bor]paths, "/home/surf");
+    if (spec.gpu) { sp_push_uniq([mut, bor]paths, "/dev/dri"); } else {};
+    if (.len(spec.home_host_dir) > 0) { sp_push_uniq([mut, bor]paths, spec.home_host_dir); } else {};
+    if (.len(spec.downloads_host_dir) > 0) { sp_push_uniq([mut, bor]paths, spec.downloads_host_dir); } else {};
+    if (.len(spec.wayland_sock) > 0) { sp_push_uniq([mut, bor]paths, spec.wayland_sock); } else {};
+    if (spec.allow_handoff and .len(spec.broker_sock) > 0) {
+        sp_push_uniq([mut, bor]paths, spec.broker_sock);
+    } else {};
+    if (.len(spec.rpc_sock_dir) > 0) { sp_push_uniq([mut, bor]paths, spec.rpc_sock_dir); } else {};
+    var rw_b: vec[BindMount] = spec.rw_binds;
+    var[mut] i: int = 0;
+    loop (i < .len(rw_b)) {
+        var b: BindMount = rw_b[i];
+        sp_push_uniq([mut, bor]paths, b.dst);
+        if (b.src != b.dst) { sp_push_uniq([mut, bor]paths, b.src); } else {};
+        i = i + 1;
+    };
+    return sp_join_nl([bor]paths);
+};

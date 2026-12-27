@@ -1,0 +1,210 @@
+// Pluggable sandbox engine contract, types, executable discovery, and launch planning.
+
+use std: pkg = {"std"};
+use core: loc = {"../core"};
+
+con[exp] LAUNCH_NONE: int = 0;
+con[exp] LAUNCH_EXEC: int = 1;
+con[exp] LAUNCH_LANDLOCK: int = 2;
+con[exp] LAUNCH_PLUGIN: int = 3;
+con[exp] LAUNCH_CMD: int = 4;
+
+typ[exp] BindMount: rec = {
+    src: str,
+    dst: str,
+    writable: bol,
+    optional: bol,
+};
+
+typ[exp] SandboxSpec: rec = {
+    engine: str,
+    container_name: str,
+    ephemeral: bol,
+    unshare_user: bol,
+    unshare_pid: bol,
+    unshare_ipc: bol,
+    unshare_uts: bol,
+    net_mode: int,
+    proxy_bridge_host: str,
+    proxy_bridge_port: int,
+    seccomp_profile: int,
+    landlock_inner: bol,
+    gpu: bol,
+    audio: bol,
+    dbus_mode: int,
+    allow_handoff: bol,
+    hostname: str,
+    home_host_dir: str,
+    downloads_host_dir: str,
+    wayland_sock: str,
+    broker_sock: str,
+    rpc_sock_dir: str,
+    ro_binds: vec[BindMount],
+    rw_binds: vec[BindMount],
+    tmpfs_paths: vec[str],
+    env_keys: vec[str],
+    env_vals: vec[str],
+    max_mem_mb: int,
+    max_pids: int,
+    argv: vec[str],
+};
+
+typ[exp] SandboxLaunchPlan: rec = {
+    ok: bol,
+    err: str,
+    mode: int,
+    binary: str,
+    argv: vec[str],
+    env_keys: vec[str],
+    env_vals: vec[str],
+    spec_json: str,
+    need_seccomp_fd: bol,
+    seccomp_profile: int,
+    plugin_name: str,
+    cmd_path: str,
+};
+
+fun empty_launch_plan(): SandboxLaunchPlan = {
+    return {
+        ok = false,
+        err = "",
+        mode = LAUNCH_NONE,
+        binary = "",
+        argv = {},
+        env_keys = {},
+        env_vals = {},
+        spec_json = "",
+        need_seccomp_fd = false,
+        seccomp_profile = core::SECCOMP_OFF,
+        plugin_name = "",
+        cmd_path = "",
+    };
+};
+
+fun err_launch_plan(msg: str): SandboxLaunchPlan = {
+    var[mut] p: SandboxLaunchPlan = empty_launch_plan();
+    p.err = msg;
+    return p;
+};
+
+fun sb_first_argv(argv[bor]: vec[str]): str = {
+    if (.len(argv) > 0) { return argv[0]; } else {};
+    return "";
+};
+
+// Locate an executable by path or across PATH and standard Nix/Linux bin directories.
+pro[exp] resolve_exe_in_path(name: str): str = {
+    var trimmed: str = std::strn::trim(name);
+    if (.len(trimmed) == 0) { return ""; } else {};
+    var slash: str = std::strn::from_byte(47);
+    if (std::strn::contains(trimmed, slash)) {
+        if (.file_exists(trimmed) and not .is_dir(trimmed)) { return trimmed; } else {};
+        return "";
+    } else {};
+
+    var[mut] dirs: vec[str] = {};
+    var env_path: str = std::os::env("PATH");
+    if (.len(env_path) > 0) {
+        var parts: vec[str] = std::strn::split(env_path, std::strn::from_byte(58));
+        var[mut] i: int = 0;
+        loop (i < .len(parts)) {
+            var d: str = std::strn::trim(parts[i]);
+            if (.len(d) > 0) { dirs.push(d); } else {};
+            i = i + 1;
+        };
+    } else {};
+    dirs.push("/run/current-system/sw/bin");
+    dirs.push("/usr/bin");
+    dirs.push("/bin");
+
+    var[mut] di: int = 0;
+    loop (di < .len(dirs)) {
+        var cand: str = std::path::join(dirs[di], trimmed);
+        if (.file_exists(cand) and not .is_dir(cand)) { return cand; } else {};
+        di = di + 1;
+    };
+    return "";
+};
+
+// Dispatch a SandboxSpec to the configured sandbox engine, failing closed on invalid engines.
+pro[exp] plan_launch(
+    spec[bor]: SandboxSpec,
+    bwrap_bin: str,
+    pasta_bin: str,
+    seccomp_fd: int,
+): SandboxLaunchPlan = {
+    var[mut] eng: str = std::strn::trim(spec.engine);
+    if (.len(eng) == 0) { eng = "bwrap"; } else {};
+
+    if (eng == "none") {
+        var[mut] p: SandboxLaunchPlan = empty_launch_plan();
+        p.ok = true;
+        p.mode = LAUNCH_NONE;
+        p.binary = sb_first_argv([bor]spec.argv);
+        p.argv = spec.argv;
+        p.env_keys = spec.env_keys;
+        p.env_vals = spec.env_vals;
+        p.spec_json = serialize_spec_json(spec);
+        p.seccomp_profile = core::SECCOMP_OFF;
+        return p;
+    } else {};
+
+    if (eng == "landlock") {
+        var[mut] p: SandboxLaunchPlan = empty_launch_plan();
+        p.ok = true;
+        p.mode = LAUNCH_LANDLOCK;
+        p.binary = sb_first_argv([bor]spec.argv);
+        p.argv = spec.argv;
+        p.env_keys = spec.env_keys;
+        p.env_vals = spec.env_vals;
+        p.spec_json = serialize_spec_json(spec);
+        p.seccomp_profile = spec.seccomp_profile;
+        return p;
+    } else {};
+
+    if (std::strn::starts_with(eng, "plugin:")) {
+        var pname: str = std::strn::trim(std::strn::sub(eng, 7, .len(eng) - 7));
+        var slash: str = std::strn::from_byte(47);
+        if (.len(pname) == 0 or std::strn::contains(pname, slash) or std::strn::contains(pname, "..")) {
+            return err_launch_plan("invalid sandbox plugin name: " + eng);
+        } else {};
+        var[mut] p: SandboxLaunchPlan = empty_launch_plan();
+        p.ok = true;
+        p.mode = LAUNCH_PLUGIN;
+        p.argv = spec.argv;
+        p.env_keys = spec.env_keys;
+        p.env_vals = spec.env_vals;
+        p.spec_json = serialize_spec_json(spec);
+        p.seccomp_profile = spec.seccomp_profile;
+        p.plugin_name = pname;
+        return p;
+    } else {};
+
+    if (std::strn::starts_with(eng, "cmd:")) {
+        var cpath: str = std::strn::trim(std::strn::sub(eng, 4, .len(eng) - 4));
+        if (.len(cpath) == 0) {
+            return err_launch_plan("sandbox cmd engine requires an executable path");
+        } else {};
+        var resolved: str = resolve_exe_in_path(cpath);
+        if (.len(resolved) == 0) {
+            return err_launch_plan("sandbox cmd executable not found: " + cpath);
+        } else {};
+        var[mut] p: SandboxLaunchPlan = empty_launch_plan();
+        p.ok = true;
+        p.mode = LAUNCH_CMD;
+        p.binary = resolved;
+        p.argv = spec.argv;
+        p.env_keys = spec.env_keys;
+        p.env_vals = spec.env_vals;
+        p.spec_json = serialize_spec_json(spec);
+        p.seccomp_profile = spec.seccomp_profile;
+        p.cmd_path = resolved;
+        return p;
+    } else {};
+
+    if (eng == "bwrap") {
+        return compile_bwrap_plan(spec, bwrap_bin, pasta_bin, seccomp_fd);
+    } else {};
+
+    return err_launch_plan("unknown sandbox engine: " + eng);
+};
