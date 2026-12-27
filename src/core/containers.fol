@@ -1,0 +1,416 @@
+// Container definitions, sandbox defaults, proxy validation, storage paths, and URI routing.
+
+con[exp] ISO_NONE: int = 0;
+con[exp] ISO_SESSION: int = 1;
+con[exp] ISO_FULL: int = 2;
+
+con[exp] NET_HOST: int = 0;
+con[exp] NET_ISOLATED: int = 1;
+con[exp] NET_NONE: int = 2;
+
+con[exp] SECCOMP_OFF: int = 0;
+con[exp] SECCOMP_BROWSER: int = 1;
+con[exp] SECCOMP_STRICT: int = 2;
+
+con[exp] DBUS_NONE: int = 0;
+con[exp] DBUS_PORTAL: int = 1;
+con[exp] DBUS_SESSION: int = 2;
+
+con[exp] PROXY_DEFAULT: int = 0;
+con[exp] PROXY_NONE: int = 1;
+con[exp] PROXY_CUSTOM: int = 2;
+
+typ[exp] ProxyConfig: rec = {
+    mode: int,
+    default_uri: str,
+    http_uri: str,
+    https_uri: str,
+    bypass: vec[str],
+};
+
+typ[exp] SandboxConfig: rec = {
+    engine: str,
+    default_isolation: int,
+    seccomp: int,
+    landlock: bol,
+    gpu: bol,
+    audio: bol,
+    dbus: int,
+    ro_binds: vec[str],
+    rw_binds: vec[str],
+    max_mem_mb: int,
+    max_pids: int,
+};
+
+typ[exp] SandboxOverrides: rec = {
+    has_gpu: bol,
+    gpu: bol,
+    has_audio: bol,
+    audio: bol,
+    has_dbus: bol,
+    dbus: int,
+    has_seccomp: bol,
+    seccomp: int,
+    has_landlock: bol,
+    landlock: bol,
+    has_allow_handoff: bol,
+    allow_handoff: bol,
+    downloads: str,
+    ro_binds: vec[str],
+    rw_binds: vec[str],
+    max_mem_mb: int,
+    max_pids: int,
+};
+
+typ[exp] ContainerOptInt: rec = {
+    key: str,
+    val: int,
+};
+
+typ[exp] ContainerOptStr: rec = {
+    key: str,
+    val: str,
+};
+
+typ[exp] ContainerOptFlt: rec = {
+    key: str,
+    val: flt,
+};
+
+typ[exp] ContainerDef: rec = {
+    name: str,
+    badge: str,
+    color_hex: str,
+    has_isolation: bol,
+    isolation: int,
+    ephemeral: bol,
+    strict: bol,
+    fallback_container: str,
+    net_mode: int,
+    proxy: ProxyConfig,
+    timezone: str,
+    locale: str,
+    user_agent: str,
+    match_hosts: vec[str],
+    match_regex: vec[str],
+    option_ints: vec[ContainerOptInt],
+    option_strs: vec[ContainerOptStr],
+    option_flts: vec[ContainerOptFlt],
+    sandbox_ov: SandboxOverrides,
+};
+
+typ[exp] ProxyEndpoint: rec = {
+    ok: bol,
+    is_loopback: bol,
+    host: str,
+    port: int,
+};
+
+fun ctn_u8_i(b: u8): int = {
+    var v: int = .widen(b);
+    return v;
+};
+
+fun ctn_i_u8(v: int): u8 = {
+    var b: u8 = .narrow(.bit_and(v, 255)) || 0;
+    return b;
+};
+
+fun ctn_ascii_upper(s: str): str = {
+    var bs: vec[u8] = .str_bytes(s);
+    var n: int = .len(bs);
+    var[mut] out: vec[u8] = {};
+    var[mut] i: int = 0;
+    loop (i < n) {
+        var b: int = ctn_u8_i(bs[i]);
+        if (b >= 97 and b <= 122) {
+            out.push(ctn_i_u8(b - 32));
+        } else {
+            out.push(bs[i]);
+        };
+        i = i + 1;
+    };
+    return .str_from_bytes(out);
+};
+
+fun[exp] default_sandbox_config(): SandboxConfig = {
+    return {
+        engine = "bwrap",
+        default_isolation = ISO_FULL,
+        seccomp = SECCOMP_BROWSER,
+        landlock = true,
+        gpu = true,
+        audio = false,
+        dbus = DBUS_NONE,
+        ro_binds = {},
+        rw_binds = {},
+        max_mem_mb = 0,
+        max_pids = 0,
+    };
+};
+
+fun[exp] empty_proxy_config(): ProxyConfig = {
+    return {
+        mode = PROXY_DEFAULT,
+        default_uri = "",
+        http_uri = "",
+        https_uri = "",
+        bypass = {},
+    };
+};
+
+fun[exp] empty_sandbox_overrides(): SandboxOverrides = {
+    return {
+        has_gpu = false,
+        gpu = true,
+        has_audio = false,
+        audio = false,
+        has_dbus = false,
+        dbus = DBUS_NONE,
+        has_seccomp = false,
+        seccomp = SECCOMP_BROWSER,
+        has_landlock = false,
+        landlock = true,
+        has_allow_handoff = false,
+        allow_handoff = true,
+        downloads = "",
+        ro_binds = {},
+        rw_binds = {},
+        max_mem_mb = 0,
+        max_pids = 0,
+    };
+};
+
+fun[exp] default_container_def(name: str): ContainerDef = {
+    return {
+        name = name,
+        badge = ctn_ascii_upper(name),
+        color_hex = "",
+        has_isolation = false,
+        isolation = ISO_FULL,
+        ephemeral = false,
+        strict = false,
+        fallback_container = "default",
+        net_mode = NET_HOST,
+        proxy = empty_proxy_config(),
+        timezone = "",
+        locale = "",
+        user_agent = "",
+        match_hosts = {},
+        match_regex = {},
+        option_ints = {},
+        option_strs = {},
+        option_flts = {},
+        sandbox_ov = empty_sandbox_overrides(),
+    };
+};
+
+// Check container name matches [a-z0-9_-]{1,32}.
+fun[exp] valid_container_name(name: str): bol = {
+    var bs: vec[u8] = .str_bytes(name);
+    var n: int = .len(bs);
+    if (n < 1 or n > 32) { return false; } else {};
+    var[mut] i: int = 0;
+    loop (i < n) {
+        var b: int = ctn_u8_i(bs[i]);
+        var ok: bol = (b >= 97 and b <= 122) or (b >= 48 and b <= 57) or b == 45 or b == 95;
+        if (not ok) { return false; } else {};
+        i = i + 1;
+    };
+    return true;
+};
+
+fun ctn_parse_port(s: str): int = {
+    var bs: vec[u8] = .str_bytes(s);
+    var n: int = .len(bs);
+    if (n == 0 or n > 5) { return 0 - 1; } else {};
+    var[mut] acc: int = 0;
+    var[mut] i: int = 0;
+    loop (i < n) {
+        var b: int = ctn_u8_i(bs[i]);
+        if (b < 48 or b > 57) { return 0 - 1; } else {};
+        acc = (acc * 10) + (b - 48);
+        i = i + 1;
+    };
+    if (acc < 1 or acc > 65535) { return 0 - 1; } else {};
+    return acc;
+};
+
+fun ctn_proxy_default_port(scheme: str): int = {
+    if (scheme == "http") { return 80; } else {};
+    if (scheme == "https") { return 443; } else {};
+    if (scheme == "socks4" or scheme == "socks4a" or scheme == "socks5" or scheme == "socks5h") {
+        return 1080;
+    } else {};
+    return 0 - 1;
+};
+
+// Parse proxy URI into host, port, and loopback flag; rejects unsupported schemes or empty hosts.
+fun[exp] parse_proxy_endpoint(uri: str): ProxyEndpoint = {
+    var fail: ProxyEndpoint = { ok = false, is_loopback = false, host = "", port = 0 };
+    var sep: int = std::strn::find(uri, "://");
+    if (sep <= 0) { return fail; } else {};
+    var scheme: str = std::strn::to_lower(std::strn::sub(uri, 0, sep));
+    var def_port: int = ctn_proxy_default_port(scheme);
+    if (def_port < 0) { return fail; } else {};
+
+    var rest: str = std::strn::sub(uri, sep + 3, .len(uri) - sep - 3);
+    var rbs: vec[u8] = .str_bytes(rest);
+    var rn: int = .len(rbs);
+    var[mut] auth_end: int = rn;
+    var[mut] i: int = 0;
+    loop (i < rn) {
+        var b: int = ctn_u8_i(rbs[i]);
+        if (b <= 32 or b >= 127) { return fail; } else {};
+        if (b == 47 or b == 63 or b == 35) {
+            auth_end = i;
+            break;
+        } else {};
+        i = i + 1;
+    };
+    if (auth_end == 0) { return fail; } else {};
+    var auth: str = std::strn::sub(rest, 0, auth_end);
+
+    var abs: vec[u8] = .str_bytes(auth);
+    var an: int = .len(abs);
+    var[mut] at_idx: int = 0 - 1;
+    var[mut] ai: int = 0;
+    loop (ai < an) {
+        if (ctn_u8_i(abs[ai]) == 64) { at_idx = ai; } else {};
+        ai = ai + 1;
+    };
+    var[mut] hp: str = auth;
+    if (at_idx >= 0) {
+        hp = std::strn::sub(auth, at_idx + 1, an - at_idx - 1);
+    } else {};
+    var hpn: int = .len(hp);
+    if (hpn == 0) { return fail; } else {};
+
+    var[mut] host: str = "";
+    var[mut] port: int = def_port;
+    if (std::strn::byte_at(hp, 0) == 91) {
+        var rb: int = std::strn::find(hp, std::strn::from_byte(93));
+        if (rb <= 1) { return fail; } else {};
+        host = std::strn::to_lower(std::strn::sub(hp, 1, rb - 1));
+        if (rb + 1 < hpn) {
+            if (std::strn::byte_at(hp, rb + 1) != 58) { return fail; } else {};
+            port = ctn_parse_port(std::strn::sub(hp, rb + 2, hpn - rb - 2));
+            if (port < 0) { return fail; } else {};
+        } else {};
+    } else {
+        var col: int = std::strn::find(hp, std::strn::from_byte(58));
+        if (col >= 0) {
+            host = std::strn::to_lower(std::strn::sub(hp, 0, col));
+            port = ctn_parse_port(std::strn::sub(hp, col + 1, hpn - col - 1));
+            if (port < 0) { return fail; } else {};
+        } else {
+            host = std::strn::to_lower(hp);
+        };
+    };
+    if (.len(host) == 0) { return fail; } else {};
+    var is_lb: bol = host == "127.0.0.1" or host == "localhost" or host == "::1";
+    return { ok = true, is_loopback = is_lb, host = host, port = port };
+};
+
+fun[exp] validate_proxy_uri(uri: str): bol = {
+    var ep: ProxyEndpoint = parse_proxy_endpoint(uri);
+    return ep.ok;
+};
+
+fun[exp] parse_isolation_mode(s: str, fb: int): int = {
+    var t: str = std::strn::to_lower(std::strn::trim(s));
+    if (t == "none" or t == "off") { return ISO_NONE; } else {};
+    if (t == "session") { return ISO_SESSION; } else {};
+    if (t == "full") { return ISO_FULL; } else {};
+    return fb;
+};
+
+fun[exp] parse_net_mode(s: str, fb: int): int = {
+    var t: str = std::strn::to_lower(std::strn::trim(s));
+    if (t == "host") { return NET_HOST; } else {};
+    if (t == "isolated") { return NET_ISOLATED; } else {};
+    if (t == "none" or t == "off" or t == "offline") { return NET_NONE; } else {};
+    return fb;
+};
+
+fun[exp] parse_seccomp_profile(s: str, fb: int): int = {
+    var t: str = std::strn::to_lower(std::strn::trim(s));
+    if (t == "off" or t == "none") { return SECCOMP_OFF; } else {};
+    if (t == "browser" or t == "default") { return SECCOMP_BROWSER; } else {};
+    if (t == "strict") { return SECCOMP_STRICT; } else {};
+    return fb;
+};
+
+fun[exp] parse_dbus_mode(s: str, fb: int): int = {
+    var t: str = std::strn::to_lower(std::strn::trim(s));
+    if (t == "none" or t == "off") { return DBUS_NONE; } else {};
+    if (t == "portal") { return DBUS_PORTAL; } else {};
+    if (t == "session") { return DBUS_SESSION; } else {};
+    return fb;
+};
+
+fun[exp] isolation_name(m: int): str = {
+    if (m == ISO_NONE) { return "none"; } else {};
+    if (m == ISO_SESSION) { return "session"; } else {};
+    return "full";
+};
+
+fun[exp] net_mode_name(m: int): str = {
+    if (m == NET_ISOLATED) { return "isolated"; } else {};
+    if (m == NET_NONE) { return "none"; } else {};
+    return "host";
+};
+
+fun[exp] seccomp_name(p: int): str = {
+    if (p == SECCOMP_OFF) { return "off"; } else {};
+    if (p == SECCOMP_STRICT) { return "strict"; } else {};
+    return "browser";
+};
+
+fun[exp] dbus_name(d: int): str = {
+    if (d == DBUS_PORTAL) { return "portal"; } else {};
+    if (d == DBUS_SESSION) { return "session"; } else {};
+    return "none";
+};
+
+// Per-container persistent storage path builders under <home>/.local/share/surf/containers/<name>.
+fun[exp] container_root_dir(home: str, name: str): str = {
+    if (.len(home) == 0 or .len(name) == 0) { return ""; } else {};
+    return std::path::join(std::path::join(home, ".local/share/surf/containers"), name);
+};
+
+fun[exp] container_data_dir(home: str, name: str): str = {
+    var root: str = container_root_dir(home, name);
+    if (.len(root) == 0) { return ""; } else {};
+    return std::path::join(root, "data");
+};
+
+fun[exp] container_cache_dir(home: str, name: str): str = {
+    var root: str = container_root_dir(home, name);
+    if (.len(root) == 0) { return ""; } else {};
+    return std::path::join(root, "cache");
+};
+
+fun[exp] container_cookies_path(home: str, name: str): str = {
+    var root: str = container_root_dir(home, name);
+    if (.len(root) == 0) { return ""; } else {};
+    return std::path::join(root, "cookies.txt");
+};
+
+fun[exp] container_history_path(home: str, name: str): str = {
+    var root: str = container_root_dir(home, name);
+    if (.len(root) == 0) { return ""; } else {};
+    return std::path::join(root, "history.tsv");
+};
+
+fun[exp] container_certs_dir(home: str, name: str): str = {
+    var root: str = container_root_dir(home, name);
+    if (.len(root) == 0) { return ""; } else {};
+    return std::path::join(root, "certificates");
+};
+
+fun[exp] container_downloads_dir(home: str, name: str): str = {
+    var root: str = container_root_dir(home, name);
+    if (.len(root) == 0) { return ""; } else {};
+    return std::path::join(root, "downloads");
+};

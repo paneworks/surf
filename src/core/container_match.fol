@@ -1,0 +1,151 @@
+// Container URI host/scheme extraction, domain/regex routing, lookup, and proxy CSV helpers.
+
+// Extract lowercase URI scheme prefix before ':'.
+fun[exp] extract_uri_scheme(uri: str): str = {
+    var bs: vec[u8] = .str_bytes(uri);
+    var n: int = .len(bs);
+    var[mut] i: int = 0;
+    loop (i < n) {
+        var b: int = ctn_u8_i(bs[i]);
+        if (b == 58) {
+            if (i == 0) { return ""; } else {};
+            return std::strn::to_lower(std::strn::sub(uri, 0, i));
+        } else {};
+        var ok: bol = (b >= 65 and b <= 90) or (b >= 97 and b <= 122)
+        or (b >= 48 and b <= 57) or b == 43 or b == 45 or b == 46;
+        if (not ok) { return ""; } else {};
+        i = i + 1;
+    };
+    return "";
+};
+
+// Extract lowercase hostname from a URI, stripping scheme, userinfo, port, and path.
+fun[exp] extract_uri_host(uri: str): str = {
+    var sep: int = std::strn::find(uri, "://");
+    if (sep < 0) { return ""; } else {};
+    var rest: str = std::strn::sub(uri, sep + 3, .len(uri) - sep - 3);
+    var rbs: vec[u8] = .str_bytes(rest);
+    var rn: int = .len(rbs);
+    var[mut] end: int = rn;
+    var[mut] i: int = 0;
+    loop (i < rn) {
+        var b: int = ctn_u8_i(rbs[i]);
+        if (b == 47 or b == 63 or b == 35) {
+            end = i;
+            break;
+        } else {};
+        i = i + 1;
+    };
+    if (end == 0) { return ""; } else {};
+    var auth: str = std::strn::sub(rest, 0, end);
+    var abs: vec[u8] = .str_bytes(auth);
+    var an: int = .len(abs);
+    var[mut] at_idx: int = 0 - 1;
+    var[mut] ai: int = 0;
+    loop (ai < an) {
+        if (ctn_u8_i(abs[ai]) == 64) { at_idx = ai; } else {};
+        ai = ai + 1;
+    };
+    var[mut] hp: str = auth;
+    if (at_idx >= 0) {
+        hp = std::strn::sub(auth, at_idx + 1, an - at_idx - 1);
+    } else {};
+    var hpn: int = .len(hp);
+    if (hpn == 0) { return ""; } else {};
+    if (std::strn::byte_at(hp, 0) == 91) {
+        var rb: int = std::strn::find(hp, std::strn::from_byte(93));
+        if (rb <= 1) { return ""; } else {};
+        return std::strn::to_lower(std::strn::sub(hp, 1, rb - 1));
+    } else {};
+    var col: int = std::strn::find(hp, std::strn::from_byte(58));
+    if (col >= 0) {
+        return std::strn::to_lower(std::strn::sub(hp, 0, col));
+    } else {};
+    return std::strn::to_lower(hp);
+};
+
+// Match hostname against an exact domain or wildcard pattern ("*.example.com" matches apex too).
+fun[exp] match_host_glob(pattern: str, host: str): bol = {
+    var pat: str = std::strn::to_lower(std::strn::trim(pattern));
+    var h: str = std::strn::to_lower(std::strn::trim(host));
+    if (.len(pat) == 0 or .len(h) == 0) { return false; } else {};
+    if (pat == "*") { return true; } else {};
+    if (std::strn::starts_with(pat, "*.")) {
+        var suf: str = std::strn::sub(pat, 2, .len(pat) - 2);
+        if (.len(suf) == 0) { return false; } else {};
+        return h == suf or std::strn::ends_with(h, "." + suf);
+    } else {};
+    return h == pat;
+};
+
+fun[exp] match_container_uri(c[bor]: ContainerDef, url: str, host: str): bol = {
+    var[mut] eff_host: str = std::strn::to_lower(std::strn::trim(host));
+    if (.len(eff_host) == 0) { eff_host = extract_uri_host(url); } else {};
+    if (.len(eff_host) > 0) {
+        var hn: int = .len(c.match_hosts);
+        var[mut] hi: int = 0;
+        loop (hi < hn) {
+            if (match_host_glob(c.match_hosts[hi], eff_host)) { return true; } else {};
+            hi = hi + 1;
+        };
+    } else {};
+    var rn: int = .len(c.match_regex);
+    var[mut] ri: int = 0;
+    loop (ri < rn) {
+        var prog: RegexProg = regex_compile(c.match_regex[ri], false);
+        if (prog.valid and regex_matches([bor]prog, url)) { return true; } else {};
+        ri = ri + 1;
+    };
+    return false;
+};
+
+fun[exp] find_container_idx(containers[bor]: vec[ContainerDef], name: str): int = {
+    var n: int = .len(containers);
+    var[mut] i: int = 0;
+    loop (i < n) {
+        if (containers[i].name == name) { return i; } else {};
+        i = i + 1;
+    };
+    return 0 - 1;
+};
+
+fun[exp] find_matching_container_idx(containers[bor]: vec[ContainerDef], url: str, host: str): int = {
+    var n: int = .len(containers);
+    var[mut] i: int = 0;
+    loop (i < n) {
+        if (match_container_uri([bor]containers[i], url, host)) { return i; } else {};
+        i = i + 1;
+    };
+    return 0 - 1;
+};
+
+fun[exp] proxy_ignore_csv(p[bor]: ProxyConfig): str = {
+    var comma: str = std::strn::from_byte(44);
+    var n: int = .len(p.bypass);
+    var[mut] out: str = "";
+    var[mut] i: int = 0;
+    loop (i < n) {
+        var item: str = std::strn::trim(p.bypass[i]);
+        if (.len(item) > 0) {
+            if (.len(out) > 0) { out = out + comma; } else {};
+            out = out + item;
+        } else {};
+        i = i + 1;
+    };
+    return out;
+};
+
+fun[exp] proxy_scheme_csv(p[bor]: ProxyConfig): str = {
+    var comma: str = std::strn::from_byte(44);
+    var[mut] out: str = "";
+    var hu: str = std::strn::trim(p.http_uri);
+    var hsu: str = std::strn::trim(p.https_uri);
+    if (.len(hu) > 0) {
+        out = "http=" + hu;
+    } else {};
+    if (.len(hsu) > 0) {
+        if (.len(out) > 0) { out = out + comma; } else {};
+        out = out + "https=" + hsu;
+    } else {};
+    return out;
+};

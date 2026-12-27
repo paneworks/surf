@@ -13,7 +13,9 @@ con[exp] GDK_KEY_plus: int = 0x2b;
 con[exp] GDK_KEY_minus: int = 0x2d;
 con[exp] GDK_KEY_slash: int = 0x2f;
 con[exp] GDK_KEY_0: int = 0x30;
+con[exp] GDK_KEY_colon: int = 0x3a;
 con[exp] GDK_KEY_equal: int = 0x3d;
+con[exp] GDK_KEY_question: int = 0x3f;
 con[exp] GDK_KEY_bracketleft: int = 0x5b;
 con[exp] GDK_KEY_bracketright: int = 0x5d;
 con[exp] GDK_KEY_underscore: int = 0x5f;
@@ -117,6 +119,8 @@ con[exp] ACT_SCROLL_TOP: int = 25;
 con[exp] ACT_SCROLL_BOTTOM: int = 26;
 con[exp] ACT_NEW_WINDOW: int = 27;
 con[exp] ACT_CLOSE_WINDOW: int = 28;
+con[exp] ACT_CMD_OPEN: int = 29;
+con[exp] ACT_CONTAINER_PICK: int = 30;
 
 typ[exp] KeyBind: rec = {
     mod: int,
@@ -155,6 +159,11 @@ fun[exp] default_keys(): vec[KeyBind] = {
         kb(MODKEY, GDK_KEY_g, ACT_OMNIBAR_OPEN, 0, ""),
         kb(MOD_ALT, GDK_KEY_d, ACT_OMNIBAR_OPEN, 0, ""),
         kb(MOD_NONE, GDK_KEY_F6, ACT_OMNIBAR_OPEN, 0, ""),
+        kb(ms, GDK_KEY_colon, ACT_CMD_OPEN, 0, ""),
+        kb(MOD_ALT, GDK_KEY_colon, ACT_CMD_OPEN, 0, ""),
+        kb(sa, GDK_KEY_colon, ACT_CMD_OPEN, 0, ""),
+        kb(ma, GDK_KEY_c, ACT_CONTAINER_PICK, 0, ""),
+        kb(MOD_ALT, GDK_KEY_c, ACT_CONTAINER_PICK, 0, ""),
         kb(MODKEY, GDK_KEY_f, ACT_FINDBAR_OPEN, 0, ""),
         kb(MODKEY, GDK_KEY_slash, ACT_FINDBAR_OPEN, 0, ""),
         kb(ms, GDK_KEY_f, ACT_PROMPT_FIND, 0, "Find:"),
@@ -269,6 +278,8 @@ fun keyval_from_token(tok: str): int = {
     if (tok == "tab") { return GDK_KEY_Tab; } else {};
     if (tok == "backspace") { return GDK_KEY_BackSpace; } else {};
     if (tok == "slash") { return GDK_KEY_slash; } else {};
+    if (tok == "colon") { return GDK_KEY_colon; } else {};
+    if (tok == "question") { return GDK_KEY_question; } else {};
     if (tok == "minus") { return GDK_KEY_minus; } else {};
     if (tok == "plus") { return GDK_KEY_plus; } else {};
     if (tok == "equal") { return GDK_KEY_equal; } else {};
@@ -406,5 +417,7 @@ fun[exp] action_from_name(name: str): vec[int] = {
     if (k == "new_window") { return { ACT_NEW_WINDOW, 0 }; } else {};
     if (k == "clone_window" or k == "duplicate_window") { return { ACT_NEW_WINDOW, 1 }; } else {};
     if (k == "close_window" or k == "close" or k == "quit") { return { ACT_CLOSE_WINDOW, 0 }; } else {};
+    if (k == "cmd" or k == "command") { return { ACT_CMD_OPEN, 0 }; } else {};
+    if (k == "containers" or k == "container_pick") { return { ACT_CONTAINER_PICK, 0 }; } else {};
     return { ACT_NONE, 0 };
 };
