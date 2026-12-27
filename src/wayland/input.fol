@@ -1,0 +1,362 @@
+// Wayland seat, keyboard, pointer, and wp_cursor_shape_v1 input handling.
+
+con WL_SHAPE_NONE: int = 999;
+con WL_SHAPE_DEFAULT: int = 1;
+con WL_SHAPE_CONTEXT_MENU: int = 2;
+con WL_SHAPE_HELP: int = 3;
+con WL_SHAPE_POINTER: int = 4;
+con WL_SHAPE_PROGRESS: int = 5;
+con WL_SHAPE_WAIT: int = 6;
+con WL_SHAPE_CELL: int = 7;
+con WL_SHAPE_CROSSHAIR: int = 8;
+con WL_SHAPE_TEXT: int = 9;
+con WL_SHAPE_VERTICAL_TEXT: int = 10;
+con WL_SHAPE_ALIAS: int = 11;
+con WL_SHAPE_COPY: int = 12;
+con WL_SHAPE_MOVE: int = 13;
+con WL_SHAPE_NO_DROP: int = 14;
+con WL_SHAPE_NOT_ALLOWED: int = 15;
+con WL_SHAPE_GRAB: int = 16;
+con WL_SHAPE_GRABBING: int = 17;
+con WL_SHAPE_E_RESIZE: int = 18;
+con WL_SHAPE_N_RESIZE: int = 19;
+con WL_SHAPE_NE_RESIZE: int = 20;
+con WL_SHAPE_NW_RESIZE: int = 21;
+con WL_SHAPE_S_RESIZE: int = 22;
+con WL_SHAPE_SE_RESIZE: int = 23;
+con WL_SHAPE_SW_RESIZE: int = 24;
+con WL_SHAPE_W_RESIZE: int = 25;
+con WL_SHAPE_EW_RESIZE: int = 26;
+con WL_SHAPE_NS_RESIZE: int = 27;
+con WL_SHAPE_NESW_RESIZE: int = 28;
+con WL_SHAPE_NWSE_RESIZE: int = 29;
+con WL_SHAPE_COL_RESIZE: int = 30;
+con WL_SHAPE_ROW_RESIZE: int = 31;
+con WL_SHAPE_ALL_SCROLL: int = 32;
+con WL_SHAPE_ZOOM_IN: int = 33;
+con WL_SHAPE_ZOOM_OUT: int = 34;
+
+// Seat capabilities and cursor shape lifecycle.
+
+pro (WlClient[mut, bor])cursor_shape_init(): non = {
+    if (self.sock < 0 or self.cursor_shape_mgr_id == 0 or self.pointer_id == 0 or self.cursor_shape_dev_id != 0) {
+        return;
+    } else {};
+    var dev: int = self.alloc_id();
+    var[mut] req: vec[int] = {};
+    wl_put_u32([mut, bor]req, dev);
+    wl_put_u32([mut, bor]req, self.pointer_id);
+    if (wl_send_msg(self.sock, self.cursor_shape_mgr_id, 1, [bor]req) >= 0) {
+        self.cursor_shape_dev_id = dev;
+    } else {};
+    return;
+};
+
+pro (WlClient[mut, bor])cursor_shape_close(): non = {
+    if (self.sock < 0) { return; } else {};
+    var empty: vec[int] = {};
+    if (self.cursor_shape_dev_id != 0) {
+        var s: int = wl_send_msg(self.sock, self.cursor_shape_dev_id, 0, [bor]empty);
+        self.cursor_shape_dev_id = 0;
+    } else {};
+    if (self.cursor_shape_mgr_id != 0) {
+        var s: int = wl_send_msg(self.sock, self.cursor_shape_mgr_id, 0, [bor]empty);
+        self.cursor_shape_mgr_id = 0;
+    } else {};
+    return;
+};
+
+pro (WlClient[mut, bor])handle_seat_caps(caps: int): non = {
+    if (.bit_and(caps, 1) != 0 and self.pointer_id == 0) {
+        var ptr: int = self.alloc_id();
+        var[mut] preq: vec[int] = {};
+        wl_put_u32([mut, bor]preq, ptr);
+        if (wl_send_msg(self.sock, self.seat_id, 0, [bor]preq) >= 0) {
+            self.pointer_id = ptr;
+            self.cursor_shape_init();
+        } else {};
+    } else {};
+    if (.bit_and(caps, 2) != 0 and self.keyboard_id == 0) {
+        var kb: int = self.alloc_id();
+        var[mut] kreq: vec[int] = {};
+        wl_put_u32([mut, bor]kreq, kb);
+        if (wl_send_msg(self.sock, self.seat_id, 1, [bor]kreq) >= 0) {
+            self.keyboard_id = kb;
+        } else {};
+    } else {};
+    return;
+};
+
+// Cursor name mapping.
+
+fun wl_norm_cursor_name(raw: str): str = {
+    var bytes: vec[u8] = .str_bytes(std::strn::trim(raw));
+    var n: int = .len(bytes);
+    var[mut] out: vec[u8] = {};
+    var[mut] i: int = 0;
+    loop (i < n) {
+        var b: int = .widen(bytes[i]);
+        if (b >= 65 and b <= 90) {
+            var lb: u8 = .narrow(.bit_and(b + 32, 255)) || 0;
+            out.push(lb);
+        } else {
+            if (b == 95) {
+                var dash: u8 = 45;
+                out.push(dash);
+            } else {
+                out.push(bytes[i]);
+            };
+        };
+        i = i + 1;
+    };
+    return .str_from_bytes(out);
+};
+
+fun wl_cursor_shape_code(name: str): int = {
+    var s: str = wl_norm_cursor_name(name);
+    if (.len(s) == 0) { return WL_SHAPE_DEFAULT; } else {};
+    if (s == "none") { return WL_SHAPE_NONE; } else {};
+    if (s == "default" or s == "arrow" or s == "left-ptr") { return WL_SHAPE_DEFAULT; } else {};
+    if (s == "context-menu") { return WL_SHAPE_CONTEXT_MENU; } else {};
+    if (s == "help") { return WL_SHAPE_HELP; } else {};
+    if (s == "pointer" or s == "hand" or s == "hand2" or s == "pointing-hand") { return WL_SHAPE_POINTER; } else {};
+    if (s == "progress") { return WL_SHAPE_PROGRESS; } else {};
+    if (s == "wait" or s == "watch") { return WL_SHAPE_WAIT; } else {};
+    if (s == "cell") { return WL_SHAPE_CELL; } else {};
+    if (s == "crosshair" or s == "cross") { return WL_SHAPE_CROSSHAIR; } else {};
+    if (s == "text" or s == "ibeam" or s == "xterm") { return WL_SHAPE_TEXT; } else {};
+    if (s == "vertical-text") { return WL_SHAPE_VERTICAL_TEXT; } else {};
+    if (s == "alias") { return WL_SHAPE_ALIAS; } else {};
+    if (s == "copy") { return WL_SHAPE_COPY; } else {};
+    if (s == "move" or s == "fleur") { return WL_SHAPE_MOVE; } else {};
+    if (s == "no-drop") { return WL_SHAPE_NO_DROP; } else {};
+    if (s == "not-allowed") { return WL_SHAPE_NOT_ALLOWED; } else {};
+    if (s == "grab" or s == "openhand") { return WL_SHAPE_GRAB; } else {};
+    if (s == "grabbing" or s == "closedhand") { return WL_SHAPE_GRABBING; } else {};
+    if (s == "e-resize") { return WL_SHAPE_E_RESIZE; } else {};
+    if (s == "n-resize") { return WL_SHAPE_N_RESIZE; } else {};
+    if (s == "ne-resize") { return WL_SHAPE_NE_RESIZE; } else {};
+    if (s == "nw-resize") { return WL_SHAPE_NW_RESIZE; } else {};
+    if (s == "s-resize") { return WL_SHAPE_S_RESIZE; } else {};
+    if (s == "se-resize") { return WL_SHAPE_SE_RESIZE; } else {};
+    if (s == "sw-resize") { return WL_SHAPE_SW_RESIZE; } else {};
+    if (s == "w-resize") { return WL_SHAPE_W_RESIZE; } else {};
+    if (s == "ew-resize") { return WL_SHAPE_EW_RESIZE; } else {};
+    if (s == "ns-resize") { return WL_SHAPE_NS_RESIZE; } else {};
+    if (s == "nesw-resize") { return WL_SHAPE_NESW_RESIZE; } else {};
+    if (s == "nwse-resize") { return WL_SHAPE_NWSE_RESIZE; } else {};
+    if (s == "col-resize") { return WL_SHAPE_COL_RESIZE; } else {};
+    if (s == "row-resize") { return WL_SHAPE_ROW_RESIZE; } else {};
+    if (s == "all-scroll") { return WL_SHAPE_ALL_SCROLL; } else {};
+    if (s == "zoom-in") { return WL_SHAPE_ZOOM_IN; } else {};
+    if (s == "zoom-out") { return WL_SHAPE_ZOOM_OUT; } else {};
+    return WL_SHAPE_DEFAULT;
+};
+
+pro[exp] (WlClient[mut, bor])set_cursor_name(name: str): non = {
+    if (self.sock < 0 or not self.pointer_entered) { return; } else {};
+    var shape: int = wl_cursor_shape_code(name);
+    if (shape == self.active_cursor_shape) { return; } else {};
+    if (shape == WL_SHAPE_NONE) {
+        if (self.pointer_id != 0) {
+            var[mut] hide: vec[int] = {};
+            wl_put_u32([mut, bor]hide, self.pointer_enter_serial);
+            wl_put_u32([mut, bor]hide, 0);
+            wl_put_u32([mut, bor]hide, 0);
+            wl_put_u32([mut, bor]hide, 0);
+            if (wl_send_msg(self.sock, self.pointer_id, 0, [bor]hide) >= 0) {
+                self.active_cursor_shape = WL_SHAPE_NONE;
+            } else {};
+        } else {};
+        return;
+    } else {};
+    if (self.cursor_shape_dev_id == 0) { return; } else {};
+    var[mut] req: vec[int] = {};
+    wl_put_u32([mut, bor]req, self.pointer_enter_serial);
+    wl_put_u32([mut, bor]req, shape);
+    if (wl_send_msg(self.sock, self.cursor_shape_dev_id, 1, [bor]req) >= 0) {
+        self.active_cursor_shape = shape;
+    } else {};
+    return;
+};
+
+// Keyboard event dispatch.
+
+pro (WlClient[mut, bor])handle_keyboard_event(opcode: int, body_off: int, body_len: int): non = {
+    if (opcode == 0 and body_len >= 8) {
+        var fmt: int = wl_read_u32([bor]self.rx, body_off);
+        var km_size: int = wl_read_u32([bor]self.rx, body_off + 4);
+        var kfd: int = self.pop_rx_fd();
+        if (kfd >= 0) {
+            if (fmt == 1 and km_size > 1) {
+                var map: int = std::unix::mmap_open(kfd, 0, km_size, std::unix::PROT_READ, false);
+                if (map > 0) {
+                    var bytes: vec[u8] = std::unix::mmap_read_bytes(map, 0, km_size - 1);
+                    var text: str = .str_from_bytes(bytes);
+                    if (.len(text) > 0) {
+                        var ok_km: bol = self.xkb.load_keymap(text);
+                    } else {};
+                    var mc: int = std::unix::mmap_close(map);
+                } else {};
+            } else {};
+            var cl: int = std::unix::close(kfd);
+        } else {};
+        return;
+    } else {};
+    if (opcode == 1 and body_len >= 4) {
+        self.last_serial = wl_read_u32([bor]self.rx, body_off);
+        self.focused = true;
+        var[mut] ev: WlEvent = wl_empty_event(WL_EV_FOCUS);
+        ev.pressed = true;
+        self.events.push(ev);
+        return;
+    } else {};
+    if (opcode == 2 and body_len >= 4) {
+        self.last_serial = wl_read_u32([bor]self.rx, body_off);
+        self.focused = false;
+        var[mut] ev: WlEvent = wl_empty_event(WL_EV_FOCUS);
+        ev.pressed = false;
+        self.events.push(ev);
+        return;
+    } else {};
+    if (opcode == 3 and body_len >= 16) {
+        self.last_serial = wl_read_u32([bor]self.rx, body_off);
+        var t_ms: int = wl_read_u32([bor]self.rx, body_off + 4);
+        var code: int = wl_read_u32([bor]self.rx, body_off + 8);
+        var state: int = wl_read_u32([bor]self.rx, body_off + 12);
+        var tr: XkbKeyOut = self.xkb.translate_key(code);
+        var is_press: bol = state == 1;
+        var[mut] ev_kind: int = WL_EV_KEY_RELEASE;
+        if (is_press) { ev_kind = WL_EV_KEY_PRESS; } else {};
+        var[mut] ev: WlEvent = wl_empty_event(ev_kind);
+        ev.time_ms = t_ms;
+        ev.mods = self.mods;
+        ev.keycode = code;
+        ev.keyval = tr.keyval;
+        ev.pressed = is_press;
+        if (is_press) { ev.text = tr.text; } else {};
+        self.events.push(ev);
+        return;
+    } else {};
+    if (opcode == 4 and body_len >= 16) {
+        var dep: int = wl_read_u32([bor]self.rx, body_off + 4);
+        var lat: int = wl_read_u32([bor]self.rx, body_off + 8);
+        var lck: int = wl_read_u32([bor]self.rx, body_off + 12);
+        var[mut] grp: int = 0;
+        if (body_len >= 20) { grp = wl_read_u32([bor]self.rx, body_off + 16); } else {};
+        self.xkb.update_mods(dep, lat, lck, grp);
+        self.mods = self.xkb.mods_mask();
+        return;
+    } else {};
+    return;
+};
+
+// Pointer event dispatch.
+
+fun wl_map_evdev_button(code: int): int = {
+    if (code == 272) { return 1; } else {};
+    if (code == 273) { return 3; } else {};
+    if (code == 274) { return 2; } else {};
+    if (code == 275) { return 8; } else {};
+    if (code == 276) { return 9; } else {};
+    return code;
+};
+
+pro (WlClient[mut, bor])handle_pointer_event(opcode: int, body_off: int, body_len: int): non = {
+    if (opcode == 0 and body_len >= 16) {
+        self.pointer_enter_serial = wl_read_u32([bor]self.rx, body_off);
+        self.pointer_entered = true;
+        self.active_cursor_shape = 0;
+        self.pointer_x = wl_read_fixed([bor]self.rx, body_off + 8);
+        self.pointer_y = wl_read_fixed([bor]self.rx, body_off + 12);
+        var[mut] ev: WlEvent = wl_empty_event(WL_EV_POINTER_ENTER);
+        ev.mods = self.mods;
+        ev.x = self.pointer_x;
+        ev.y = self.pointer_y;
+        self.events.push(ev);
+        return;
+    } else {};
+    if (opcode == 1) {
+        self.pointer_entered = false;
+        self.active_cursor_shape = 0;
+        var[mut] ev: WlEvent = wl_empty_event(WL_EV_POINTER_LEAVE);
+        ev.mods = self.mods;
+        ev.x = self.pointer_x;
+        ev.y = self.pointer_y;
+        self.events.push(ev);
+        return;
+    } else {};
+    if (opcode == 2 and body_len >= 12) {
+        var t_ms: int = wl_read_u32([bor]self.rx, body_off);
+        self.pointer_x = wl_read_fixed([bor]self.rx, body_off + 4);
+        self.pointer_y = wl_read_fixed([bor]self.rx, body_off + 8);
+        var[mut] ev: WlEvent = wl_empty_event(WL_EV_POINTER_MOTION);
+        ev.time_ms = t_ms;
+        ev.mods = self.mods;
+        ev.x = self.pointer_x;
+        ev.y = self.pointer_y;
+        self.events.push(ev);
+        return;
+    } else {};
+    if (opcode == 3 and body_len >= 16) {
+        self.last_serial = wl_read_u32([bor]self.rx, body_off);
+        var t_ms: int = wl_read_u32([bor]self.rx, body_off + 4);
+        var btn: int = wl_read_u32([bor]self.rx, body_off + 8);
+        var st: int = wl_read_u32([bor]self.rx, body_off + 12);
+        var[mut] ev: WlEvent = wl_empty_event(WL_EV_POINTER_BUTTON);
+        ev.time_ms = t_ms;
+        ev.mods = self.mods;
+        ev.button = wl_map_evdev_button(btn);
+        ev.pressed = st == 1;
+        ev.x = self.pointer_x;
+        ev.y = self.pointer_y;
+        self.events.push(ev);
+        return;
+    } else {};
+    if (opcode == 4 and body_len >= 12) {
+        var t_ms: int = wl_read_u32([bor]self.rx, body_off);
+        var axis: int = wl_read_u32([bor]self.rx, body_off + 4);
+        var val: flt = wl_read_fixed([bor]self.rx, body_off + 8);
+        if (self.seat_ver >= 5) {
+            if (axis == 0) {
+                self.scroll_dy = self.scroll_dy + val;
+                self.scroll_time = t_ms;
+                self.scroll_pending = true;
+            } else {
+                if (axis == 1) {
+                    self.scroll_dx = self.scroll_dx + val;
+                    self.scroll_time = t_ms;
+                    self.scroll_pending = true;
+                } else {};
+            };
+        } else {
+            if (axis == 0 or axis == 1) {
+                var[mut] ev: WlEvent = wl_empty_event(WL_EV_POINTER_SCROLL);
+                ev.time_ms = t_ms;
+                ev.mods = self.mods;
+                ev.x = self.pointer_x;
+                ev.y = self.pointer_y;
+                if (axis == 0) { ev.dy = val; } else { ev.dx = val; };
+                self.events.push(ev);
+            } else {};
+        };
+        return;
+    } else {};
+    if (opcode == 5) {
+        if (self.scroll_pending) {
+            var[mut] ev: WlEvent = wl_empty_event(WL_EV_POINTER_SCROLL);
+            ev.time_ms = self.scroll_time;
+            ev.mods = self.mods;
+            ev.x = self.pointer_x;
+            ev.y = self.pointer_y;
+            ev.dx = self.scroll_dx;
+            ev.dy = self.scroll_dy;
+            self.events.push(ev);
+            self.scroll_dx = 0.0;
+            self.scroll_dy = 0.0;
+            self.scroll_pending = false;
+        } else {};
+        return;
+    } else {};
+    return;
+};

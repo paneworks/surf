@@ -1,0 +1,315 @@
+// Wayland DMA-BUF and SHM double-buffered presentation and HiDPI surface scaling.
+
+fun wl_scale_px(logical: int, scale_120: int): int = {
+    if (scale_120 <= 120) { return logical; } else {};
+    return ((logical * scale_120) + 60) / 120;
+};
+
+fun (WlClient[bor])effective_scale_120(): int = {
+    var[mut] s: int = self.scale_120;
+    if (s < 120) { s = 120; } else {};
+    if (s > 480) { s = 480; } else {};
+    if (self.viewport_id != 0) { return s; } else {};
+    if (self.compositor_ver >= 3) {
+        var factor: int = .max(1, .min(4, (s + 60) / 120));
+        return factor * 120;
+    } else {};
+    return 120;
+};
+
+fun[exp] (WlClient[bor])scale_flt(): flt = {
+    var es: int = self.effective_scale_120();
+    if (es <= 120) { return 1.0; } else {};
+    return .int_to_flt(es) / 120.0;
+};
+
+pro (WlClient[mut, bor])recompute_phys_dims(): bol = {
+    var es: int = self.effective_scale_120();
+    var nw: int = wl_scale_px(self.logical_w, es);
+    var nh: int = wl_scale_px(self.logical_h, es);
+    if (nw != self.width or nh != self.height) {
+        self.width = nw;
+        self.height = nh;
+        return true;
+    } else {};
+    return false;
+};
+
+pro (WlClient[mut, bor])apply_surface_scale(): non = {
+    if (self.sock < 0 or self.surface_id == 0) { return; } else {};
+    if (self.viewport_id != 0) {
+        if (self.logical_w != self.applied_vp_w or self.logical_h != self.applied_vp_h) {
+            var[mut] vp: vec[int] = {};
+            wl_put_u32([mut, bor]vp, self.logical_w);
+            wl_put_u32([mut, bor]vp, self.logical_h);
+            var s: int = wl_send_msg(self.sock, self.viewport_id, 2, [bor]vp);
+            self.applied_vp_w = self.logical_w;
+            self.applied_vp_h = self.logical_h;
+        } else {};
+        return;
+    } else {};
+    if (self.compositor_ver >= 3) {
+        var factor: int = self.effective_scale_120() / 120;
+        if (factor != self.applied_buf_scale) {
+            var[mut] bs: vec[int] = {};
+            wl_put_u32([mut, bor]bs, factor);
+            var s: int = wl_send_msg(self.sock, self.surface_id, 8, [bor]bs);
+            self.applied_buf_scale = factor;
+        } else {};
+    } else {};
+    return;
+};
+
+pro (WlClient[mut, bor])present_buffer(buf_id: int, w: int, h: int): bol = {
+    if (self.sock < 0 or self.surface_id == 0 or buf_id == 0) { return false; } else {};
+    var[mut] att: vec[int] = {};
+    wl_put_u32([mut, bor]att, buf_id);
+    wl_put_u32([mut, bor]att, 0);
+    wl_put_u32([mut, bor]att, 0);
+    if (wl_send_msg(self.sock, self.surface_id, 1, [bor]att) < 0) { return false; } else {};
+
+    self.apply_surface_scale();
+
+    var[mut] dmg: vec[int] = {};
+    wl_put_u32([mut, bor]dmg, 0);
+    wl_put_u32([mut, bor]dmg, 0);
+    if (self.compositor_ver >= 4) {
+        wl_put_u32([mut, bor]dmg, .max(1, w));
+        wl_put_u32([mut, bor]dmg, .max(1, h));
+        if (wl_send_msg(self.sock, self.surface_id, 9, [bor]dmg) < 0) { return false; } else {};
+    } else {
+        wl_put_u32([mut, bor]dmg, .max(1, self.logical_w));
+        wl_put_u32([mut, bor]dmg, .max(1, self.logical_h));
+        if (wl_send_msg(self.sock, self.surface_id, 2, [bor]dmg) < 0) { return false; } else {};
+    };
+
+    if (not self.frame_pending) {
+        var fcb: int = self.alloc_id();
+        var[mut] fr: vec[int] = {};
+        wl_put_u32([mut, bor]fr, fcb);
+        if (wl_send_msg(self.sock, self.surface_id, 3, [bor]fr) >= 0) {
+            self.frame_cb_id = fcb;
+            self.frame_pending = true;
+        } else {};
+    } else {};
+
+    var empty: vec[int] = {};
+    return wl_send_msg(self.sock, self.surface_id, 6, [bor]empty) >= 0;
+};
+
+// DMA-BUF buffer slots.
+
+pro (WlClient[mut, bor])create_dmabuf_buffer(
+    fd: int,
+    w: int,
+    h: int,
+    stride: int,
+    mod_hi: int,
+    mod_lo: int,
+    fmt: int,
+): int = {
+    if (self.sock < 0 or self.dmabuf_id == 0 or fd < 0) { return 0; } else {};
+    var params_id: int = self.alloc_id();
+    var[mut] cp: vec[int] = {};
+    wl_put_u32([mut, bor]cp, params_id);
+    if (wl_send_msg(self.sock, self.dmabuf_id, 1, [bor]cp) < 0) { return 0; } else {};
+
+    var[mut] add: vec[int] = {};
+    wl_put_u32([mut, bor]add, 0);
+    wl_put_u32([mut, bor]add, 0);
+    wl_put_u32([mut, bor]add, stride);
+    wl_put_u32([mut, bor]add, mod_hi);
+    wl_put_u32([mut, bor]add, mod_lo);
+    if (wl_send_msg_fd(self.sock, params_id, 1, [bor]add, fd) < 0) { return 0; } else {};
+
+    var buf_id: int = self.alloc_id();
+    var[mut] im: vec[int] = {};
+    wl_put_u32([mut, bor]im, buf_id);
+    wl_put_u32([mut, bor]im, w);
+    wl_put_u32([mut, bor]im, h);
+    wl_put_u32([mut, bor]im, fmt);
+    wl_put_u32([mut, bor]im, 0);
+    var ok: int = wl_send_msg(self.sock, params_id, 3, [bor]im);
+    var empty: vec[int] = {};
+    var dp: int = wl_send_msg(self.sock, params_id, 0, [bor]empty);
+    if (ok < 0) { return 0; } else {};
+    return buf_id;
+};
+
+pro[exp] (WlClient[mut, bor])free_dmabuf_pair(): non = {
+    var empty: vec[int] = {};
+    if (self.sock >= 0) {
+        if (self.dmabuf_buf0_id != 0) { var s0: int = wl_send_msg(self.sock, self.dmabuf_buf0_id, 0, [bor]empty); } else {};
+        if (self.dmabuf_buf1_id != 0) { var s1: int = wl_send_msg(self.sock, self.dmabuf_buf1_id, 0, [bor]empty); } else {};
+    } else {};
+    self.dmabuf_buf0_id = 0;
+    self.dmabuf_buf1_id = 0;
+    self.dmabuf_busy0 = false;
+    self.dmabuf_busy1 = false;
+    self.dmabuf_w = 0;
+    self.dmabuf_h = 0;
+    return;
+};
+
+pro[exp] (WlClient[mut, bor])bind_dmabuf_pair(
+    w: int,
+    h: int,
+    fd0: int,
+    stride0: int,
+    mod_hi0: int,
+    mod_lo0: int,
+    fmt0: int,
+    fd1: int,
+    stride1: int,
+    mod_hi1: int,
+    mod_lo1: int,
+    fmt1: int,
+): bol = {
+    self.free_dmabuf_pair();
+    var b0: int = self.create_dmabuf_buffer(fd0, w, h, stride0, mod_hi0, mod_lo0, fmt0);
+    var b1: int = self.create_dmabuf_buffer(fd1, w, h, stride1, mod_hi1, mod_lo1, fmt1);
+    if (b0 == 0 or b1 == 0) {
+        self.free_dmabuf_pair();
+        return false;
+    } else {};
+    self.dmabuf_buf0_id = b0;
+    self.dmabuf_buf1_id = b1;
+    self.dmabuf_w = w;
+    self.dmabuf_h = h;
+    return true;
+};
+
+pro[exp] (WlClient[mut, bor])present_dmabuf(slot: int, w: int, h: int): bol = {
+    var[mut] buf_id: int = self.dmabuf_buf0_id;
+    if (slot == 1) {
+        buf_id = self.dmabuf_buf1_id;
+        self.dmabuf_busy1 = true;
+    } else {
+        self.dmabuf_busy0 = true;
+    };
+    return self.present_buffer(buf_id, w, h);
+};
+
+// SHM double-buffered XRGB8888 slots.
+
+pro (WlClient[mut, bor])destroy_shm_slot(slot: int): non = {
+    var empty: vec[int] = {};
+    if (slot == 0) {
+        if (self.shm_buf0_id != 0 and self.sock >= 0) {
+            var s: int = wl_send_msg(self.sock, self.shm_buf0_id, 0, [bor]empty);
+        } else {};
+        self.shm_buf0_id = 0;
+        if (self.shm_map0 > 0) {
+            var m: int = std::unix::mmap_close(self.shm_map0);
+            self.shm_map0 = 0;
+        } else {};
+        self.shm_w0 = 0;
+        self.shm_h0 = 0;
+        self.shm_busy0 = false;
+    } else {
+        if (self.shm_buf1_id != 0 and self.sock >= 0) {
+            var s: int = wl_send_msg(self.sock, self.shm_buf1_id, 0, [bor]empty);
+        } else {};
+        self.shm_buf1_id = 0;
+        if (self.shm_map1 > 0) {
+            var m: int = std::unix::mmap_close(self.shm_map1);
+            self.shm_map1 = 0;
+        } else {};
+        self.shm_w1 = 0;
+        self.shm_h1 = 0;
+        self.shm_busy1 = false;
+    };
+    return;
+};
+
+pro (WlClient[mut, bor])ensure_shm_slot(slot: int, w: int, h: int): bol = {
+    if (slot == 0 and self.shm_buf0_id != 0 and self.shm_w0 == w and self.shm_h0 == h) { return true; } else {};
+    if (slot == 1 and self.shm_buf1_id != 0 and self.shm_w1 == w and self.shm_h1 == h) { return true; } else {};
+    if (self.sock < 0 or self.shm_id == 0 or w <= 0 or h <= 0) { return false; } else {};
+
+    self.destroy_shm_slot(slot);
+    var stride: int = w * 4;
+    var size: int = stride * h;
+    var fd: int = std::unix::memfd_create("surf-shm", size);
+    if (fd < 0) { return false; } else {};
+    var prot: int = std::unix::PROT_READ + std::unix::PROT_WRITE;
+    var map: int = std::unix::mmap_open(fd, 0, size, prot, true);
+    if (map <= 0) {
+        var cl: int = std::unix::close(fd);
+        return false;
+    } else {};
+
+    var pool_id: int = self.alloc_id();
+    var[mut] pool_req: vec[int] = {};
+    wl_put_u32([mut, bor]pool_req, pool_id);
+    wl_put_u32([mut, bor]pool_req, size);
+    var sent_pool: int = wl_send_msg_fd(self.sock, self.shm_id, 0, [bor]pool_req, fd);
+    var cl_fd: int = std::unix::close(fd);
+    if (sent_pool < 0) {
+        var cl_map: int = std::unix::mmap_close(map);
+        return false;
+    } else {};
+
+    var buf_id: int = self.alloc_id();
+    var[mut] buf_req: vec[int] = {};
+    wl_put_u32([mut, bor]buf_req, buf_id);
+    wl_put_u32([mut, bor]buf_req, 0);
+    wl_put_u32([mut, bor]buf_req, w);
+    wl_put_u32([mut, bor]buf_req, h);
+    wl_put_u32([mut, bor]buf_req, stride);
+    wl_put_u32([mut, bor]buf_req, WL_SHM_FORMAT_XRGB8888);
+    var sent_buf: int = wl_send_msg(self.sock, pool_id, 0, [bor]buf_req);
+    var empty: vec[int] = {};
+    var sent_destroy: int = wl_send_msg(self.sock, pool_id, 1, [bor]empty);
+    if (sent_buf < 0) {
+        var cl_map: int = std::unix::mmap_close(map);
+        return false;
+    } else {};
+
+    if (slot == 0) {
+        self.shm_buf0_id = buf_id;
+        self.shm_map0 = map;
+        self.shm_w0 = w;
+        self.shm_h0 = h;
+        self.shm_busy0 = false;
+    } else {
+        self.shm_buf1_id = buf_id;
+        self.shm_map1 = map;
+        self.shm_w1 = w;
+        self.shm_h1 = h;
+        self.shm_busy1 = false;
+    };
+    return true;
+};
+
+pro[exp] (WlClient[mut, bor])ensure_shm_buffers(w: int, h: int): bol = {
+    if (not self.ensure_shm_slot(0, w, h)) { return false; } else {};
+    return self.ensure_shm_slot(1, w, h);
+};
+
+fun[exp] (WlClient[bor])shm_slot_map(slot: int): int = {
+    if (slot == 1) { return self.shm_map1; } else {};
+    return self.shm_map0;
+};
+
+pro[exp] (WlClient[mut, bor])present_shm(slot: int, w: int, h: int): bol = {
+    var[mut] buf_id: int = self.shm_buf0_id;
+    if (slot == 1) {
+        buf_id = self.shm_buf1_id;
+        self.shm_busy1 = true;
+    } else {
+        self.shm_busy0 = true;
+    };
+    return self.present_buffer(buf_id, w, h);
+};
+
+fun[exp] (WlClient[bor])next_free_slot(is_dmabuf: bol): int = {
+    if (is_dmabuf) {
+        if (not self.dmabuf_busy0) { return 0; } else {};
+        if (not self.dmabuf_busy1) { return 1; } else {};
+        return 0;
+    } else {};
+    if (not self.shm_busy0) { return 0; } else {};
+    if (not self.shm_busy1) { return 1; } else {};
+    return 0;
+};

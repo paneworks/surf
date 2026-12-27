@@ -1,0 +1,403 @@
+// libxkbcommon dynamic loader, keymap, modifier tracking, and Compose translation.
+
+con XKB_MOD_INVALID: int = 4294967295;
+con XKB_KEYMAP_FORMAT_TEXT_V1: u32 = 1;
+con XKB_COMPOSE_FEED_ACCEPTED: int = 1;
+con XKB_COMPOSE_COMPOSING: int = 1;
+con XKB_COMPOSE_COMPOSED: int = 2;
+con XKB_COMPOSE_CANCELLED: int = 3;
+
+typ[exp] XkbKeyOut: rec = {
+    keyval: int,
+    text: str,
+};
+
+typ[exp] XkbMap: rec = {
+    ok: bol,
+    ctx: opt[xkb::XkbCtx],
+    keymap: opt[xkb::XkbKeymap],
+    state: opt[xkb::XkbState],
+    compose_table: opt[xkb::XkbComposeTable],
+    compose_state: opt[xkb::XkbComposeState],
+    shift_bit: int,
+    ctrl_bit: int,
+    alt_bit: int,
+    super_bit: int,
+    mods_dep: int,
+    mods_lat: int,
+    mods_lock: int,
+    mods_grp: int,
+};
+
+fun xkb_u32(v: int): u32 = {
+    if (v <= 0) { return 0; } else {};
+    var out: u32 = .narrow(v) || 0;
+    return out;
+};
+
+fun xkb_empty(): XkbMap = {
+    return {
+        ok = false,
+        ctx = nil,
+        keymap = nil,
+        state = nil,
+        compose_table = nil,
+        compose_state = nil,
+        shift_bit = 1,
+        ctrl_bit = 4,
+        alt_bit = 8,
+        super_bit = 64,
+        mods_dep = 0,
+        mods_lat = 0,
+        mods_lock = 0,
+        mods_grp = 0,
+    };
+};
+
+// Dynamic library lookup across standard Linux and Nix paths.
+
+fun xkb_slice_str(bs[bor]: vec[u8], start: int, end: int): str = {
+    var[mut] out: vec[u8] = {};
+    var[mut] i: int = start;
+    loop (i < end) {
+        out.push(bs[i]);
+        i = i + 1;
+    };
+    return .str_from_bytes(out);
+};
+
+fun xkb_split_colon(raw: str): vec[str] = {
+    var bs: vec[u8] = .str_bytes(raw);
+    var n: int = .len(bs);
+    var[mut] out: vec[str] = {};
+    var[mut] start: int = 0;
+    var[mut] i: int = 0;
+    loop (i <= n) {
+        var[mut] sep: bol = i == n;
+        if (not sep) {
+            var ch: int = .widen(bs[i]);
+            if (ch == 58) { sep = true; } else {};
+        } else {};
+        if (sep) {
+            if (i > start) { out.push(xkb_slice_str([bor]bs, start, i)); } else {};
+            start = i + 1;
+        } else {};
+        i = i + 1;
+    };
+    return out;
+};
+
+pro xkb_find_so(soname: str): str = {
+    var[mut] dirs: vec[str] = xkb_split_colon(std::os::env("LD_LIBRARY_PATH"));
+    var nix_ld: vec[str] = xkb_split_colon(std::os::env("NIX_LD_LIBRARY_PATH"));
+    var[mut] ni: int = 0;
+    loop (ni < .len(nix_ld)) {
+        dirs.push(nix_ld[ni]);
+        ni = ni + 1;
+    };
+    dirs.push("/run/current-system/sw/lib");
+    dirs.push("/usr/lib");
+    dirs.push("/usr/lib64");
+    dirs.push("/usr/lib/x86_64-linux-gnu");
+    dirs.push("/lib/x86_64-linux-gnu");
+    var slash: str = .byte_to_str(47);
+    var[mut] i: int = 0;
+    loop (i < .len(dirs)) {
+        var full: str = dirs[i] + slash + soname;
+        if (.file_exists(full)) { return full; } else {};
+        i = i + 1;
+    };
+    return "";
+};
+
+pro ensure_xkb(): bol = {
+    if (xkb::available()) { return true; } else {};
+    var p0: str = xkb_find_so("libxkbcommon.so.0");
+    if (.len(p0) > 0 and xkb::load([bor]p0)) { return true; } else {};
+    var p1: str = xkb_find_so("libxkbcommon.so");
+    if (.len(p1) > 0 and xkb::load([bor]p1)) { return true; } else {};
+    var bare0: str = "libxkbcommon.so.0";
+    if (xkb::load([bor]bare0)) { return true; } else {};
+    var bare1: str = "libxkbcommon.so";
+    if (xkb::load([bor]bare1)) { return true; } else {};
+    return false;
+};
+
+// UTF-8 encoding and modifier index caching.
+
+fun xkb_utf8_from_cp(cp: int): str = {
+    if (cp <= 0 or cp > 1114111) { return ""; } else {};
+    var[mut] out: vec[u8] = {};
+    if (cp < 128) {
+        var b0: u8 = .narrow(cp) || 0;
+        out.push(b0);
+    } else {
+        if (cp < 2048) {
+            var b0: u8 = .narrow(.bit_or(192, .shr(cp, 6))) || 0;
+            var b1: u8 = .narrow(.bit_or(128, .bit_and(cp, 63))) || 0;
+            out.push(b0);
+            out.push(b1);
+        } else {
+            if (cp < 65536) {
+                var b0: u8 = .narrow(.bit_or(224, .shr(cp, 12))) || 0;
+                var b1: u8 = .narrow(.bit_or(128, .bit_and(.shr(cp, 6), 63))) || 0;
+                var b2: u8 = .narrow(.bit_or(128, .bit_and(cp, 63))) || 0;
+                out.push(b0);
+                out.push(b1);
+                out.push(b2);
+            } else {
+                var b0: u8 = .narrow(.bit_or(240, .shr(cp, 18))) || 0;
+                var b1: u8 = .narrow(.bit_or(128, .bit_and(.shr(cp, 12), 63))) || 0;
+                var b2: u8 = .narrow(.bit_or(128, .bit_and(.shr(cp, 6), 63))) || 0;
+                var b3: u8 = .narrow(.bit_or(128, .bit_and(cp, 63))) || 0;
+                out.push(b0);
+                out.push(b1);
+                out.push(b2);
+                out.push(b3);
+            };
+        };
+    };
+    return .str_from_bytes(out);
+};
+
+fun xkb_i8_buf_to_str(buf[bor]: vec[i8], n: int): str = {
+    if (n <= 0) { return ""; } else {};
+    var[mut] out: vec[u8] = {};
+    var[mut] i: int = 0;
+    loop (i < n and i < .len(buf)) {
+        var v: int = .widen(buf[i]);
+        var b: u8 = .narrow(.bit_and(v, 255)) || 0;
+        out.push(b);
+        i = i + 1;
+    };
+    return .str_from_bytes(out);
+};
+
+pro xkb_mod_bit_for(km[bor]: xkb::XkbKeymap, name: str, fallback: int): int = {
+    var idx: int = .widen(xkb::xkb_keymap_mod_get_index(km, [bor]name));
+    if (idx != XKB_MOD_INVALID and idx >= 0 and idx < 32) {
+        return .shl(1, idx);
+    } else {};
+    return fallback;
+};
+
+pro (XkbMap[mut, bor])cache_mod_bits(): non = {
+    self.shift_bit = 1;
+    self.ctrl_bit = 4;
+    self.alt_bit = 8;
+    self.super_bit = 64;
+    when (self.keymap) {
+        on (km) {
+            self.shift_bit = xkb_mod_bit_for([bor]km, "Shift", 1);
+            self.ctrl_bit = xkb_mod_bit_for([bor]km, "Control", 4);
+            self.alt_bit = xkb_mod_bit_for([bor]km, "Mod1", 8);
+            self.super_bit = xkb_mod_bit_for([bor]km, "Mod4", 64);
+        }
+        * {}
+    };
+    return;
+};
+
+pro xkb_try_compose(c[bor]: xkb::XkbCtx, loc: str): opt[xkb::XkbComposeTable] = {
+    return xkb::xkb_compose_table_new_from_locale(c, [bor]loc, 0);
+};
+
+pro (XkbMap[mut, bor])init_compose(): non = {
+    var[mut] loc: str = std::os::env("LC_ALL");
+    if (.len(loc) == 0) { loc = std::os::env("LC_CTYPE"); } else {};
+    if (.len(loc) == 0) { loc = std::os::env("LANG"); } else {};
+    if (.len(loc) == 0) { loc = "C.UTF-8"; } else {};
+    when (self.ctx) {
+        on (c) {
+            var[mut] have_tbl: bol = false;
+            when (xkb_try_compose([bor]c, loc)) {
+                on (t) { have_tbl = true; self.compose_table = [mov]t; }
+                * {}
+            };
+            if (not have_tbl) {
+                when (xkb_try_compose([bor]c, "en_US.UTF-8")) {
+                    on (t) { have_tbl = true; self.compose_table = [mov]t; }
+                    * {}
+                };
+            } else {};
+            if (not have_tbl) {
+                when (xkb_try_compose([bor]c, "C.UTF-8")) {
+                    on (t) { have_tbl = true; self.compose_table = [mov]t; }
+                    * {}
+                };
+            } else {};
+            when (self.compose_table) {
+                on (t) { self.compose_state = xkb::xkb_compose_state_new([bor]t, 0); }
+                * {}
+            };
+        }
+        * {}
+    };
+    return;
+};
+
+// Public XkbMap lifecycle and translation API.
+
+pro[exp] xkb_open(): XkbMap = {
+    var[mut] m: XkbMap = xkb_empty();
+    if (not ensure_xkb()) { return [mov]m; } else {};
+    when (xkb::xkb_context_new(0)) {
+        on (c) {
+            m.ok = true;
+            m.ctx = [mov]c;
+        }
+        * {}
+    };
+    if (not m.ok) { return [mov]m; } else {};
+    when (m.ctx) { on (c) { m.keymap = xkb::xkb_keymap_new_from_names([bor]c, 0); } * {} };
+    when (m.keymap) { on (km) { m.state = xkb::xkb_state_new([bor]km); } * {} };
+    m.cache_mod_bits();
+    m.init_compose();
+    return [mov]m;
+};
+
+pro[exp] (XkbMap[mut, bor])load_keymap(text: str): bol = {
+    if (not self.ok or .len(text) == 0) { return false; } else {};
+    var[mut] new_km: opt[xkb::XkbKeymap] = nil;
+    when (self.ctx) {
+        on (c) { new_km = xkb::xkb_keymap_new_from_string([bor]c, [bor]text, XKB_KEYMAP_FORMAT_TEXT_V1, 0); }
+        * {}
+    };
+    var[mut] ok_pair: bol = false;
+    var[mut] keep_km: opt[xkb::XkbKeymap] = nil;
+    var[mut] keep_st: opt[xkb::XkbState] = nil;
+    when (new_km) {
+        on (km) {
+            when (xkb::xkb_state_new([bor]km)) {
+                on (st) {
+                    ok_pair = true;
+                    keep_st = [mov]st;
+                    keep_km = [mov]km;
+                }
+                * {
+                    xkb::xkb_keymap_unref([bor]km);
+                }
+            };
+        }
+        * {}
+    };
+    if (not ok_pair) { return false; } else {};
+    when (self.state) { on (old_st) { xkb::xkb_state_unref([bor]old_st); } * {} };
+    when (self.keymap) { on (old_km) { xkb::xkb_keymap_unref([bor]old_km); } * {} };
+    self.keymap = [mov]keep_km;
+    self.state = [mov]keep_st;
+    self.mods_dep = 0;
+    self.mods_lat = 0;
+    self.mods_lock = 0;
+    self.mods_grp = 0;
+    self.cache_mod_bits();
+    when (self.compose_state) { on (cs) { xkb::xkb_compose_state_reset([bor]cs); } * {} };
+    return true;
+};
+
+pro[exp] (XkbMap[mut, bor])update_mods(dep: int, lat: int, lock: int, grp: int): non = {
+    self.mods_dep = dep;
+    self.mods_lat = lat;
+    self.mods_lock = lock;
+    self.mods_grp = grp;
+    if (not self.ok) { return; } else {};
+    when (self.state) {
+        on (st) {
+            var ign: u32 = xkb::xkb_state_update_mask(
+                [bor]st,
+                xkb_u32(dep),
+                xkb_u32(lat),
+                xkb_u32(lock),
+                0,
+                0,
+                xkb_u32(grp),
+            );
+        }
+        * {}
+    };
+    return;
+};
+
+fun[exp] (XkbMap[bor])mods_mask(): int = {
+    var eff: int = .bit_or(self.mods_dep, self.mods_lat);
+    var[mut] mask: int = 0;
+    if (.bit_and(eff, self.shift_bit) != 0) { mask = .bit_or(mask, WL_MOD_SHIFT); } else {};
+    if (.bit_and(eff, self.ctrl_bit) != 0) { mask = .bit_or(mask, WL_MOD_CTRL); } else {};
+    if (.bit_and(eff, self.alt_bit) != 0) { mask = .bit_or(mask, WL_MOD_ALT); } else {};
+    if (.bit_and(eff, self.super_bit) != 0) { mask = .bit_or(mask, WL_MOD_SUPER); } else {};
+    return mask;
+};
+
+pro[exp] (XkbMap[bor])translate_key(evdev_keycode: int): XkbKeyOut = {
+    if (not self.ok or evdev_keycode < 0) {
+        return { keyval = 0, text = "" };
+    } else {};
+    var mask: int = self.mods_mask();
+    var non_text: int = WL_MOD_CTRL + WL_MOD_ALT + WL_MOD_SUPER;
+    when (self.state) {
+        on (st) {
+            var kc: u32 = xkb_u32(evdev_keycode + 8);
+            var sym: u32 = xkb::xkb_state_key_get_one_sym([bor]st, kc);
+            var keyval: int = .widen(sym);
+            if (.bit_and(mask, non_text) != 0) {
+                return { keyval = keyval, text = "" };
+            } else {};
+            when (self.compose_state) {
+                on (cs) {
+                    if (keyval != 0) {
+                        var res: int = .widen(xkb::xkb_compose_state_feed([bor]cs, sym));
+                        var cst: int = .widen(xkb::xkb_compose_state_get_status([bor]cs));
+                        if (res == XKB_COMPOSE_FEED_ACCEPTED and cst == XKB_COMPOSE_COMPOSING) {
+                            return { keyval = keyval, text = "" };
+                        } else {};
+                        if (cst == XKB_COMPOSE_COMPOSED) {
+                            var csym: u32 = xkb::xkb_compose_state_get_one_sym([bor]cs);
+                            var csym_i: int = .widen(csym);
+                            var[mut] out_kv: int = keyval;
+                            if (csym_i != 0) { out_kv = csym_i; } else {};
+                            var[mut] buf: vec[i8] = {};
+                            var[mut] bi: int = 0;
+                            loop (bi < 32) { buf.push(0); bi = bi + 1; };
+                            var n: int = .widen(xkb::xkb_compose_state_get_utf8([bor]cs, [mut, bor]buf));
+                            var[mut] txt: str = xkb_i8_buf_to_str([bor]buf, n);
+                            if (.len(txt) == 0 and csym_i != 0) {
+                                var cp_c: int = .widen(xkb::xkb_keysym_to_utf32(csym));
+                                if (cp_c >= 32 and cp_c != 127) { txt = xkb_utf8_from_cp(cp_c); } else {};
+                            } else {};
+                            xkb::xkb_compose_state_reset([bor]cs);
+                            return { keyval = out_kv, text = txt };
+                        } else {};
+                        if (cst == XKB_COMPOSE_CANCELLED) {
+                            xkb::xkb_compose_state_reset([bor]cs);
+                            return { keyval = keyval, text = "" };
+                        } else {};
+                    } else {};
+                }
+                * {}
+            };
+            var cp: int = .widen(xkb::xkb_state_key_get_utf32([bor]st, kc));
+            var[mut] text_out: str = "";
+            if (cp >= 32 and cp != 127) {
+                text_out = xkb_utf8_from_cp(cp);
+            } else {};
+            return { keyval = keyval, text = text_out };
+        }
+        * {}
+    };
+    return { keyval = 0, text = "" };
+};
+
+pro[exp] (XkbMap[mut, bor])close(): non = {
+    when (self.compose_state) { on (cs) { xkb::xkb_compose_state_unref([bor]cs); } * {} };
+    self.compose_state = nil;
+    when (self.compose_table) { on (ct) { xkb::xkb_compose_table_unref([bor]ct); } * {} };
+    self.compose_table = nil;
+    when (self.state) { on (st) { xkb::xkb_state_unref([bor]st); } * {} };
+    self.state = nil;
+    when (self.keymap) { on (km) { xkb::xkb_keymap_unref([bor]km); } * {} };
+    self.keymap = nil;
+    when (self.ctx) { on (c) { xkb::xkb_context_unref([bor]c); } * {} };
+    self.ctx = nil;
+    self.ok = false;
+    return;
+};

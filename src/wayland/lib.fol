@@ -1,0 +1,446 @@
+// Pure-FOL Wayland client state, wire encoding, and window lifecycle.
+
+use std: pkg = {"std"};
+use xkb: pkg = {"xkb"};
+
+con[exp] WL_DISPLAY_ID: int = 1;
+con[exp] WL_SHM_FORMAT_XRGB8888: int = 1;
+con[exp] XDG_DECOR_SERVER_SIDE: int = 2;
+
+con[exp] WL_EV_KEY_PRESS: int = 1;
+con[exp] WL_EV_KEY_RELEASE: int = 2;
+con[exp] WL_EV_POINTER_ENTER: int = 3;
+con[exp] WL_EV_POINTER_LEAVE: int = 4;
+con[exp] WL_EV_POINTER_MOTION: int = 5;
+con[exp] WL_EV_POINTER_BUTTON: int = 6;
+con[exp] WL_EV_POINTER_SCROLL: int = 7;
+con[exp] WL_EV_RESIZE: int = 8;
+con[exp] WL_EV_CLOSE: int = 9;
+con[exp] WL_EV_FOCUS: int = 10;
+con[exp] WL_EV_CLIPBOARD_TEXT: int = 11;
+
+con[exp] WL_MOD_SHIFT: int = 1;
+con[exp] WL_MOD_CTRL: int = 4;
+con[exp] WL_MOD_ALT: int = 8;
+con[exp] WL_MOD_SUPER: int = 64;
+
+typ[exp] WlEvent: rec = {
+    kind: int,
+    time_ms: int,
+    mods: int,
+    keycode: int,
+    keyval: int,
+    button: int,
+    pressed: bol,
+    x: flt,
+    y: flt,
+    dx: flt,
+    dy: flt,
+    width: int,
+    height: int,
+    text: str,
+};
+
+typ[exp] WlClient: rec = {
+    sock: int,
+    next_id: int,
+    registry_id: int,
+    compositor_id: int,
+    compositor_ver: int,
+    shm_id: int,
+    dmabuf_id: int,
+    xdg_wm_base_id: int,
+    surface_id: int,
+    xdg_surface_id: int,
+    xdg_toplevel_id: int,
+    decor_mgr_id: int,
+    decor_id: int,
+    output_id: int,
+    seat_id: int,
+    seat_ver: int,
+    keyboard_id: int,
+    pointer_id: int,
+    cursor_shape_mgr_id: int,
+    cursor_shape_mgr_ver: int,
+    cursor_shape_dev_id: int,
+    active_cursor_shape: int,
+    data_mgr_id: int,
+    data_dev_id: int,
+    data_src_id: int,
+    data_offer_id: int,
+    data_offer_mime: str,
+    data_pending_offer_id: int,
+    data_pending_mime: str,
+    prim_mgr_id: int,
+    prim_dev_id: int,
+    prim_src_id: int,
+    prim_offer_id: int,
+    prim_offer_mime: str,
+    prim_pending_offer_id: int,
+    prim_pending_mime: str,
+    viewporter_id: int,
+    viewport_id: int,
+    frac_mgr_id: int,
+    frac_scale_id: int,
+    sync_cb_id: int,
+    sync_done: bol,
+    frame_cb_id: int,
+    frame_pending: bol,
+    dmabuf_buf0_id: int,
+    dmabuf_buf1_id: int,
+    dmabuf_busy0: bol,
+    dmabuf_busy1: bol,
+    dmabuf_w: int,
+    dmabuf_h: int,
+    shm_buf0_id: int,
+    shm_map0: int,
+    shm_w0: int,
+    shm_h0: int,
+    shm_busy0: bol,
+    shm_buf1_id: int,
+    shm_map1: int,
+    shm_w1: int,
+    shm_h1: int,
+    shm_busy1: bol,
+    width: int,
+    height: int,
+    logical_w: int,
+    logical_h: int,
+    pending_w: int,
+    pending_h: int,
+    scale_120: int,
+    applied_vp_w: int,
+    applied_vp_h: int,
+    applied_buf_scale: int,
+    focused: bol,
+    configured: bol,
+    closed: bol,
+    fullscreen: bol,
+    pointer_entered: bol,
+    pointer_x: flt,
+    pointer_y: flt,
+    scroll_dx: flt,
+    scroll_dy: flt,
+    scroll_time: int,
+    scroll_pending: bol,
+    mods: int,
+    last_serial: int,
+    pointer_enter_serial: int,
+    rx: vec[int],
+    rx_fds: vec[int],
+    xkb: XkbMap,
+    events: vec[WlEvent],
+    clip_owned: str,
+    prim_owned: str,
+};
+
+fun wl_empty_event(kind: int): WlEvent = {
+    return {
+        kind = kind, time_ms = 0, mods = 0, keycode = 0, keyval = 0, button = 0,
+        pressed = false, x = 0.0, y = 0.0, dx = 0.0, dy = 0.0,
+        width = 0, height = 0, text = "",
+    };
+};
+
+// Little-endian wire encoding and decoding.
+
+fun[exp] wl_padded_len(n: int): int = {
+    return ((n + 3) / 4) * 4;
+};
+
+pro[exp] wl_put_u32(buf[mut, bor]: vec[int], value: int): non = {
+    buf.push(.bit_and(value, 255));
+    buf.push(.bit_and(.shr(value, 8), 255));
+    buf.push(.bit_and(.shr(value, 16), 255));
+    buf.push(.bit_and(.shr(value, 24), 255));
+    return;
+};
+
+pro[exp] wl_put_i32(buf[mut, bor]: vec[int], value: int): non = {
+    var[mut] u: int = value;
+    if (u < 0) { u = u + 4294967296; } else {};
+    wl_put_u32(buf, u);
+    return;
+};
+
+pro[exp] wl_put_str(buf[mut, bor]: vec[int], text: str): non = {
+    var raw: vec[u8] = .str_bytes(text);
+    var n: int = .len(raw);
+    var wire_len: int = n + 1;
+    wl_put_u32(buf, wire_len);
+    var[mut] i: int = 0;
+    loop (i < n) {
+        var b: int = .widen(raw[i]);
+        buf.push(b);
+        i = i + 1;
+    };
+    buf.push(0);
+    var pad: int = wl_padded_len(wire_len) - wire_len;
+    var[mut] p: int = 0;
+    loop (p < pad) {
+        buf.push(0);
+        p = p + 1;
+    };
+    return;
+};
+
+fun[exp] wl_read_u32(buf[bor]: vec[int], off: int): int = {
+    return buf[off] + (buf[off + 1] * 256) + (buf[off + 2] * 65536) + (buf[off + 3] * 16777216);
+};
+
+fun[exp] wl_read_i32(buf[bor]: vec[int], off: int): int = {
+    var u: int = wl_read_u32(buf, off);
+    if (u >= 2147483648) { return u - 4294967296; } else {};
+    return u;
+};
+
+fun[exp] wl_read_fixed(buf[bor]: vec[int], off: int): flt = {
+    return .int_to_flt(wl_read_i32(buf, off)) / 256.0;
+};
+
+fun[exp] wl_read_str(buf[bor]: vec[int], off: int): str = {
+    var wire_len: int = wl_read_u32(buf, off);
+    if (wire_len <= 1) { return ""; } else {};
+    var[mut] count: int = wire_len - 1;
+    var avail: int = .max(0, .len(buf) - off - 4);
+    if (count > avail) { count = avail; } else {};
+    var[mut] out: vec[u8] = {};
+    var[mut] i: int = 0;
+    loop (i < count) {
+        var b: u8 = .narrow(.bit_and(buf[off + 4 + i], 255)) || 0;
+        out.push(b);
+        i = i + 1;
+    };
+    return .str_from_bytes(out);
+};
+
+fun wl_ints_to_u8(bs[bor]: vec[int]): vec[u8] = {
+    var n: int = .len(bs);
+    var[mut] out: vec[u8] = {};
+    var[mut] i: int = 0;
+    loop (i < n) {
+        var b: u8 = .narrow(.bit_and(bs[i], 255)) || 0;
+        out.push(b);
+        i = i + 1;
+    };
+    return out;
+};
+
+pro wl_encode_msg(obj_id: int, opcode: int, payload[bor]: vec[int]): vec[u8] = {
+    var total: int = 8 + .len(payload);
+    var[mut] msg: vec[int] = {};
+    wl_put_u32([mut, bor]msg, obj_id);
+    wl_put_u32([mut, bor]msg, (total * 65536) + opcode);
+    var n: int = .len(payload);
+    var[mut] i: int = 0;
+    loop (i < n) {
+        msg.push(payload[i]);
+        i = i + 1;
+    };
+    return wl_ints_to_u8([bor]msg);
+};
+
+pro[exp] wl_send_msg(sock: int, obj_id: int, opcode: int, payload[bor]: vec[int]): int = {
+    var raw: vec[u8] = wl_encode_msg(obj_id, opcode, payload);
+    var no_fds: vec[int] = {};
+    return std::unix::send_fds(sock, raw, no_fds);
+};
+
+pro[exp] wl_send_msg_fd(sock: int, obj_id: int, opcode: int, payload[bor]: vec[int], fd: int): int = {
+    var raw: vec[u8] = wl_encode_msg(obj_id, opcode, payload);
+    var fds: vec[int] = { fd };
+    return std::unix::send_fds(sock, raw, fds);
+};
+
+fun wl_socket_path(runtime_dir: str, display: str): str = {
+    if (.len(display) == 0) { return ""; } else {};
+    if (std::strn::byte_at(display, 0) == 47) { return display; } else {};
+    if (.len(runtime_dir) == 0) { return ""; } else {};
+    return std::path::join(runtime_dir, display);
+};
+
+pro[exp] wl_connect_socket(): int = {
+    var runtime_dir: str = std::os::env("XDG_RUNTIME_DIR");
+    var display: str = std::os::env("WAYLAND_DISPLAY");
+    if (.len(display) > 0) {
+        var explicit: str = wl_socket_path(runtime_dir, display);
+        if (.len(explicit) == 0) { return 0 - 1; } else {};
+        return std::unix::connect(explicit, std::unix::SOCK_STREAM);
+    } else {};
+    if (.len(runtime_dir) == 0) { return 0 - 1; } else {};
+    var cands: vec[str] = { "wayland-0", "wayland-1", "wayland-2", "wayland-3" };
+    var[mut] i: int = 0;
+    loop (i < .len(cands)) {
+        var p: str = wl_socket_path(runtime_dir, cands[i]);
+        var s: int = std::unix::connect(p, std::unix::SOCK_STREAM);
+        if (s >= 0) { return s; } else {};
+        i = i + 1;
+    };
+    return 0 - 1;
+};
+
+pro (WlClient[mut, bor])alloc_id(): int = {
+    var id: int = self.next_id;
+    self.next_id = self.next_id + 1;
+    return id;
+};
+
+pro (WlClient[mut, bor])send_bind(name: int, iface: str, version: int): int = {
+    var new_id: int = self.alloc_id();
+    var[mut] w: vec[int] = {};
+    wl_put_u32([mut, bor]w, name);
+    wl_put_str([mut, bor]w, iface);
+    wl_put_u32([mut, bor]w, version);
+    wl_put_u32([mut, bor]w, new_id);
+    if (wl_send_msg(self.sock, self.registry_id, 0, [bor]w) < 0) { return 0; } else {};
+    return new_id;
+};
+
+pro wl_send_u32_1(sock: int, obj_id: int, opcode: int, a: int): int = {
+    var[mut] w: vec[int] = {};
+    wl_put_u32([mut, bor]w, a);
+    return wl_send_msg(sock, obj_id, opcode, [bor]w);
+};
+
+pro wl_send_u32_2(sock: int, obj_id: int, opcode: int, a: int, b: int): int = {
+    var[mut] w: vec[int] = {};
+    wl_put_u32([mut, bor]w, a);
+    wl_put_u32([mut, bor]w, b);
+    return wl_send_msg(sock, obj_id, opcode, [bor]w);
+};
+
+pro wl_send_str_1(sock: int, obj_id: int, opcode: int, text: str): int = {
+    var[mut] w: vec[int] = {};
+    wl_put_str([mut, bor]w, text);
+    return wl_send_msg(sock, obj_id, opcode, [bor]w);
+};
+
+// Window connection, title, fullscreen, and teardown.
+
+pro[exp] wl_open(app_id: str, title: str, init_w: int, init_h: int): WlClient = {
+    var w0: int = .max(64, init_w);
+    var h0: int = .max(64, init_h);
+    var[mut] c: WlClient = {
+        sock = 0 - 1, next_id = 2,
+        registry_id = 0, compositor_id = 0, compositor_ver = 1, shm_id = 0, dmabuf_id = 0,
+        xdg_wm_base_id = 0, surface_id = 0, xdg_surface_id = 0, xdg_toplevel_id = 0,
+        decor_mgr_id = 0, decor_id = 0, output_id = 0,
+        seat_id = 0, seat_ver = 1, keyboard_id = 0, pointer_id = 0,
+        cursor_shape_mgr_id = 0, cursor_shape_mgr_ver = 1, cursor_shape_dev_id = 0, active_cursor_shape = 0,
+        data_mgr_id = 0, data_dev_id = 0, data_src_id = 0,
+        data_offer_id = 0, data_offer_mime = "", data_pending_offer_id = 0, data_pending_mime = "",
+        prim_mgr_id = 0, prim_dev_id = 0, prim_src_id = 0,
+        prim_offer_id = 0, prim_offer_mime = "", prim_pending_offer_id = 0, prim_pending_mime = "",
+        viewporter_id = 0, viewport_id = 0, frac_mgr_id = 0, frac_scale_id = 0,
+        sync_cb_id = 0, sync_done = false, frame_cb_id = 0, frame_pending = false,
+        dmabuf_buf0_id = 0, dmabuf_buf1_id = 0, dmabuf_busy0 = false, dmabuf_busy1 = false,
+        dmabuf_w = 0, dmabuf_h = 0,
+        shm_buf0_id = 0, shm_map0 = 0, shm_w0 = 0, shm_h0 = 0, shm_busy0 = false,
+        shm_buf1_id = 0, shm_map1 = 0, shm_w1 = 0, shm_h1 = 0, shm_busy1 = false,
+        width = w0, height = h0, logical_w = w0, logical_h = h0,
+        pending_w = 0, pending_h = 0, scale_120 = 120,
+        applied_vp_w = 0, applied_vp_h = 0, applied_buf_scale = 1,
+        focused = false, configured = false, closed = true, fullscreen = false,
+        pointer_entered = false, pointer_x = 0.0, pointer_y = 0.0,
+        scroll_dx = 0.0, scroll_dy = 0.0, scroll_time = 0, scroll_pending = false,
+        mods = 0, last_serial = 0, pointer_enter_serial = 0,
+        rx = {}, rx_fds = {}, xkb = xkb_open(), events = {},
+        clip_owned = "", prim_owned = "",
+    };
+    var sock: int = wl_connect_socket();
+    if (sock < 0) { c.close(); return [mov]c; } else {};
+    c.sock = sock;
+    c.closed = false;
+
+    c.registry_id = c.alloc_id();
+    if (wl_send_u32_1(c.sock, WL_DISPLAY_ID, 1, c.registry_id) < 0) { c.close(); return [mov]c; } else {};
+    if (not c.roundtrip()) { c.close(); return [mov]c; } else {};
+    if (not c.roundtrip()) { c.close(); return [mov]c; } else {};
+    if (c.compositor_id == 0 or c.shm_id == 0 or c.xdg_wm_base_id == 0) { c.close(); return [mov]c; } else {};
+
+    c.surface_id = c.alloc_id();
+    var s1: int = wl_send_u32_1(c.sock, c.compositor_id, 0, c.surface_id);
+    if (c.viewporter_id != 0) {
+        c.viewport_id = c.alloc_id();
+        var svp: int = wl_send_u32_2(c.sock, c.viewporter_id, 1, c.viewport_id, c.surface_id);
+    } else {};
+    if (c.frac_mgr_id != 0) {
+        c.frac_scale_id = c.alloc_id();
+        var sfs: int = wl_send_u32_2(c.sock, c.frac_mgr_id, 1, c.frac_scale_id, c.surface_id);
+    } else {};
+    c.clipboard_init();
+    c.cursor_shape_init();
+
+    c.xdg_surface_id = c.alloc_id();
+    var s2: int = wl_send_u32_2(c.sock, c.xdg_wm_base_id, 2, c.xdg_surface_id, c.surface_id);
+    c.xdg_toplevel_id = c.alloc_id();
+    var s3: int = wl_send_u32_1(c.sock, c.xdg_surface_id, 1, c.xdg_toplevel_id);
+    var s4: int = wl_send_str_1(c.sock, c.xdg_toplevel_id, 2, title);
+    var s5: int = wl_send_str_1(c.sock, c.xdg_toplevel_id, 3, app_id);
+
+    if (c.decor_mgr_id != 0) {
+        c.decor_id = c.alloc_id();
+        var sd1: int = wl_send_u32_2(c.sock, c.decor_mgr_id, 1, c.decor_id, c.xdg_toplevel_id);
+        var sd2: int = wl_send_u32_1(c.sock, c.decor_id, 1, XDG_DECOR_SERVER_SIDE);
+    } else {};
+
+    var empty: vec[int] = {};
+    var sc: int = wl_send_msg(c.sock, c.surface_id, 6, [bor]empty);
+    var[mut] tries: int = 0;
+    loop (not c.configured and not c.closed and tries < 32) {
+        var ready: vec[int] = std::unix::poll({ c.sock }, { std::unix::POLL_IN }, 2000);
+        if (.len(ready) == 0) { c.closed = true; } else { var ok_d: bol = c.read_and_dispatch(); };
+        tries = tries + 1;
+    };
+    if (c.configured and not c.closed) { var rt_ok: bol = c.roundtrip(); } else {};
+    var nb: int = std::unix::set_nonblock(c.sock, true);
+    return [mov]c;
+};
+
+fun[exp] (WlClient[bor])fd_handle(): int = { return self.sock; };
+
+pro[exp] (WlClient[mut, bor])set_title(title: str): non = {
+    if (self.sock < 0 or self.xdg_toplevel_id == 0) { return; } else {};
+    var s: int = wl_send_str_1(self.sock, self.xdg_toplevel_id, 2, title);
+    return;
+};
+
+pro[exp] (WlClient[mut, bor])set_fullscreen(enabled: bol): non = {
+    if (self.sock < 0 or self.xdg_toplevel_id == 0) { return; } else {};
+    if (enabled) {
+        var s: int = wl_send_u32_1(self.sock, self.xdg_toplevel_id, 11, 0);
+        self.fullscreen = true;
+    } else {
+        var empty: vec[int] = {};
+        var s: int = wl_send_msg(self.sock, self.xdg_toplevel_id, 12, [bor]empty);
+        self.fullscreen = false;
+    };
+    return;
+};
+
+pro[exp] (WlClient[mut, bor])close(): non = {
+    if (self.sock >= 0) {
+        self.free_dmabuf_pair();
+        self.destroy_shm_slot(0);
+        self.destroy_shm_slot(1);
+        self.clipboard_close();
+        self.cursor_shape_close();
+        var empty: vec[int] = {};
+        if (self.frac_scale_id != 0) { var s: int = wl_send_msg(self.sock, self.frac_scale_id, 0, [bor]empty); self.frac_scale_id = 0; } else {};
+        if (self.viewport_id != 0) { var s: int = wl_send_msg(self.sock, self.viewport_id, 0, [bor]empty); self.viewport_id = 0; } else {};
+        if (self.viewporter_id != 0) { var s: int = wl_send_msg(self.sock, self.viewporter_id, 0, [bor]empty); self.viewporter_id = 0; } else {};
+        if (self.decor_id != 0) { var s: int = wl_send_msg(self.sock, self.decor_id, 0, [bor]empty); self.decor_id = 0; } else {};
+        if (self.xdg_toplevel_id != 0) { var s: int = wl_send_msg(self.sock, self.xdg_toplevel_id, 0, [bor]empty); self.xdg_toplevel_id = 0; } else {};
+        if (self.xdg_surface_id != 0) { var s: int = wl_send_msg(self.sock, self.xdg_surface_id, 0, [bor]empty); self.xdg_surface_id = 0; } else {};
+        if (self.surface_id != 0) { var s: int = wl_send_msg(self.sock, self.surface_id, 0, [bor]empty); self.surface_id = 0; } else {};
+        var cl: int = std::unix::close(self.sock);
+        self.sock = 0 - 1;
+    } else {};
+    loop (.len(self.rx_fds) > 0) {
+        var fd: int = self.pop_rx_fd();
+        if (fd >= 0) { var cl_fd: int = std::unix::close(fd); } else {};
+    };
+    self.xkb.close();
+    self.closed = true;
+    return;
+};
