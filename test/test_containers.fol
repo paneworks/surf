@@ -1,0 +1,282 @@
+// Container validation, proxy/routing, Lua containers, CLI flags, and modal Vim tests.
+
+fun ctn_find_patch(cs[bor]: vec[config::LuaContainerPatch], name: str): int = {
+    var[mut] i: int = 0;
+    loop (i < .len(cs)) {
+        if (cs[i].name == name) { return i; } else {};
+        i = i + 1;
+    };
+    return 0 - 1;
+};
+
+fun ctn_has_int(items[bor]: vec[config::LuaIntSetting], k: str, v: int): bol = {
+    var[mut] i: int = 0;
+    loop (i < .len(items)) {
+        if (items[i].key == k and items[i].value == v) { return true; } else {};
+        i = i + 1;
+    };
+    return false;
+};
+
+fun ctn_vim_key(ch: int, act: int, ai: int, as_s: str): bol = {
+    var st: core::VimState = core::default_vim_state(true);
+    var sp: core::VimKeyStep = core::vim_handle_key([bor]st, 0, ch, std::strn::from_byte(ch));
+    return sp.kind == core::VIM_STEP_ACTION
+    and sp.action == act and sp.arg_i == ai and sp.arg_s == as_s;
+};
+
+fun ctn_vim_chord(c1: int, c2: int): core::VimTransition = {
+    var st0: core::VimState = core::default_vim_state(true);
+    var t1: core::VimTransition = core::vim_transition([bor]st0, 0, c1, std::strn::from_byte(c1));
+    var st1: core::VimState = t1.state;
+    return core::vim_transition([bor]st1, 0, c2, std::strn::from_byte(c2));
+};
+
+pro[] run_container_vim_tests(): int = {
+    var[mut] bad: int = 0;
+
+    // Container name validation and proxy URI parsing.
+    var ep_tor: core::ProxyEndpoint = core::parse_proxy_endpoint("socks5h://127.0.0.1:9050");
+    var ep_http: core::ProxyEndpoint = core::parse_proxy_endpoint("http://proxy.local:8080");
+    var ep_v6: core::ProxyEndpoint = core::parse_proxy_endpoint("https://[::1]:8443");
+    bad = bad + expect_true(
+        "containers: valid_container_name and parse_proxy_endpoint/validate_proxy_uri",
+        core::valid_container_name("work")
+        and core::valid_container_name("tor-1")
+        and core::valid_container_name("bank_a")
+        and (not core::valid_container_name(""))
+        and (not core::valid_container_name("Work"))
+        and (not core::valid_container_name("../etc"))
+        and (not core::valid_container_name("a/b"))
+        and (not core::valid_container_name("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"))
+        and ep_tor.ok and ep_tor.is_loopback and ep_tor.host == "127.0.0.1" and ep_tor.port == 9050
+        and ep_http.ok and (not ep_http.is_loopback) and ep_http.host == "proxy.local" and ep_http.port == 8080
+        and ep_v6.ok and ep_v6.is_loopback and ep_v6.host == "::1" and ep_v6.port == 8443
+        and core::validate_proxy_uri("socks5h://127.0.0.1:9050")
+        and (not core::validate_proxy_uri("ftp://1.2.3.4:21"))
+        and (not core::validate_proxy_uri("not-a-uri"))
+        and (not core::validate_proxy_uri("http://"))
+    );
+
+    // Host glob/regex matching, container storage paths, and proxy CSV helpers.
+    var[mut] cw: core::ContainerDef = core::default_container_def("work");
+    cw.match_hosts = { "*.github.com" };
+    cw.match_regex = { "^https://docs\\.example\\.org/.*" };
+    var[mut] px: core::ProxyConfig = core::empty_proxy_config();
+    px.http_uri = "http://127.0.0.1:8080";
+    px.https_uri = "http://127.0.0.1:8443";
+    px.bypass = { "localhost", "127.0.0.1", ".local" };
+    var root_w: str = "/home/u/.local/share/surf/containers/work";
+    bad = bad + expect_true(
+        "containers: host glob/regex matching, storage paths, and proxy CSV builders",
+        core::match_host_glob("*.github.com", "api.github.com")
+        and core::match_host_glob("*.github.com", "github.com")
+        and (not core::match_host_glob("*.github.com", "evilgithub.com"))
+        and core::match_container_uri([bor]cw, "https://api.github.com/org", "")
+        and core::match_container_uri([bor]cw, "https://github.com/org", "")
+        and (not core::match_container_uri([bor]cw, "https://evilgithub.com/", ""))
+        and core::match_container_uri([bor]cw, "https://docs.example.org/ref", "")
+        and (not core::match_container_uri([bor]cw, "https://blog.example.org/ref", ""))
+        and core::container_root_dir("/home/u", "work") == root_w
+        and core::container_data_dir("/home/u", "work") == root_w + "/data"
+        and core::container_cache_dir("/home/u", "work") == root_w + "/cache"
+        and core::container_cookies_path("/home/u", "work") == root_w + "/cookies.txt"
+        and core::container_history_path("/home/u", "work") == root_w + "/history.tsv"
+        and core::container_certs_dir("/home/u", "work") == root_w + "/certificates"
+        and core::container_downloads_dir("/home/u", "work") == root_w + "/downloads"
+        and core::proxy_ignore_csv([bor]px) == "localhost,127.0.0.1,.local"
+        and core::proxy_scheme_csv([bor]px) == "http=http://127.0.0.1:8080,https=http://127.0.0.1:8443"
+    );
+
+    // Lua config extraction for vim_mode, surf.sandbox, surf.container, and fault-isolated surf.on.route.
+    var nl: str = std::strn::from_byte(10);
+    var lua_src: str =
+    "local surf = require('surf')" + nl
+    + "surf.options.vim_mode = true" + nl
+    + "surf.sandbox.engine = 'bwrap'" + nl
+    + "surf.sandbox.seccomp = 'browser'" + nl
+    + "surf.sandbox.gpu = true" + nl
+    + "surf.container('work', {" + nl
+    + "  badge = 'WORK', color = '#9ece6a', isolation = 'full', strict = true," + nl
+    + "  match = { '*.github.com', 're:^https://docs\\\\.' }," + nl
+    + "  options = { javascript = true, vim_mode = false }," + nl
+    + "  sandbox = { gpu = true, dbus = 'portal' }," + nl
+    + "})" + nl
+    + "surf.container('tor', {" + nl
+    + "  badge = 'TOR', ephemeral = true, net = 'isolated'," + nl
+    + "  proxy = 'socks5h://127.0.0.1:9050', timezone = 'UTC'," + nl
+    + "  sandbox = { gpu = false, seccomp = 'strict', allow_handoff = false }," + nl
+    + "})" + nl
+    + "surf.on.route(function(ev) error('hook1_boom') end)" + nl
+    + "surf.on.route(function(ev)" + nl
+    + "  if string.sub(ev.host, -6) == '.onion' then return { container = 'tor' } end" + nl
+    + "  if ev.host == 'ads.example.com' then return { action = 'block' } end" + nl
+    + "end)" + nl;
+    var[mut] sr: config::LuaSessionResult = config::eval_lua_session_str(lua_src, "containers.lua");
+    var cfg: config::LuaConfigResult = sr.cfg;
+    var sb: config::LuaSandboxPatch = cfg.sandbox;
+    var ctrs: vec[config::LuaContainerPatch] = cfg.containers;
+    var wi: int = ctn_find_patch([bor]ctrs, "work");
+    var ti: int = ctn_find_patch([bor]ctrs, "tor");
+    var[mut] ctrs_ok: bol = false;
+    if (wi >= 0 and ti >= 0) {
+        var c_work: config::LuaContainerPatch = ctrs[wi];
+        var c_tor: config::LuaContainerPatch = ctrs[ti];
+        var w_ints: vec[config::LuaIntSetting] = c_work.option_ints;
+        var t_px: config::LuaProxyPatch = c_tor.proxy;
+        var t_sb: config::LuaContainerSandboxPatch = c_tor.sandbox;
+        ctrs_ok = c_work.badge == "WORK" and c_work.strict
+        and .len(c_work.match_hosts) == 1 and .len(c_work.match_regex) == 1
+        and ctn_has_int([bor]w_ints, "vim_mode", 0)
+        and c_tor.ephemeral and c_tor.net == "isolated"
+        and t_px.has_proxy and t_px.default_uri == "socks5h://127.0.0.1:9050"
+        and t_sb.has_gpu and (not t_sb.gpu) and t_sb.seccomp == "strict";
+    } else {};
+    var cfg_ints: vec[config::LuaIntSetting] = cfg.ints;
+    var rd_tor: config::LuaRouteDecision = config::eval_lua_route(
+        [mut, bor]sr.session, "http://duck.onion/", "duck.onion", "http", "default", true,
+    );
+    var rd_blk: config::LuaRouteDecision = config::eval_lua_route(
+        [mut, bor]sr.session, "https://ads.example.com/a", "ads.example.com", "https", "default", true,
+    );
+    var rd_none: config::LuaRouteDecision = config::eval_lua_route(
+        [mut, bor]sr.session, "https://example.org/", "example.org", "https", "default", false,
+    );
+    bad = bad + expect_true(
+        "containers: Lua sandbox/container extraction, vim_mode option, and fault-isolated route hooks",
+        cfg.ok and .len(cfg.diags) == 0 and sr.session.active
+        and ctn_has_int([bor]cfg_ints, "vim_mode", 1)
+        and sb.has_engine and sb.engine == "bwrap" and sb.seccomp == "browser"
+        and .len(ctrs) == 2 and ctrs_ok
+        and rd_tor.kind == config::ROUTE_CONTAINER and rd_tor.container == "tor"
+        and std::strn::contains(rd_tor.err, "hook1_boom")
+        and rd_blk.kind == config::ROUTE_BLOCK
+        and rd_none.kind == config::ROUTE_NONE
+    );
+
+    // Lua validation diagnostics for invalid container name and invalid proxy scheme.
+    var bad_name_src: str = "local surf = require('surf')" + nl + "surf.container('Bad/Name', { badge = 'X' })" + nl;
+    var bad_prx_src: str = "local surf = require('surf')" + nl + "surf.container('badp', { proxy = 'ftp://1.2.3.4' })" + nl;
+    var r_badn: config::LuaConfigResult = config::eval_lua_config_str(bad_name_src, "bad_name.lua");
+    var r_badp: config::LuaConfigResult = config::eval_lua_config_str(bad_prx_src, "bad_proxy.lua");
+    bad = bad + expect_true(
+        "containers: Lua rejects invalid container name and invalid proxy scheme",
+        (not r_badn.ok) and .len(r_badn.diags) >= 1
+        and (not r_badp.ok) and .len(r_badp.diags) >= 1
+    );
+
+    // CLI container and sandbox flag parsing.
+    var a1: vec[str] = { "--container", "work", "https://github.com" };
+    var a2: vec[str] = { "-p", "tor", "--ephemeral", "--sandbox", "landlock" };
+    var a3: vec[str] = { "--no-sandbox", "--in-container", "work", "--broker" };
+    var r1: cli::CliResult = cli::parse_cli_args([bor]a1);
+    var r2: cli::CliResult = cli::parse_cli_args([bor]a2);
+    var r3: cli::CliResult = cli::parse_cli_args([bor]a3);
+    bad = bad + expect_true(
+        "cli: --container, -p, --ephemeral, --sandbox, --no-sandbox, --in-container, --broker",
+        r1.ok and r1.container_name == "work" and r1.has_uri and r1.uri == "https://github.com"
+        and r2.ok and r2.container_name == "tor" and r2.ephemeral and r2.sandbox_engine == "landlock"
+        and r3.ok and r3.sandbox_engine == "none" and r3.in_container == "work" and r3.broker_mode
+    );
+
+    // Modal Vim NORMAL single-key actions.
+    bad = bad + expect_true(
+        "vim: NORMAL single keys (j/k/h/l/d/u/G/H/L/r/R/+/-/=/o/O///n/N/c/:)",
+        ctn_vim_key(106, core::ACT_SCROLL_V, 10, "")
+        and ctn_vim_key(107, core::ACT_SCROLL_V, 0 - 10, "")
+        and ctn_vim_key(104, core::ACT_SCROLL_H, 0 - 10, "")
+        and ctn_vim_key(108, core::ACT_SCROLL_H, 10, "")
+        and ctn_vim_key(100, core::ACT_SCROLL_V, 50, "")
+        and ctn_vim_key(117, core::ACT_SCROLL_V, 0 - 50, "")
+        and ctn_vim_key(71, core::ACT_SCROLL_BOTTOM, 0, "")
+        and ctn_vim_key(72, core::ACT_NAVIGATE, 0 - 1, "")
+        and ctn_vim_key(76, core::ACT_NAVIGATE, 1, "")
+        and ctn_vim_key(114, core::ACT_RELOAD, 0, "")
+        and ctn_vim_key(82, core::ACT_RELOAD, 1, "")
+        and ctn_vim_key(43, core::ACT_ZOOM, 1, "")
+        and ctn_vim_key(45, core::ACT_ZOOM, 0 - 1, "")
+        and ctn_vim_key(61, core::ACT_ZOOM, 0, "")
+        and ctn_vim_key(111, core::ACT_OMNIBAR_OPEN, 0, "empty")
+        and ctn_vim_key(79, core::ACT_OMNIBAR_OPEN, 0, "current")
+        and ctn_vim_key(47, core::ACT_FINDBAR_OPEN, 0, "")
+        and ctn_vim_key(110, core::ACT_FIND_STEP, 1, "")
+        and ctn_vim_key(78, core::ACT_FIND_STEP, 0 - 1, "")
+        and ctn_vim_key(99, core::ACT_CONTAINER_PICK, 0, "")
+        and ctn_vim_key(58, core::ACT_CMD_OPEN, 0, "")
+    );
+
+    // Modal Vim two-key chords and mode transitions (NORMAL <-> INSERT).
+    var t_gg: core::VimTransition = ctn_vim_chord(103, 103);
+    var t_yy: core::VimTransition = ctn_vim_chord(121, 121);
+    var t_zi: core::VimTransition = ctn_vim_chord(122, 105);
+    var t_zo: core::VimTransition = ctn_vim_chord(122, 111);
+    var t_zz: core::VimTransition = ctn_vim_chord(122, 122);
+    var t_bad: core::VimTransition = ctn_vim_chord(103, 120);
+    var gg_sp: core::VimKeyStep = t_gg.step;
+    var yy_sp: core::VimKeyStep = t_yy.step;
+    var zi_sp: core::VimKeyStep = t_zi.step;
+    var zo_sp: core::VimKeyStep = t_zo.step;
+    var zz_sp: core::VimKeyStep = t_zz.step;
+    var bad_sp: core::VimKeyStep = t_bad.step;
+    var bad_st: core::VimState = t_bad.state;
+
+    var st_n: core::VimState = core::default_vim_state(true);
+    var tr_ins: core::VimTransition = core::vim_transition([bor]st_n, 0, 105, std::strn::from_byte(105));
+    var st_ins: core::VimState = tr_ins.state;
+    var sp_ins: core::VimKeyStep = tr_ins.step;
+    var tr_pass: core::VimTransition = core::vim_transition([bor]st_ins, 0, 106, std::strn::from_byte(106));
+    var sp_pass: core::VimKeyStep = tr_pass.step;
+    var tr_esc: core::VimTransition = core::vim_transition([bor]st_ins, 0, core::GDK_KEY_Escape, "");
+    var st_esc: core::VimState = tr_esc.state;
+    var sp_esc: core::VimKeyStep = tr_esc.step;
+    bad = bad + expect_true(
+        "vim: 2-key chords (gg/yy/zi/zo/zz/cancel) and NORMAL <-> INSERT transitions",
+        gg_sp.kind == core::VIM_STEP_ACTION and gg_sp.action == core::ACT_SCROLL_TOP
+        and yy_sp.kind == core::VIM_STEP_ACTION and yy_sp.action == core::ACT_CLIPBOARD and yy_sp.arg_i == 0
+        and zi_sp.kind == core::VIM_STEP_ACTION and zi_sp.action == core::ACT_ZOOM and zi_sp.arg_i == 1
+        and zo_sp.kind == core::VIM_STEP_ACTION and zo_sp.action == core::ACT_ZOOM and zo_sp.arg_i == (0 - 1)
+        and zz_sp.kind == core::VIM_STEP_ACTION and zz_sp.action == core::ACT_ZOOM and zz_sp.arg_i == 0
+        and bad_sp.kind == core::VIM_STEP_CONSUMED and bad_sp.action == core::ACT_NONE and bad_st.pending == 0
+        and sp_ins.kind == core::VIM_STEP_MODE_CHANGED and st_ins.mode == core::VIM_MODE_INSERT
+        and sp_pass.kind == core::VIM_STEP_PASS
+        and sp_esc.kind == core::VIM_STEP_MODE_CHANGED and st_esc.mode == core::VIM_MODE_NORMAL
+    );
+
+    // Ex command parser and command palette completions.
+    var c_q: core::VimCommand = core::parse_vim_command(":q");
+    var c_quit: core::VimCommand = core::parse_vim_command(":quit");
+    var c_open: core::VimCommand = core::parse_vim_command(":o https://github.com");
+    var c_rel: core::VimCommand = core::parse_vim_command(":r!");
+    var c_back: core::VimCommand = core::parse_vim_command(":b");
+    var c_fwd: core::VimCommand = core::parse_vim_command(":f");
+    var c_zoom: core::VimCommand = core::parse_vim_command(":z in");
+    var c_ctn: core::VimCommand = core::parse_vim_command(":c work https://git.bresilla.com");
+    var c_skin: core::VimCommand = core::parse_vim_command(":skin material");
+    var c_set: core::VimCommand = core::parse_vim_command(":set js off");
+    var c_unk: core::VimCommand = core::parse_vim_command(":unknown");
+    var sug_all: vec[core::SourceItem] = core::vim_command_suggestions("");
+    var sug_c: vec[core::SourceItem] = core::vim_command_suggestions(std::strn::from_byte(99));
+    var[mut] sug_ok: bol = false;
+    if (.len(sug_all) >= 20 and .len(sug_c) >= 1) {
+        var s0: core::SourceItem = sug_all[0];
+        var sc0: core::SourceItem = sug_c[0];
+        sug_ok = s0.title == ":q" and sc0.title == ":container";
+    } else {};
+    bad = bad + expect_true(
+        "vim: parse_vim_command and vim_command_suggestions",
+        c_q.kind == core::VCMD_QUIT and (not c_q.bang)
+        and c_quit.kind == core::VCMD_QUIT
+        and c_open.kind == core::VCMD_OPEN and c_open.arg0 == "https://github.com"
+        and c_rel.kind == core::VCMD_RELOAD and c_rel.bang
+        and c_back.kind == core::VCMD_BACK
+        and c_fwd.kind == core::VCMD_FORWARD
+        and c_zoom.kind == core::VCMD_ZOOM and c_zoom.arg0 == "in"
+        and c_ctn.kind == core::VCMD_CONTAINER and c_ctn.arg0 == "work" and c_ctn.arg1 == "https://git.bresilla.com"
+        and c_skin.kind == core::VCMD_SKIN and c_skin.arg0 == "material"
+        and c_set.kind == core::VCMD_SET and c_set.arg0 == "js" and c_set.arg1 == "off"
+        and c_unk.kind == core::VCMD_UNKNOWN and .len(c_unk.err) > 0
+        and sug_ok
+    );
+
+    return bad;
+};

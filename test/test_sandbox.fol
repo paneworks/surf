@@ -1,0 +1,246 @@
+// Sandbox spec building, JSON serialization, bwrap/pasta launch planning, and Landlock lists.
+
+fun sb_vec_has(xs[bor]: vec[str], target: str): bol = {
+    var[mut] i: int = 0;
+    loop (i < .len(xs)) {
+        if (xs[i] == target) { return true; } else {};
+        i = i + 1;
+    };
+    return false;
+};
+
+fun sb_vec_has_pair(xs[bor]: vec[str], a: str, b: str): bol = {
+    var[mut] i: int = 0;
+    loop (i + 1 < .len(xs)) {
+        if (xs[i] == a and xs[i + 1] == b) { return true; } else {};
+        i = i + 1;
+    };
+    return false;
+};
+
+fun sb_vec_has_triple(xs[bor]: vec[str], a: str, b: str, c: str): bol = {
+    var[mut] i: int = 0;
+    loop (i + 2 < .len(xs)) {
+        if (xs[i] == a and xs[i + 1] == b and xs[i + 2] == c) { return true; } else {};
+        i = i + 1;
+    };
+    return false;
+};
+
+fun sb_env_has(keys[bor]: vec[str], vals[bor]: vec[str], k: str, v: str): bol = {
+    var n: int = .min(.len(keys), .len(vals));
+    var[mut] i: int = 0;
+    loop (i < n) {
+        if (keys[i] == k and vals[i] == v) { return true; } else {};
+        i = i + 1;
+    };
+    return false;
+};
+
+fun sb_bind_has(bs[bor]: vec[sandbox::BindMount], src: str, dst: str, writable: bol): bol = {
+    var[mut] i: int = 0;
+    loop (i < .len(bs)) {
+        var b: sandbox::BindMount = bs[i];
+        if (b.src == src and b.dst == dst and b.writable == writable) { return true; } else {};
+        i = i + 1;
+    };
+    return false;
+};
+
+pro[] run_sandbox_tests(): int = {
+    var[mut] bad: int = 0;
+
+    // Global SandboxConfig merged with per-container SandboxOverrides and proxy bridge.
+    var[mut] scfg: core::SandboxConfig = core::default_sandbox_config();
+    scfg.ro_binds = { "~/shared:/mnt/shared" };
+    scfg.rw_binds = { "/tmp/global_rw" };
+    scfg.max_mem_mb = 2048;
+    scfg.max_pids = 256;
+
+    var[mut] ov: core::SandboxOverrides = core::empty_sandbox_overrides();
+    ov.has_gpu = true;
+    ov.gpu = false;
+    ov.has_audio = true;
+    ov.audio = true;
+    ov.has_dbus = true;
+    ov.dbus = core::DBUS_PORTAL;
+    ov.has_seccomp = true;
+    ov.seccomp = core::SECCOMP_STRICT;
+    ov.has_landlock = true;
+    ov.landlock = false;
+    ov.has_allow_handoff = true;
+    ov.allow_handoff = false;
+    ov.downloads = "~/dl-work";
+    ov.ro_binds = { "/opt/work" };
+    ov.rw_binds = { "~/proj:/mnt/proj" };
+    ov.max_mem_mb = 4096;
+    ov.max_pids = 512;
+
+    var[mut] prx: core::ProxyConfig = core::empty_proxy_config();
+    prx.mode = core::PROXY_CUSTOM;
+    prx.default_uri = "socks5h://127.0.0.1:9050";
+
+    var[mut] cdef: core::ContainerDef = core::default_container_def("work");
+    cdef.net_mode = core::NET_ISOLATED;
+    cdef.timezone = "UTC";
+    cdef.locale = "en_US.UTF-8";
+    cdef.proxy = prx;
+    cdef.sandbox_ov = ov;
+
+    var spec: sandbox::SandboxSpec = sandbox::build_sandbox_spec(
+        [bor]scfg, [bor]cdef, "/home/u", "/run/user/1000/wayland-0",
+        "/run/user/1000/surf-broker.sock", "/run/user/1000/surf",
+        { "/usr/bin/surf", "--in-container", "work", "https://example.org" },
+    );
+    var s_ro: vec[sandbox::BindMount] = spec.ro_binds;
+    var s_rw: vec[sandbox::BindMount] = spec.rw_binds;
+    var s_ek: vec[str] = spec.env_keys;
+    var s_ev: vec[str] = spec.env_vals;
+    bad = bad + expect_true(
+        "sandbox: build_sandbox_spec merges overrides, binds, env, and loopback proxy bridge",
+        spec.engine == "bwrap" and spec.container_name == "work" and spec.hostname == "surf-work"
+        and (not spec.gpu) and spec.audio and spec.dbus_mode == core::DBUS_PORTAL
+        and spec.seccomp_profile == core::SECCOMP_STRICT and (not spec.landlock_inner)
+        and (not spec.allow_handoff) and spec.max_mem_mb == 4096 and spec.max_pids == 512
+        and spec.home_host_dir == "/home/u/.local/share/surf/containers/work"
+        and spec.downloads_host_dir == "/home/u/dl-work"
+        and spec.proxy_bridge_host == "127.0.0.1" and spec.proxy_bridge_port == 9050
+        and sb_bind_has([bor]s_ro, "/home/u/shared", "/mnt/shared", false)
+        and sb_bind_has([bor]s_ro, "/opt/work", "/opt/work", false)
+        and sb_bind_has([bor]s_rw, "/tmp/global_rw", "/tmp/global_rw", true)
+        and sb_bind_has([bor]s_rw, "/home/u/proj", "/mnt/proj", true)
+        and sb_env_has([bor]s_ek, [bor]s_ev, "HOME", "/home/surf")
+        and sb_env_has([bor]s_ek, [bor]s_ev, "SURF_IN_CONTAINER", "work")
+        and sb_env_has([bor]s_ek, [bor]s_ev, "TZ", "UTC")
+        and sb_env_has([bor]s_ek, [bor]s_ev, "LANG", "en_US.UTF-8")
+        and (not sb_vec_has([bor]s_ek, "SURF_BROKER_SOCK"))
+    );
+
+    // JSON serialization with quote and backslash escaping, binds, env, and argv.
+    var q: str = std::strn::from_byte(34);
+    var bs: str = std::strn::from_byte(92);
+    var[mut] jspec: sandbox::SandboxSpec = spec;
+    jspec.argv = { "/usr/bin/surf", "say " + q + "hi" + q + bs + "path" };
+    var js: str = sandbox::serialize_spec_json([bor]jspec);
+    var esc_arg: str = "say " + bs + q + "hi" + bs + q + bs + bs + "path";
+    bad = bad + expect_true(
+        "sandbox: serialize_spec_json formats keys, binds, env, argv, and escapes quotes/backslashes",
+        std::strn::starts_with(js, "{") and std::strn::ends_with(js, "}")
+        and std::strn::contains(js, q + "engine" + q + ":" + q + "bwrap" + q)
+        and std::strn::contains(js, q + "container_name" + q + ":" + q + "work" + q)
+        and std::strn::contains(js, q + "proxy_bridge_port" + q + ":9050")
+        and std::strn::contains(js, q + "ro_binds" + q + ":[")
+        and std::strn::contains(js, q + "rw_binds" + q + ":[")
+        and std::strn::contains(js, q + "env" + q + ":{")
+        and std::strn::contains(js, q + "argv" + q + ":[")
+        and std::strn::contains(js, esc_arg)
+    );
+
+    // Persistent bwrap plan with GPU and seccomp fd.
+    var c_gpu: core::ContainerDef = core::default_container_def("dev");
+    var spec_gpu: sandbox::SandboxSpec = sandbox::build_sandbox_spec(
+        [bor]scfg, [bor]c_gpu, "/home/u", "/run/user/1000/wayland-0",
+        "/run/user/1000/broker.sock", "/run/user/1000/surf", { "/usr/bin/surf", "https://example.org" },
+    );
+    var p_gpu: sandbox::SandboxLaunchPlan = sandbox::plan_launch([bor]spec_gpu, "/usr/bin/bwrap", "/usr/bin/pasta", 7);
+    var agpu: vec[str] = p_gpu.argv;
+    bad = bad + expect_true(
+        "sandbox: bwrap persistent + GPU + seccomp fd launch plan",
+        p_gpu.ok and p_gpu.mode == sandbox::LAUNCH_EXEC and p_gpu.binary == "/usr/bin/bwrap"
+        and p_gpu.need_seccomp_fd
+        and sb_vec_has([bor]agpu, "--unshare-user")
+        and sb_vec_has([bor]agpu, "--unshare-pid")
+        and sb_vec_has_pair([bor]agpu, "--cap-drop", "ALL")
+        and sb_vec_has_triple([bor]agpu, "--dev-bind-try", "/dev/dri", "/dev/dri")
+        and sb_vec_has_triple([bor]agpu, "--bind", spec_gpu.home_host_dir, "/home/surf")
+        and sb_vec_has_pair([bor]agpu, "--seccomp", "7")
+        and sb_vec_has([bor]agpu, "--clearenv")
+    );
+
+    // Ephemeral bwrap plan with GPU disabled and NET_NONE.
+    var[mut] c_eph: core::ContainerDef = core::default_container_def("anon");
+    c_eph.ephemeral = true;
+    c_eph.net_mode = core::NET_NONE;
+    var[mut] ov_eph: core::SandboxOverrides = core::empty_sandbox_overrides();
+    ov_eph.has_gpu = true;
+    ov_eph.gpu = false;
+    c_eph.sandbox_ov = ov_eph;
+    var spec_eph: sandbox::SandboxSpec = sandbox::build_sandbox_spec(
+        [bor]scfg, [bor]c_eph, "/home/u", "/run/user/1000/wayland-0", "", "", { "/usr/bin/surf" },
+    );
+    var eph_tmpfs: vec[str] = spec_eph.tmpfs_paths;
+    var p_eph: sandbox::SandboxLaunchPlan = sandbox::plan_launch([bor]spec_eph, "/usr/bin/bwrap", "/usr/bin/pasta", 0 - 1);
+    var aeph: vec[str] = p_eph.argv;
+    bad = bad + expect_true(
+        "sandbox: bwrap ephemeral + gpu=false + NET_NONE launch plan",
+        spec_eph.ephemeral and spec_eph.home_host_dir == ""
+        and sb_vec_has([bor]eph_tmpfs, "/home/surf")
+        and p_eph.ok and p_eph.mode == sandbox::LAUNCH_EXEC
+        and sb_vec_has_pair([bor]aeph, "--tmpfs", "/home/surf")
+        and sb_vec_has([bor]aeph, "--unshare-net")
+        and (not sb_vec_has([bor]aeph, "/dev/dri"))
+        and (not sb_vec_has([bor]aeph, "--seccomp"))
+    );
+
+    // Isolated proxy network plan wraps bwrap inside pasta and drops bwrap --unshare-user.
+    var p_tor: sandbox::SandboxLaunchPlan = sandbox::plan_launch([bor]spec, "/usr/bin/bwrap", "/usr/bin/pasta", 0 - 1);
+    var ator: vec[str] = p_tor.argv;
+    bad = bad + expect_true(
+        "sandbox: bwrap + NET_ISOLATED + pasta loopback bridge plan",
+        p_tor.ok and p_tor.mode == sandbox::LAUNCH_EXEC and p_tor.binary == "/usr/bin/pasta"
+        and .len(ator) > 8 and ator[0] == "/usr/bin/pasta"
+        and sb_vec_has_pair([bor]ator, "-T", "9050")
+        and sb_vec_has([bor]ator, "--no-dhcp")
+        and sb_vec_has([bor]ator, "--no-dns")
+        and sb_vec_has([bor]ator, "/usr/bin/bwrap")
+        and (not sb_vec_has([bor]ator, "--unshare-user"))
+        and (not sb_vec_has([bor]ator, "--unshare-net"))
+    );
+
+    // Fail-closed validation and alternative engine dispatch.
+    var p_nobw: sandbox::SandboxLaunchPlan = sandbox::plan_launch([bor]spec_gpu, "", "/usr/bin/pasta", 0 - 1);
+    var p_nopasta: sandbox::SandboxLaunchPlan = sandbox::plan_launch([bor]spec, "/usr/bin/bwrap", "", 0 - 1);
+    var[mut] sp_eng: sandbox::SandboxSpec = spec_gpu;
+    sp_eng.engine = "bogus";
+    var p_bogus: sandbox::SandboxLaunchPlan = sandbox::plan_launch([bor]sp_eng, "/usr/bin/bwrap", "/usr/bin/pasta", 0 - 1);
+    sp_eng.engine = "plugin:../evil";
+    var p_badplug: sandbox::SandboxLaunchPlan = sandbox::plan_launch([bor]sp_eng, "/usr/bin/bwrap", "/usr/bin/pasta", 0 - 1);
+    sp_eng.engine = "none";
+    var p_none: sandbox::SandboxLaunchPlan = sandbox::plan_launch([bor]sp_eng, "", "", 0 - 1);
+    sp_eng.engine = "landlock";
+    var p_ll: sandbox::SandboxLaunchPlan = sandbox::plan_launch([bor]sp_eng, "", "", 0 - 1);
+    sp_eng.engine = "plugin:folbox";
+    var p_plug: sandbox::SandboxLaunchPlan = sandbox::plan_launch([bor]sp_eng, "", "", 0 - 1);
+    bad = bad + expect_true(
+        "sandbox: fail-closed checks and none/landlock/plugin engine dispatch",
+        (not p_nobw.ok) and .len(p_nobw.err) > 0
+        and (not p_nopasta.ok) and .len(p_nopasta.err) > 0
+        and (not p_bogus.ok) and .len(p_bogus.err) > 0
+        and (not p_badplug.ok) and .len(p_badplug.err) > 0
+        and p_none.ok and p_none.mode == sandbox::LAUNCH_NONE
+        and p_ll.ok and p_ll.mode == sandbox::LAUNCH_LANDLOCK
+        and p_plug.ok and p_plug.mode == sandbox::LAUNCH_PLUGIN and p_plug.plugin_name == "folbox"
+    );
+
+    // Landlock RO and RW newline-separated path lists.
+    var ro_nl: str = sandbox::spec_landlock_ro_nl([bor]spec_gpu);
+    var rw_nl: str = sandbox::spec_landlock_rw_nl([bor]spec_gpu);
+    var rw_nogpu: str = sandbox::spec_landlock_rw_nl([bor]spec_eph);
+    bad = bad + expect_true(
+        "sandbox: spec_landlock_ro_nl and spec_landlock_rw_nl extract expected paths",
+        std::strn::contains(ro_nl, "/nix/store")
+        and std::strn::contains(ro_nl, "/home/u/shared")
+        and std::strn::contains(ro_nl, "/mnt/shared")
+        and std::strn::contains(rw_nl, "/tmp")
+        and std::strn::contains(rw_nl, "/home/surf")
+        and std::strn::contains(rw_nl, "/dev/dri")
+        and std::strn::contains(rw_nl, "/home/u/.local/share/surf/containers/dev")
+        and std::strn::contains(rw_nl, "/run/user/1000/wayland-0")
+        and std::strn::contains(rw_nl, "/run/user/1000/broker.sock")
+        and std::strn::contains(rw_nl, "/run/user/1000/surf")
+        and std::strn::contains(rw_nl, "/tmp/global_rw")
+        and (not std::strn::contains(rw_nogpu, "/dev/dri"))
+    );
+
+    return bad;
+};
