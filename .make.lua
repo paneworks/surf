@@ -22,31 +22,30 @@ local PREFIX = os.getenv("PREFIX") or (os.getenv("HOME") .. "/.local")
 local PROFILE = os.getenv("PROFILE") or "release"
 local FOL_BIN = os.getenv("FOL_BIN") or "fol"
 
-local BRIDGE_IMPL_SRCS = {
-  "native/webkit_rt.c",
-  "native/webkit_signals.c",
-  "native/webkit_client.c",
-  "native/webkit_view.c",
-  "native/webkit_settings.c",
-  "native/webkit_ui.c",
-  "native/webkit_omnibar.c",
+local ENGINE_WPE_SRCS = {
+  "native/wpe_display.c",
+  "native/wpe_rt.c",
+  "native/wpe_signals.c",
+  "native/wpe_view.c",
+  "native/wpe_view_ops.c",
+  "native/wpe_settings.c",
 }
-local BRIDGE_IMPL_HDRS = {
-  "native/webkit.h",
-  "native/webkit_impl.h",
-  "native/webkit_internal.h",
+local ENGINE_WPE_HDRS = {
+  "native/engine.h",
+  "native/engine_vtable.h",
+  "native/wpe_internal.h",
 }
-local BRIDGE_IMPL_SO  = "native/libwebkit_bridge_impl.so"
-local BRIDGE_LOAD_SRCS = {
-  "native/webkit_loader.c",
-  "native/webkit_loader_ui.c",
+local ENGINE_WPE_SO  = "native/libengine_wpe.so"
+local ENGINE_LOAD_SRCS = {
+  "native/engine_loader.c",
+  "native/engine_loader_ops.c",
 }
-local BRIDGE_LOAD_HDRS = {
-  "native/webkit.h",
-  "native/webkit_impl.h",
-  "native/webkit_loader.h",
+local ENGINE_LOAD_HDRS = {
+  "native/engine.h",
+  "native/engine_vtable.h",
+  "native/engine_loader.h",
 }
-local BRIDGE_SO       = "native/libwebkit_bridge.so"
+local ENGINE_SO      = "native/libengine.so"
 
 local function run_fol(args, opts)
   local cmd = { FOL_BIN }
@@ -212,47 +211,46 @@ end
 
 make.recipe{
   name = "bridge",
-  desc = "compile native/libwebkit_bridge_impl.so and native/libwebkit_bridge.so",
+  desc = "compile native/libengine_wpe.so and native/libengine.so",
   run = function()
-    local need_impl = not file_is_fresh(BRIDGE_IMPL_SO, concat_lists(BRIDGE_IMPL_SRCS, BRIDGE_IMPL_HDRS))
-    local need_load = not file_is_fresh(BRIDGE_SO, concat_lists(BRIDGE_LOAD_SRCS, BRIDGE_LOAD_HDRS))
-    if not need_impl and not need_load then return end
+    local need_wpe = not file_is_fresh(ENGINE_WPE_SO, concat_lists(ENGINE_WPE_SRCS, ENGINE_WPE_HDRS))
+    local need_load = not file_is_fresh(ENGINE_SO, concat_lists(ENGINE_LOAD_SRCS, ENGINE_LOAD_HDRS))
+    if not need_wpe and not need_load then return end
 
-    need("cc", "C compiler (cc) is required to build the webkit bridge")
+    need("cc", "C compiler (cc) is required to build the engine libraries")
 
-    if need_impl then
-      need("pkg-config", "pkg-config is required to query GTK3/WebKit2GTK/GCR flags")
-      local cflags = oslo.run{ "pkg-config", "--cflags", "gtk+-3.0", "webkit2gtk-4.1", "gcr-3", capture = true }
-      assert(cflags.ok, "pkg-config --cflags failed for gtk+-3.0 webkit2gtk-4.1 gcr-3")
-      local libs = oslo.run{ "pkg-config", "--libs", "gtk+-3.0", "webkit2gtk-4.1", "gcr-3", capture = true }
-      assert(libs.ok, "pkg-config --libs failed for gtk+-3.0 webkit2gtk-4.1 gcr-3")
+    if need_wpe then
+      need("pkg-config", "pkg-config is required to query WPEWebKit/GBM/DRM/Epoxy flags")
+      local cflags = oslo.run{ "pkg-config", "--cflags", "wpe-webkit-2.0", "wpe-platform-2.0", "gbm", "libdrm", "epoxy", capture = true }
+      assert(cflags.ok, "pkg-config --cflags failed for wpe-webkit-2.0 wpe-platform-2.0 gbm libdrm epoxy")
+      local libs = oslo.run{ "pkg-config", "--libs", "wpe-webkit-2.0", "wpe-platform-2.0", "gbm", "libdrm", "epoxy", capture = true }
+      assert(libs.ok, "pkg-config --libs failed for wpe-webkit-2.0 wpe-platform-2.0 gbm libdrm epoxy")
 
       local cmd = {
         "cc", "-shared", "-fPIC", "-O2",
         "-Wall", "-Wextra", "-Wno-deprecated-declarations",
-        "-DGCR_API_SUBJECT_TO_CHANGE",
-        "-Wl,-soname,libwebkit_bridge_impl.so",
+        "-Wl,-soname,libengine_wpe.so",
       }
       for _, flag in ipairs(split_words(cflags.out)) do cmd[#cmd + 1] = flag end
-      for _, src in ipairs(BRIDGE_IMPL_SRCS) do cmd[#cmd + 1] = src end
+      for _, src in ipairs(ENGINE_WPE_SRCS) do cmd[#cmd + 1] = src end
       cmd[#cmd + 1] = "-o"
-      cmd[#cmd + 1] = BRIDGE_IMPL_SO
+      cmd[#cmd + 1] = ENGINE_WPE_SO
       for _, flag in ipairs(split_words(libs.out)) do cmd[#cmd + 1] = flag end
-      assert(oslo.run(cmd).ok, "failed to compile " .. BRIDGE_IMPL_SO)
+      assert(oslo.run(cmd).ok, "failed to compile " .. ENGINE_WPE_SO)
     end
 
     if need_load then
       local cmd = {
         "cc", "-shared", "-fPIC", "-O2",
         "-Wall", "-Wextra",
-        "-Wl,-soname,libwebkit_bridge.so",
+        "-Wl,-soname,libengine.so",
       }
-      for _, src in ipairs(BRIDGE_LOAD_SRCS) do cmd[#cmd + 1] = src end
+      for _, src in ipairs(ENGINE_LOAD_SRCS) do cmd[#cmd + 1] = src end
       cmd[#cmd + 1] = "-o"
-      cmd[#cmd + 1] = BRIDGE_SO
+      cmd[#cmd + 1] = ENGINE_SO
       cmd[#cmd + 1] = "-Wl,--as-needed"
       cmd[#cmd + 1] = "-ldl"
-      assert(oslo.run(cmd).ok, "failed to compile " .. BRIDGE_SO)
+      assert(oslo.run(cmd).ok, "failed to compile " .. ENGINE_SO)
     end
   end,
 }
@@ -269,7 +267,8 @@ local function runtime_rpath()
   local seen = {}
   for _, d in ipairs(dirs) do seen[d] = true end
   local pkgs = {
-    "gtk+-3.0", "webkit2gtk-4.1", "gcr-3", "glib-2.0", "wayland-client",
+    "wpe-webkit-2.0", "wpe-platform-2.0", "gbm", "libdrm", "epoxy",
+    "egl", "glesv2", "xkbcommon", "freetype2", "glib-2.0", "wayland-client",
   }
   for _, pkg in ipairs(pkgs) do
     local res = oslo.run{ "pkg-config", "--variable=libdir", pkg, capture = true }
@@ -389,7 +388,7 @@ make.recipe{
   desc = "remove every build output",
   run = function()
     oslo.run{ FOL_BIN, "tool", "clean" }
-    sh.rm("-rf", ".fol", NAME, BRIDGE_SO, BRIDGE_IMPL_SO)
+    sh.rm("-rf", ".fol", NAME, ENGINE_SO, ENGINE_WPE_SO)
   end,
 }
 
@@ -398,17 +397,17 @@ make.alias("c", "compile")
 
 make.recipe{
   name = "install",
-  desc = "put the binary and webkit bridge in $PREFIX",
+  desc = "put the binary and engine libraries in $PREFIX",
   deps = { "build" },
   run = function()
     sh.install("-d", PREFIX .. "/bin")
     sh.install("-m", "0755", ".fol/install/bin/" .. NAME, PREFIX .. "/bin/" .. NAME)
     sh.install("-d", PREFIX .. "/lib/surf")
-    sh.install("-m", "0755", BRIDGE_SO, PREFIX .. "/lib/surf/libwebkit_bridge.so")
-    sh.install("-m", "0755", BRIDGE_IMPL_SO, PREFIX .. "/lib/surf/libwebkit_bridge_impl.so")
+    sh.install("-m", "0755", ENGINE_SO, PREFIX .. "/lib/surf/libengine.so")
+    sh.install("-m", "0755", ENGINE_WPE_SO, PREFIX .. "/lib/surf/libengine_wpe.so")
     print("installed -> " .. PREFIX .. "/bin/" .. NAME)
-    print("installed -> " .. PREFIX .. "/lib/surf/libwebkit_bridge.so")
-    print("installed -> " .. PREFIX .. "/lib/surf/libwebkit_bridge_impl.so")
+    print("installed -> " .. PREFIX .. "/lib/surf/libengine.so")
+    print("installed -> " .. PREFIX .. "/lib/surf/libengine_wpe.so")
   end,
 }
 
@@ -417,8 +416,8 @@ make.recipe{
   desc = "take it back out of $PREFIX",
   run = function()
     sh.rm("-f", PREFIX .. "/bin/" .. NAME)
-    sh.rm("-f", PREFIX .. "/lib/surf/libwebkit_bridge.so")
-    sh.rm("-f", PREFIX .. "/lib/surf/libwebkit_bridge_impl.so")
+    sh.rm("-f", PREFIX .. "/lib/surf/libengine.so")
+    sh.rm("-f", PREFIX .. "/lib/surf/libengine_wpe.so")
   end,
 }
 

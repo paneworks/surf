@@ -79,19 +79,25 @@ pro[] run_cli_tests(): int = {
         and r_sep.uri == "https://example.org"
     );
 
-    // Long options, --clean, --noplugin, and deprecated -e embed flag.
+    // Long options, --engine, --clean, --noplugin, and deprecated -e embed flag.
     var a_long1: vec[str] = { "--instance-id", "test-1", "--config", "/tmp/init.lua", "--noplugin", "-e", "123" };
     var r_long1: cli::CliResult = cli::parse_cli_args([bor]a_long1);
     var a_clean: vec[str] = { "--clean", "--instance-id=test-2" };
     var r_clean: cli::CliResult = cli::parse_cli_args([bor]a_clean);
     var a_none: vec[str] = { "--config=NONE" };
     var r_none: cli::CliResult = cli::parse_cli_args([bor]a_none);
+    var a_eng1: vec[str] = { "--engine", "wpe" };
+    var r_eng1: cli::CliResult = cli::parse_cli_args([bor]a_eng1);
+    var a_eng2: vec[str] = { "--engine=ladybird" };
+    var r_eng2: cli::CliResult = cli::parse_cli_args([bor]a_eng2);
     bad = bad + expect_true(
-        "cli: --instance-id, --config, --clean, --noplugin, and -e warn_embed",
+        "cli: --instance-id, --config, --engine, --clean, --noplugin, and -e warn_embed",
         r_long1.ok and r_long1.instance_id == "test-1" and r_long1.cfg_path == "/tmp/init.lua"
         and r_long1.noplugin and (not r_long1.clean) and r_long1.warn_embed
         and r_clean.ok and r_clean.clean and r_clean.noplugin and r_clean.instance_id == "test-2"
         and r_none.ok and r_none.clean and r_none.noplugin and r_none.cfg_path == ""
+        and r_eng1.ok and r_eng1.engine_name == "wpe"
+        and r_eng2.ok and r_eng2.engine_name == "ladybird"
     );
 
     // Double-dash stops option parsing before a dash-prefixed URI.
@@ -146,16 +152,18 @@ pro[] run_cli_tests(): int = {
     var a_bad3: vec[str] = { "-A", "invalid-backend" };
     var a_bad4: vec[str] = { "-z", "not-a-float" };
     var a_bad5: vec[str] = { "--config" };
+    var a_bad6: vec[str] = { "--engine" };
     var r_bad1: cli::CliResult = cli::parse_cli_args([bor]a_bad1);
     var r_bad2: cli::CliResult = cli::parse_cli_args([bor]a_bad2);
     var r_bad3: cli::CliResult = cli::parse_cli_args([bor]a_bad3);
     var r_bad4: cli::CliResult = cli::parse_cli_args([bor]a_bad4);
     var r_bad5: cli::CliResult = cli::parse_cli_args([bor]a_bad5);
+    var r_bad6: cli::CliResult = cli::parse_cli_args([bor]a_bad6);
     bad = bad + expect_true(
         "cli: invalid flags and malformed values return ok=false",
         (not r_bad1.ok) and .len(r_bad1.err) > 0
         and (not r_bad2.ok) and .len(r_bad2.err) > 0
-        and (not r_bad3.ok) and (not r_bad4.ok) and (not r_bad5.ok)
+        and (not r_bad3.ok) and (not r_bad4.ok) and (not r_bad5.ok) and (not r_bad6.ok)
     );
 
     return bad;

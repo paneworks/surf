@@ -1,32 +1,43 @@
 # surf
 
-Wayland-first minimal WebKit2GTK browser written in [FOL](https://github.com/fol-lang/fol) 0.8.0.
+Wayland-first minimal browser written in [FOL](https://github.com/fol-lang/fol) 0.8.0 with a pure-FOL Wayland/EGL/FreeType2 shell and a pluggable C engine ABI backed by WPEWebKit 2.54.6 (`WPEPlatform 2.0`). Zero GTK3, zero GCR-3, and zero X11 dependencies.
 
 ## Architecture
 
-Browser logic, CLI parsing, configuration, IPC, and D-Bus wire codecs are implemented in pure FOL, paired with a thin dynamic C bridge (`native/libwebkit_bridge.so`) over GTK3, WebKit2GTK 4.1, and GCR-3:
+The Wayland shell, EGL/GLES3 compositor, FreeType2 glyph renderer, overlay UI (omnibar, findbar, progress bar, status pill), CLI parsing, configuration, IPC, and D-Bus wire codecs are implemented in pure FOL. Web rendering is isolated behind a narrow pluggable C ABI (`native/engine.h`) loaded dynamically via `native/libengine.so`, which resolves `libengine_<name>.so` plugins (defaulting to `wpe` -> `native/libengine_wpe.so`):
 
-- `src/core/` — Flat core library: Thompson NFA regex engine, path/permission helpers, 32-parameter config & 3-tier priority rules, URI normalization & plumb gating, 9-character status indicator & title formatting, TLS error HTML rendering, GDK key/button bindings, external prompts, UI themes, and omnibar sources.
-- `src/cli/` — Clustered short-flag and long-flag parser (`parse.fol`) plus `surf ctl` D-Bus remote control (`ctl.fol`).
+- `src/wayland/` — Pure-FOL Wayland wire client, `xdg-shell`, `zwp_linux_dmabuf_v1`, `wl_data_device` clipboard, `wl_seat` pointer/keyboard/scroll, and `libxkbcommon` keymap + Compose handling.
+- `src/render/` — Pure-FOL GBM + EGL + GLES3.1 renderer importing zero-copy DMABUF (and SHM fallback) web frames, FreeType2 font rasterization (`fc-match` discovery), and themed overlay UI widgets.
+- `src/core/` — Flat core library: Thompson NFA regex engine, path/permission helpers, 32-parameter config & 3-tier priority rules, URI normalization & plumb gating, 9-character status indicator & title formatting, TLS error & certificate inspection HTML rendering, key/button bindings, external prompts, UI themes, and omnibar sources.
+- `src/cli/` — Clustered short-flag and long-flag parser (`parse.fol`, including `--engine <name>`) plus `surf ctl` D-Bus remote control (`ctl.fol`).
 - `src/config/` — Embedded Lua 5.4 config loader (`luna`), validation (`+validate-config`), and `inotify` live reload watcher.
 - `src/ipc/` — Pure-FOL D-Bus 1.0 binary wire codec, SASL EXTERNAL auth, `org.suckless.surf` server/client, desktop portal color-scheme tracking, and fail-closed `SO_PEERCRED` Unix domain socket RPC server (`$XDG_RUNTIME_DIR/surf/<pid>.sock`).
-- `src/platform/` & `native/` — Flat dynamic FFI wrapper (`src/platform/`) and C bridge (`native/webkit.h`, `native/webkit_*.c`) driving WebKit2GTK views and a unified GLib + POSIX `poll` loop.
+- `src/platform/` & `native/` — Flat dynamic FFI wrapper (`src/platform/`) over `native/libengine.so` and the WPEWebKit 2.54.6 (`WPEPlatform 2.0`) plugin `native/libengine_wpe.so`, driving offscreen DMABUF/SHM web views and a unified GLib + POSIX `poll` loop.
+
+## Pluggable Engines
+
+Select a rendering engine plugin at launch with `--engine <name>` (default `wpe`). `libengine.so` resolves `libengine_<name>.so` from `$SURF_ENGINE_DIR`, executable-relative `../lib/surf`, `native/`, and system library paths:
+
+```sh
+surf --engine wpe https://example.org
+SURF_ENGINE_DIR=/path/to/plugins surf --engine custom https://example.org
+```
 
 ## Development & Build
 
-The Nix flake provides the FOL 0.8.0 toolchain, GTK3/WebKit2GTK-4.1/GCR-3, GStreamer plugins, `glib-networking`, and `nixGL`. Build tasks are defined in `.make.lua` for [oslo](https://github.com/termworks/oslo):
+The Nix flake builds `wpewebkit` 2.54.6 (`nix/wpewebkit.nix`) and provides the FOL 0.8.0 toolchain, `libxkbcommon`, `libgbm`, `libdrm`, `libGL`, `mesa`, `freetype`, `fontconfig`, `libepoxy`, `glib-networking`, GStreamer plugins, and `nixGL`. Build tasks are defined in `.make.lua` for [oslo](https://github.com/termworks/oslo):
 
 ```sh
 nix develop              # enter dev shell (or auto-loaded via .env.lua)
 oslo make                # list all recipes
-oslo make bridge         # compile native/libwebkit_bridge.so
+oslo make bridge         # compile native/libengine_wpe.so and native/libengine.so
 oslo make build          # build release binary (.fol/install/bin/surf)
 oslo make run --args='--help'
 oslo make check          # typecheck and verify proofs
 oslo make test           # run headless test suite
 oslo make verify         # fmt-check + check + test
 oslo make configs        # install init.lua to $XDG_CONFIG_HOME/surf/
-oslo make install        # install binary and libwebkit_bridge.so to $PREFIX
+oslo make install        # install binary and libengine*.so to $PREFIX
 ```
 
 ## CLI Usage
@@ -53,8 +64,8 @@ Common options:
 | `-r <scriptfile>` | User JavaScript file |
 | `-u <useragent>` | Override User-Agent string |
 | `-z <zoom>` | Initial zoom level (float) |
-| `-A auto\|wayland\|x11` | Select GDK display backend |
 | `-w` | Print instance ID when window is ready |
+| `--engine <name>` | Select rendering engine plugin (`libengine_<name>.so`, default `wpe`) |
 | `--instance-id <id>` | Set explicit D-Bus/RPC instance ID |
 | `--config <path\|NONE>` | Load specific Lua config (or disable with `NONE`) |
 | `--clean` / `--noplugin` | Ignore user config / skip plugin loading |
@@ -90,7 +101,7 @@ Default keybindings combine standard browser ergonomics with classic `surf` shor
 | `Ctrl+j` / `Ctrl+k`, `Ctrl+d` / `Ctrl+b`, `Ctrl+Home` / `Ctrl+End` | Scroll down/up, half-page, top/bottom |
 | `Ctrl+i` / `Ctrl+u` | Scroll right / left |
 | `Ctrl+t` / `Ctrl+Shift+e` / `Ctrl+w`, `Ctrl+q` | New window / duplicate page / close window |
-| `Ctrl+y` / `Ctrl+p` / `Ctrl+Shift+p` | Copy URL / paste & go / print |
+| `Ctrl+y` / `Ctrl+p` / `Ctrl+Alt+t` | Copy URL / paste & go / inspect TLS certificate HTML |
 | `F11` / `F12`, `Ctrl+Shift+o` / `Ctrl+Shift+y` | Fullscreen / inspector / cycle UI skin (`tsugumori`, `pixel`, `material`) |
 | `Ctrl+Shift+{a,c,s,i,b,t,m,d}` | Toggle cookies, caret, JS, images, scrollbars, strict TLS, styles, dark mode |
 
@@ -148,7 +159,7 @@ Parameter precedence follows three tiers: defaults (`0`) < per-URI rules (`1`) <
 
 ## Testing
 
-The test suite in `test/` imports only pure-FOL modules (`src/core`, `src/cli`, `src/config`, `src/ipc`) and runs headlessly without GTK, WebKit, or a Wayland compositor:
+The test suite in `test/` imports only pure-FOL modules (`src/core`, `src/cli`, `src/config`, `src/ipc`) and runs headlessly without WPEWebKit, EGL, or a Wayland compositor:
 
 ```sh
 oslo make test   # or: fol code test

@@ -65,5 +65,20 @@ pro[] run_title_tls_tests(): int = {
         and (not std::strn::contains(html, "<script>"))
     );
 
+    // Certificate inspection HTML page rendering.
+    var cert_ok: str = core::format_cert_html("https://ok.test/?x=1&y=<z>", 0, pem);
+    var cert_err: str = core::format_cert_html("https://bad.test/", flags, "");
+    bad = bad + expect_true(
+        "tls: format_cert_html renders status, escaped URI, and PEM",
+        std::strn::contains(cert_ok, "<!doctype html>")
+        and std::strn::contains(cert_ok, "Valid TLS certificate")
+        and std::strn::contains(cert_ok, "https://ok.test/?x=1&amp;y=&lt;z&gt;")
+        and std::strn::contains(cert_ok, "-----BEGIN CERTIFICATE-----")
+        and std::strn::contains(cert_ok, "&lt;raw&gt;&amp;pem")
+        and (not std::strn::contains(cert_ok, "<z>"))
+        and std::strn::contains(cert_err, "TLS validation errors (flags=")
+        and std::strn::contains(cert_err, "No PEM certificate available")
+    );
+
     return bad;
 };

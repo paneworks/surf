@@ -40,6 +40,7 @@ surf.options.surf_useragent = true
 surf.options.strict_disable_js = false
 surf.options.zen_history = true
 surf.options.search_engine = "duckduckgo"
+surf.options.engine = "wpe"
 surf.options.width = 1280
 surf.options.height = 800
 

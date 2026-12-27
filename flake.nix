@@ -44,6 +44,7 @@
 
         lib = pkgs.lib;
         folPkg = fol.packages.${system}.default;
+        wpewebkit = pkgs.callPackage ./nix/wpewebkit.nix { };
         version = builtins.head (builtins.match
           ''.*build\.meta\(\{[[:space:]]*name[[:space:]]*=[[:space:]]*"surf",[[:space:]]*version[[:space:]]*=[[:space:]]*"([^"]+)".*''
           (builtins.readFile ./build.fol));
@@ -53,19 +54,19 @@
           fileset = lib.fileset.unions [
             ./build.fol
             ./binds.fol
-            ./native/webkit.h
-            ./native/webkit_impl.h
-            ./native/webkit_internal.h
-            ./native/webkit_loader.h
-            ./native/webkit_rt.c
-            ./native/webkit_signals.c
-            ./native/webkit_client.c
-            ./native/webkit_view.c
-            ./native/webkit_settings.c
-            ./native/webkit_ui.c
-            ./native/webkit_omnibar.c
-            ./native/webkit_loader.c
-            ./native/webkit_loader_ui.c
+            ./nix
+            ./native/engine.h
+            ./native/engine_vtable.h
+            ./native/engine_loader.h
+            ./native/engine_loader.c
+            ./native/engine_loader_ops.c
+            ./native/wpe_internal.h
+            ./native/wpe_display.c
+            ./native/wpe_rt.c
+            ./native/wpe_signals.c
+            ./native/wpe_view.c
+            ./native/wpe_view_ops.c
+            ./native/wpe_settings.c
             ./src
             ./test
             (lib.fileset.maybeMissing ./init.lua)
@@ -75,9 +76,15 @@
         };
 
         runtimeLibs = with pkgs; [
-          gtk3
-          webkitgtk_4_1
-          gcr_3
+          wpewebkit
+          libxkbcommon
+          libgbm
+          libdrm
+          libGL
+          mesa
+          freetype
+          fontconfig
+          libepoxy
           glib
           glib-networking
           wayland
@@ -89,20 +96,7 @@
           gst_all_1.gst-libav
         ];
 
-        buildLibs = with pkgs; [
-          gtk3
-          webkitgtk_4_1
-          gcr_3
-          glib
-          glib-networking
-          wayland
-          gst_all_1.gstreamer
-          gst_all_1.gst-plugins-base
-          gst_all_1.gst-plugins-good
-          gst_all_1.gst-plugins-bad
-          gst_all_1.gst-plugins-ugly
-          gst_all_1.gst-libav
-        ];
+        buildLibs = runtimeLibs;
 
         gstPluginPath = lib.makeSearchPath "lib/gstreamer-1.0" (map lib.getLib (with pkgs.gst_all_1; [
           gstreamer
@@ -136,23 +130,21 @@
             export HOME="$TMPDIR/home"
             mkdir -p "$HOME"
             cc -shared -fPIC -O2 -Wall -Wextra -Wno-deprecated-declarations \
-              -DGCR_API_SUBJECT_TO_CHANGE \
-              -Wl,-soname,libwebkit_bridge_impl.so \
-              $(pkg-config --cflags gtk+-3.0 webkit2gtk-4.1 gcr-3) \
-              native/webkit_rt.c \
-              native/webkit_signals.c \
-              native/webkit_client.c \
-              native/webkit_view.c \
-              native/webkit_settings.c \
-              native/webkit_ui.c \
-              native/webkit_omnibar.c \
-              -o native/libwebkit_bridge_impl.so \
-              $(pkg-config --libs gtk+-3.0 webkit2gtk-4.1 gcr-3)
+              -Wl,-soname,libengine_wpe.so \
+              $(pkg-config --cflags wpe-webkit-2.0 wpe-platform-2.0 gbm libdrm epoxy) \
+              native/wpe_display.c \
+              native/wpe_rt.c \
+              native/wpe_signals.c \
+              native/wpe_view.c \
+              native/wpe_view_ops.c \
+              native/wpe_settings.c \
+              -o native/libengine_wpe.so \
+              $(pkg-config --libs wpe-webkit-2.0 wpe-platform-2.0 gbm libdrm epoxy)
             cc -shared -fPIC -O2 -Wall -Wextra \
-              -Wl,-soname,libwebkit_bridge.so \
-              native/webkit_loader.c \
-              native/webkit_loader_ui.c \
-              -o native/libwebkit_bridge.so \
+              -Wl,-soname,libengine.so \
+              native/engine_loader.c \
+              native/engine_loader_ops.c \
+              -o native/libengine.so \
               -Wl,--as-needed -ldl
             cp -r ${luna} "$TMPDIR/luna"
             chmod -R u+w "$TMPDIR/luna"
@@ -179,26 +171,27 @@
           installPhase = ''
             runHook preInstall
             install -Dm755 .fol/install/bin/surf "$out/bin/.surf-unwrapped"
-            install -Dm755 native/libwebkit_bridge.so "$out/lib/surf/libwebkit_bridge.so"
-            install -Dm755 native/libwebkit_bridge_impl.so "$out/lib/surf/libwebkit_bridge_impl.so"
+            install -Dm755 native/libengine.so "$out/lib/surf/libengine.so"
+            install -Dm755 native/libengine_wpe.so "$out/lib/surf/libengine_wpe.so"
             if [ -f init.lua ]; then
               install -Dm644 init.lua "$out/share/surf/init.lua"
             fi
             makeWrapper "$out/bin/.surf-unwrapped" "$out/bin/surf" \
               --argv0 surf \
-              --prefix PATH : "${lib.makeBinPath [ pkgs.sqlite ]}" \
+              --prefix PATH : "${lib.makeBinPath [ pkgs.sqlite pkgs.fontconfig ]}" \
               --prefix GIO_EXTRA_MODULES : "${gioModulesPath}" \
               --prefix GST_PLUGIN_SYSTEM_PATH_1_0 : "${gstPluginPath}" \
-              --prefix LD_LIBRARY_PATH : "$out/lib/surf:${lib.makeLibraryPath runtimeLibs}"
+              --prefix LD_LIBRARY_PATH : "$out/lib/surf:${lib.makeLibraryPath runtimeLibs}:/run/opengl-driver/lib" \
+              --set-default SURF_ENGINE_DIR "$out/lib/surf"
             runHook postInstall
           '';
 
           postFixup = ''
             patchelf --set-interpreter "$(cat "$NIX_CC/nix-support/dynamic-linker")" "$out/bin/.surf-unwrapped"
             patchelf --set-rpath "$out/lib/surf:/run/opengl-driver/lib:${lib.makeLibraryPath (runtimeLibs ++ [ pkgs.glibc pkgs.stdenv.cc.cc.lib ])}" "$out/bin/.surf-unwrapped"
-            patchelf --set-rpath "$out/lib/surf:${lib.makeLibraryPath [ pkgs.glibc ]}" "$out/lib/surf/libwebkit_bridge.so"
-            impl_rpath="$(patchelf --print-rpath "$out/lib/surf/libwebkit_bridge_impl.so")"
-            patchelf --set-rpath "/run/opengl-driver/lib:$impl_rpath:${lib.makeLibraryPath (runtimeLibs ++ [ pkgs.glibc pkgs.stdenv.cc.cc.lib ])}" "$out/lib/surf/libwebkit_bridge_impl.so"
+            patchelf --set-rpath "$out/lib/surf:${lib.makeLibraryPath [ pkgs.glibc ]}" "$out/lib/surf/libengine.so"
+            wpe_rpath="$(patchelf --print-rpath "$out/lib/surf/libengine_wpe.so")"
+            patchelf --set-rpath "/run/opengl-driver/lib:$wpe_rpath:${lib.makeLibraryPath (runtimeLibs ++ [ pkgs.glibc pkgs.stdenv.cc.cc.lib ])}" "$out/lib/surf/libengine_wpe.so"
             remove-references-to -t "${folPkg}" "$out/bin/.surf-unwrapped"
           '';
 
@@ -217,7 +210,7 @@
           '';
 
           meta = {
-            description = "Wayland-first WebKit2GTK browser written in FOL";
+            description = "Wayland-first WPEWebKit browser written in FOL";
             license = lib.licenses.mit;
             mainProgram = "surf";
             platforms = [ "x86_64-linux" ];
@@ -260,7 +253,7 @@
       in
       {
         packages = {
-          inherit surf;
+          inherit surf wpewebkit;
           default = surf;
         };
         apps = {
@@ -279,6 +272,7 @@
             pkgs.makeWrapper
             pkgs.pkg-config
             pkgs.sqlite
+            pkgs.fontconfig
 
             nixGLAlias
             nixVulkanAlias
