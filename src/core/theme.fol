@@ -44,7 +44,7 @@ fun[exp] default_theme_config(): ThemeConfig = {
         skin = SKIN_TSUGUMORI,
         accent_hex = "",
         font_family = "monospace",
-        font_size = 13,
+        font_size = 15,
         show_status_pill = true,
         show_progress_bar = true,
     };

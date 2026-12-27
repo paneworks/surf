@@ -8,7 +8,7 @@ surf.theme = { dark = "tokyonight", light = "tokyonight-day" }
 surf.ui = {
   theme = "tsugumori",
   font = "monospace",
-  font_size = 13,
+  font_size = 15,
   status_pill = true,
   progress_bar = true,
 }

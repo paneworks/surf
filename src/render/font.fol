@@ -6,6 +6,11 @@ con FT2_RENDER_MODE_NORMAL: int = 0;
 con FONT_FALLBACK_W: int = 8;
 con FONT_FALLBACK_H: int = 16;
 
+typ FontSpec: rec = {
+    path: str,
+    index: int,
+};
+
 typ CachedGlyph: rec = {
     cp: int,
     w: int,
@@ -135,13 +140,13 @@ fun fnt_make_fallback_glyph(rows[bor]: vec[int], cp: int, ascender: int): Cached
     };
 };
 
-// Font file resolution via fc-match and standard system directories.
+// Font file and TTC face-index resolution via fc-match and standard system directories.
 
-pro fnt_spawn_fc_match(family: str): str = {
+pro fnt_spawn_fc_match(pattern: str): str = {
     var out_pipe: vec[int] = std::fs::pipe();
     if (.len(out_pipe) < 2 or out_pipe[0] < 0 or out_pipe[1] < 0) { return ""; } else {};
     var streams: vec[int] = { 0 - 1, out_pipe[1], 0 - 1 };
-    var argv: vec[str] = { "-f", "%{file}", family };
+    var argv: vec[str] = { "-f", "%{file}|%{index}", pattern };
     var child: int = std::os::spawn_io("fc-match", argv, streams);
     var _cw: int = std::unix::close(out_pipe[1]);
     if (child < 0) {
@@ -163,14 +168,36 @@ pro fnt_spawn_fc_match(family: str): str = {
     return std::strn::trim(.str_from_bytes(buf));
 };
 
-pro fnt_resolve_path(family: str): str = {
+fun fnt_parse_spec(raw: str): FontSpec = {
+    var s: str = std::strn::trim(raw);
+    var bs: vec[u8] = .str_bytes(s);
+    var n: int = .len(bs);
+    var[mut] sep: int = n - 1;
+    loop (sep >= 0) {
+        var b: int = .widen(bs[sep]);
+        if (b == 124) { break; } else {};
+        sep = sep - 1;
+    };
+    if (sep <= 0) { return { path = s, index = 0 }; } else {};
+    var p: str = std::strn::trim(std::strn::sub(s, 0, sep));
+    var idx_s: str = std::strn::trim(std::strn::sub(s, sep + 1, n - sep - 1));
+    return { path = p, index = .max(0, std::strn::to_int(idx_s, 0)) };
+};
+
+pro fnt_resolve_spec(family: str, weight: str): FontSpec = {
     var[mut] fam: str = std::strn::trim(family);
     if (.len(fam) == 0) { fam = "monospace"; } else {};
-    var matched: str = fnt_spawn_fc_match(fam);
-    if (.len(matched) > 0 and .file_exists(matched)) { return matched; } else {};
+    if (std::strn::find(fam, ":") < 0 and .len(weight) > 0) {
+        var sp0: FontSpec = fnt_parse_spec(fnt_spawn_fc_match(fam + ":weight=" + weight));
+        if (.len(sp0.path) > 0 and .file_exists(sp0.path)) { return sp0; } else {};
+    } else {};
+    var sp1: FontSpec = fnt_parse_spec(fnt_spawn_fc_match(fam));
+    if (.len(sp1.path) > 0 and .file_exists(sp1.path)) { return sp1; } else {};
     if (fam != "monospace") {
-        var mono_m: str = fnt_spawn_fc_match("monospace");
-        if (.len(mono_m) > 0 and .file_exists(mono_m)) { return mono_m; } else {};
+        var[mut] mpat: str = "monospace";
+        if (.len(weight) > 0) { mpat = "monospace:weight=" + weight; } else {};
+        var sp2: FontSpec = fnt_parse_spec(fnt_spawn_fc_match(mpat));
+        if (.len(sp2.path) > 0 and .file_exists(sp2.path)) { return sp2; } else {};
     } else {};
     var fallbacks: vec[str] = {
         "/run/current-system/sw/share/X11/fonts/DejaVuSansMono.ttf",
@@ -186,10 +213,10 @@ pro fnt_resolve_path(family: str): str = {
     };
     var[mut] i: int = 0;
     loop (i < .len(fallbacks)) {
-        if (.file_exists(fallbacks[i])) { return fallbacks[i]; } else {};
+        if (.file_exists(fallbacks[i])) { return { path = fallbacks[i], index = 0 }; } else {};
         i = i + 1;
     };
-    return "";
+    return { path = "", index = 0 };
 };
 
 fun fnt_empty_ascii_map(): vec[int] = {
@@ -200,7 +227,7 @@ fun fnt_empty_ascii_map(): vec[int] = {
     return out;
 };
 
-pro[exp] font_open(family: str, px_size: int): FontRenderer = {
+pro[exp] font_open_weighted(family: str, px_size: int, weight: str): FontRenderer = {
     var sz: int = r_clamp_i(px_size, 9, 48);
     var[mut] f: FontRenderer = {
         ft_ok = false, ft_lib = nil, ft_face = nil,
@@ -209,12 +236,12 @@ pro[exp] font_open(family: str, px_size: int): FontRenderer = {
         fallback_rows = fnt_build_fallback_rows(),
     };
     if (not r_ensure_ft2()) { return [mov]f; } else {};
-    var fpath: str = fnt_resolve_path(family);
-    if (.len(fpath) == 0) { return [mov]f; } else {};
+    var spec: FontSpec = fnt_resolve_spec(family, weight);
+    if (.len(spec.path) == 0) { return [mov]f; } else {};
 
     var lib: ft2::Ft2Library = ft2::FT_Init_FreeType() || on(_e) { return [mov]f; };
-    var pcopy: str = [cln]fpath;
-    var face: ft2::Ft2Face = ft2::FT_New_Face([bor]lib, [bor]pcopy, 0) || on(_e) {
+    var pcopy: str = [cln]spec.path;
+    var face: ft2::Ft2Face = ft2::FT_New_Face([bor]lib, [bor]pcopy, spec.index) || on(_e) {
         var _dl: i32 = ft2::FT_Done_FreeType([bor]lib);
         return [mov]f;
     };
@@ -229,6 +256,10 @@ pro[exp] font_open(family: str, px_size: int): FontRenderer = {
     f.ft_face = [mov]face;
     f.ft_ok = true;
     return [mov]f;
+};
+
+pro[exp] font_open(family: str, px_size: int): FontRenderer = {
+    return font_open_weighted(family, px_size, "regular");
 };
 
 pro[exp] font_close(font[mut, bor]: FontRenderer): non = {
@@ -363,6 +394,43 @@ pro[exp] measure_text(font[mut, bor]: FontRenderer, text: str): int = {
     return total;
 };
 
+pro[exp] truncate_text(font[mut, bor]: FontRenderer, text: str, max_w: int): str = {
+    if (.len(text) == 0 or max_w <= 0) { return ""; } else {};
+    if (measure_text(font, text) <= max_w) { return text; } else {};
+    var ell: str = "...";
+    var budget: int = max_w - measure_text(font, ell);
+    if (budget <= 0) { return ""; } else {};
+    var raw: vec[u8] = .str_bytes(text);
+    var n: int = .len(raw);
+    var[mut] acc_w: int = 0;
+    var[mut] cut: int = 0;
+    var[mut] i: int = 0;
+    loop (i < n) {
+        var b0: int = .widen(raw[i]);
+        var[mut] cp: int = b0;
+        var[mut] step: int = 1;
+        if (b0 >= 240 and i + 3 < n) {
+            cp = (.bit_and(b0, 7) * 262144) + (.bit_and(.widen(raw[i + 1]), 63) * 4096)
+                + (.bit_and(.widen(raw[i + 2]), 63) * 64) + .bit_and(.widen(raw[i + 3]), 63);
+            step = 4;
+        } else if (b0 >= 224 and i + 2 < n) {
+            cp = (.bit_and(b0, 15) * 4096) + (.bit_and(.widen(raw[i + 1]), 63) * 64)
+                + .bit_and(.widen(raw[i + 2]), 63);
+            step = 3;
+        } else if (b0 >= 192 and i + 1 < n) {
+            cp = (.bit_and(b0, 31) * 64) + .bit_and(.widen(raw[i + 1]), 63);
+            step = 2;
+        } else {};
+        var gi: int = fnt_get_glyph_idx(font, cp);
+        var adv: int = font.glyphs[gi].advance;
+        if (acc_w + adv > budget) { break; } else {};
+        acc_w = acc_w + adv;
+        cut = i + step;
+        i = i + step;
+    };
+    return std::strn::sub(text, 0, cut) + ell;
+};
+
 pro[exp] draw_text(
     rgba[mut, bor]: vec[u8],
     cw: int,
@@ -402,8 +470,9 @@ pro[exp] draw_text(
                     loop (px < gw) {
                         var tx: int = gx0 + px;
                         if (tx >= 0 and tx < clip_x1) {
-                            var ga: int = .widen(font.glyphs[gi].alpha[srow + px]);
-                            if (ga > 0) {
+                            var ga0: int = .widen(font.glyphs[gi].alpha[srow + px]);
+                            if (ga0 > 0) {
+                                var ga: int = .min(255, ga0 + (((255 - ga0) * ga0) / 512));
                                 var eff_a: int = (ga * alpha + 127) / 255;
                                 if (eff_a > 0) {
                                     canvas_blend_px(rgba, (drow + tx) * 4, r, g, b, eff_a);

@@ -190,19 +190,26 @@ pro alloc_dmabuf_slot(c[mut, bor]: Compositor, slot_idx: int, w: int, h: int): b
     return false;
 };
 
-// Fullscreen textured quad GLES3 program (row 0 -> NDC -1 for Wayland GBM FBOs).
+// Textured quad GLES3 program with sub-rect placement and GPU frosted backdrop blur.
 
 fun quad_vs_src(): str = {
-    return "#version 300 es\nprecision highp float;\nuniform float u_flip_y;\nout vec2 v_uv;\n"
+    return "#version 300 es\nprecision highp float;\nuniform float u_flip_y;\nuniform vec4 u_rect;\nout vec2 v_uv;\n"
     + "void main() {\n  vec2 c = vec2(float(gl_VertexID & 1), float((gl_VertexID >> 1) & 1));\n"
-    + "  gl_Position = vec4(c * 2.0 - 1.0, 0.0, 1.0);\n"
+    + "  gl_Position = vec4(mix(u_rect.xy, u_rect.zw, c), 0.0, 1.0);\n"
     + "  v_uv = vec2(c.x, (u_flip_y > 0.5) ? (1.0 - c.y) : c.y);\n}\n";
 };
 
 fun quad_fs_src(): str = {
     return "#version 300 es\nprecision highp float;\nin vec2 v_uv;\nuniform sampler2D u_tex;\n"
-    + "uniform int u_swap_rb;\nout vec4 o_color;\nvoid main() {\n  vec4 c = texture(u_tex, v_uv);\n"
-    + "  if ((u_swap_rb & 1) != 0) { c = vec4(c.b, c.g, c.r, c.a); }\n"
+    + "uniform int u_swap_rb;\nuniform vec4 u_fx;\nout vec4 o_color;\n"
+    + "vec4 s_tex(vec2 uv) {\n  vec4 c = texture(u_tex, clamp(uv, vec2(0.0), vec2(1.0)));\n"
+    + "  if ((u_swap_rb & 1) != 0) { c = vec4(c.b, c.g, c.r, c.a); }\n  return c;\n}\n"
+    + "void main() {\n  vec4 c = s_tex(v_uv);\n  if (u_fx.x > 0.5) {\n    vec2 d = u_fx.yz;\n    vec2 d2 = d * 2.0;\n"
+    + "    vec4 a = c * 0.24;\n"
+    + "    a += (s_tex(v_uv + vec2(d.x, 0.0)) + s_tex(v_uv - vec2(d.x, 0.0)) + s_tex(v_uv + vec2(0.0, d.y)) + s_tex(v_uv - vec2(0.0, d.y))) * 0.11;\n"
+    + "    a += (s_tex(v_uv + vec2(d.x, d.y)) + s_tex(v_uv + vec2(-d.x, d.y)) + s_tex(v_uv + vec2(d.x, -d.y)) + s_tex(v_uv + vec2(-d.x, -d.y))) * 0.06;\n"
+    + "    a += (s_tex(v_uv + vec2(d2.x, 0.0)) + s_tex(v_uv - vec2(d2.x, 0.0)) + s_tex(v_uv + vec2(0.0, d2.y)) + s_tex(v_uv - vec2(0.0, d2.y))) * 0.02;\n"
+    + "    c = vec4(a.rgb * u_fx.w, 1.0);\n  }\n"
     + "  if ((u_swap_rb & 2) != 0) { c.a = 1.0; }\n  o_color = c;\n}\n";
 };
 
@@ -234,12 +241,13 @@ pro gl_init_pipeline(c[mut, bor]: Compositor): bol = {
     if (ok[0] == 0) { gl::glDeleteProgram(prog); return false; } else {};
 
     c.quad_prog = prog;
-    var u_tex_n: str = "u_tex";
-    var u_srb_n: str = "u_swap_rb";
-    var u_fy_n: str = "u_flip_y";
+    var u_tex_n: str = "u_tex"; var u_srb_n: str = "u_swap_rb";
+    var u_fy_n: str = "u_flip_y"; var u_rect_n: str = "u_rect"; var u_fx_n: str = "u_fx";
     c.u_tex = gl::glGetUniformLocation(prog, [bor]u_tex_n);
     c.u_swap_rb = gl::glGetUniformLocation(prog, [bor]u_srb_n);
     c.u_flip_y = gl::glGetUniformLocation(prog, [bor]u_fy_n);
+    c.u_rect = gl::glGetUniformLocation(prog, [bor]u_rect_n);
+    c.u_fx = gl::glGetUniformLocation(prog, [bor]u_fx_n);
     c.quad_vao = gl_gen_vao();
     c.web_tex = gl_gen_tex();
     gl_set_tex_clamp(c.web_tex, GL_LINEAR);
@@ -365,15 +373,39 @@ pro[exp] (Compositor[mut, bor])composite_gpu(slot: int, bg_rgb: int): bol = {
         var[mut] fy: f32 = r_to_f32(0.0);
         if (self.web_flip_y) { fy = r_to_f32(1.0); } else {};
         if (self.u_flip_y >= 0) { gl::glUniform1f(self.u_flip_y, fy); } else {};
+        if (self.u_rect >= 0) {
+            gl::glUniform4f(self.u_rect, r_to_f32(0.0 - 1.0), r_to_f32(0.0 - 1.0), r_to_f32(1.0), r_to_f32(1.0));
+        } else {};
+        if (self.u_fx >= 0) {
+            if (self.overlay_dim) {
+                var sx: flt = 3.0 / .int_to_flt(.max(1, self.width));
+                var sy: flt = 3.0 / .int_to_flt(.max(1, self.height));
+                gl::glUniform4f(self.u_fx, r_to_f32(1.0), r_to_f32(sx), r_to_f32(sy), r_to_f32(0.44));
+            } else {
+                gl::glUniform4f(self.u_fx, r_to_f32(0.0), r_to_f32(0.0), r_to_f32(0.0), r_to_f32(1.0));
+            };
+        } else {};
         gl::glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     } else {};
 
-    if (self.overlay_visible and self.overlay_tex != 0) {
+    if (self.overlay_visible and self.overlay_tex != 0 and self.ov_w > 0 and self.ov_h > 0) {
         gl::glEnable(GL_BLEND);
         gl::glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
         gl::glBindTexture(GL_TEXTURE_2D, self.overlay_tex);
         if (self.u_swap_rb >= 0) { gl::glUniform1i(self.u_swap_rb, 0); } else {};
         if (self.u_flip_y >= 0) { gl::glUniform1f(self.u_flip_y, r_to_f32(0.0)); } else {};
+        if (self.u_fx >= 0) {
+            gl::glUniform4f(self.u_fx, r_to_f32(0.0), r_to_f32(0.0), r_to_f32(0.0), r_to_f32(1.0));
+        } else {};
+        if (self.u_rect >= 0) {
+            var fw: flt = .int_to_flt(.max(1, self.width));
+            var fh: flt = .int_to_flt(.max(1, self.height));
+            var x0: flt = ((.int_to_flt(self.ov_x) / fw) * 2.0) - 1.0;
+            var y0: flt = ((.int_to_flt(self.ov_y) / fh) * 2.0) - 1.0;
+            var x1: flt = ((.int_to_flt(self.ov_x + self.ov_w) / fw) * 2.0) - 1.0;
+            var y1: flt = ((.int_to_flt(self.ov_y + self.ov_h) / fh) * 2.0) - 1.0;
+            gl::glUniform4f(self.u_rect, r_to_f32(x0), r_to_f32(y0), r_to_f32(x1), r_to_f32(y1));
+        } else {};
         gl::glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
         gl::glDisable(GL_BLEND);
     } else {};
@@ -416,26 +448,41 @@ pro[exp] (Compositor[mut, bor])composite_shm(dst_map: int, bg_rgb: int): non = {
         loop (p < w * h) { out.push(bg_b); out.push(bg_g); out.push(bg_r); out.push(ff); p = p + 1; };
     };
 
-    if (self.overlay_visible and .len(self.overlay_rgba) >= total) {
-        var[mut] off: int = 0;
-        loop (off < total) {
-            var oa: int = .widen(self.overlay_rgba[off + 3]);
-            if (oa > 0) {
-                var sr: int = .widen(self.overlay_rgba[off]);
-                var sg: int = .widen(self.overlay_rgba[off + 1]);
-                var sb: int = .widen(self.overlay_rgba[off + 2]);
-                if (oa >= 255) {
-                    out[off] = r_to_u8(sb); out[off + 1] = r_to_u8(sg); out[off + 2] = r_to_u8(sr); out[off + 3] = ff;
-                } else {
-                    var inv: int = 255 - oa;
-                    var db: int = .widen(out[off]); var dg: int = .widen(out[off + 1]); var dr: int = .widen(out[off + 2]);
-                    out[off] = r_to_u8(((sb * oa) + (db * inv) + 127) / 255);
-                    out[off + 1] = r_to_u8(((sg * oa) + (dg * inv) + 127) / 255);
-                    out[off + 2] = r_to_u8(((sr * oa) + (dr * inv) + 127) / 255);
-                    out[off + 3] = ff;
+    if (self.overlay_dim) {
+        var[mut] di: int = 0;
+        loop (di < total) {
+            var d0: int = .widen(out[di]); var d1: int = .widen(out[di + 1]); var d2: int = .widen(out[di + 2]);
+            out[di] = r_to_u8((d0 * 112) / 255); out[di + 1] = r_to_u8((d1 * 112) / 255); out[di + 2] = r_to_u8((d2 * 112) / 255);
+            di = di + 4;
+        };
+    } else {};
+
+    if (self.overlay_visible and self.ov_w > 0 and self.ov_h > 0 and .len(self.overlay_rgba) >= (self.ov_w * self.ov_h * 4)) {
+        var[mut] sy: int = 0;
+        loop (sy < self.ov_h) {
+            var dy: int = self.ov_y + sy;
+            if (dy >= 0 and dy < h) {
+                var[mut] sx: int = 0;
+                loop (sx < self.ov_w) {
+                    var dx: int = self.ov_x + sx;
+                    var soff: int = ((sy * self.ov_w) + sx) * 4;
+                    var oa: int = .widen(self.overlay_rgba[soff + 3]);
+                    if (dx >= 0 and dx < w and oa > 0) {
+                        var doff: int = ((dy * w) + dx) * 4;
+                        var sr: int = .widen(self.overlay_rgba[soff]);
+                        var sg: int = .widen(self.overlay_rgba[soff + 1]);
+                        var sb: int = .widen(self.overlay_rgba[soff + 2]);
+                        var inv: int = 255 - oa;
+                        var db: int = .widen(out[doff]); var dg: int = .widen(out[doff + 1]); var dr: int = .widen(out[doff + 2]);
+                        out[doff] = r_to_u8(((sb * oa) + (db * inv) + 127) / 255);
+                        out[doff + 1] = r_to_u8(((sg * oa) + (dg * inv) + 127) / 255);
+                        out[doff + 2] = r_to_u8(((sr * oa) + (dr * inv) + 127) / 255);
+                        out[doff + 3] = ff;
+                    } else {};
+                    sx = sx + 1;
                 };
             } else {};
-            off = off + 4;
+            sy = sy + 1;
         };
     } else {};
 
