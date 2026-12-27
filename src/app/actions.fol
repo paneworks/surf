@@ -319,9 +319,14 @@ pro spawn_shell_cmd(app[mut, bor]: App, cmd_s: str): non = {
     return;
 };
 
-// Spawn a new surf process preserving active client flags and configuration paths.
+// Spawn a new surf window in the same container (via host broker for persistent jails).
 pro[exp] spawn_new_window(app[mut, bor]: App, idx: int, target_uri: str): non = {
     if (idx < 0 or idx >= .len(app.clients)) { return; } else {};
+    if (app.in_container and not app.active_container.ephemeral) {
+        if (handoff_spawn_container(app, app.active_container.name, target_uri)) {
+            return;
+        } else {};
+    } else {};
     var c: ClientState = app.clients[idx];
     var ps: vec[core::ParamEntry] = c.cur_params;
 
@@ -329,6 +334,11 @@ pro[exp] spawn_new_window(app[mut, bor]: App, idx: int, target_uri: str): non = 
     if (.len(exe) == 0 or exe == "/proc/self/exe") { exe = "surf"; } else {};
 
     var[mut] argv: vec[str] = {};
+    if (app.in_container and .len(app.active_container.name) > 0) {
+        argv.push("--in-container");
+        argv.push(app.active_container.name);
+        if (app.active_container.ephemeral) { argv.push("--ephemeral"); } else {};
+    } else {};
     argv.push("-a");
     argv.push(ps[core::P_COOKIE_POLICIES].sval);
     if (ps[core::P_SCROLL_BARS].ival != 0) { argv.push("-B"); } else { argv.push("-b"); };

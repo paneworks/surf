@@ -276,6 +276,11 @@ pro[] run_container_vim_tests(): int = {
         and c_set.kind == core::VCMD_SET and c_set.arg0 == "js" and c_set.arg1 == "off"
         and c_unk.kind == core::VCMD_UNKNOWN and .len(c_unk.err) > 0
         and sug_ok
+        and ipc::broker_verb_allowed("spawn")
+        and ipc::broker_verb_allowed("open")
+        and ipc::broker_verb_allowed("route")
+        and (not ipc::broker_verb_allowed("eval"))
+        and (not ipc::broker_verb_allowed("exec"))
     );
 
     return bad;

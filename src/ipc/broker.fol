@@ -12,7 +12,7 @@ fun[exp] empty_broker_server(): BrokerServer = {
 };
 
 fun[exp] broker_verb_allowed(cmd: str): bol = {
-    return cmd == "route" or cmd == "open" or cmd == "list" or cmd == "ping";
+    return cmd == "route" or cmd == "open" or cmd == "spawn" or cmd == "list" or cmd == "ping";
 };
 
 pro[exp] broker_default_sock_path(): str = {
@@ -27,8 +27,23 @@ pro[exp] broker_client_sock_path(): str = {
 
 pro[exp] container_rpc_sock_path(container_name: str, pid: int): str = {
     if (.len(container_name) == 0) { return default_rpc_sock_path(pid); } else {};
-    var fname: str = "c-" + container_name + "-" + std::fmt::int_to_str(pid) + ".sock";
-    return std::path::join(surf_runtime_dir(), fname);
+    var dir: str = surf_runtime_dir();
+    var[mut] slot: int = .max(1, pid);
+    var[mut] tries: int = 0;
+    loop (tries < 64) {
+        var fname: str = "c-" + container_name + "-" + std::fmt::int_to_str(slot) + ".sock";
+        var full: str = std::path::join(dir, fname);
+        if (not .file_exists(full)) { return full; } else {};
+        var probe: int = std::unix::connect(full, std::unix::SOCK_STREAM);
+        if (probe >= 0) {
+            var _cl: int = std::unix::close(probe);
+            slot = slot + 1;
+        } else {
+            return full;
+        };
+        tries = tries + 1;
+    };
+    return std::path::join(dir, "c-" + container_name + "-" + std::fmt::int_to_str(slot) + ".sock");
 };
 
 fun broker_is_digits(s: str): bol = {

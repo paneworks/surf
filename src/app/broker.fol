@@ -181,6 +181,34 @@ pro[exp] handoff_open_container(app[mut, bor]: App, target_name: str, url: str):
     return false;
 };
 
+// Ask the host broker to spawn a fresh independent window in the same container.
+pro[exp] handoff_spawn_container(app[mut, bor]: App, target_name: str, url: str): bol = {
+    if (not core::valid_container_name(target_name)) { return false; } else {};
+    var bsock: str = ipc::broker_client_sock_path();
+    var[mut] req: str = "spawn " + target_name;
+    if (.len(url) > 0) { req = req + " " + url; } else {};
+    var rep: str = ipc::broker_send_req(bsock, req);
+    return std::strn::starts_with(rep, "ok");
+};
+
+pro broker_dispatch_spawn(
+    scfg[bor]: core::SandboxConfig,
+    containers[bor]: vec[core::ContainerDef],
+    cli_res[bor]: cli::CliResult,
+    cfg_path: str,
+    home_dir: str,
+    name: str,
+    url: str,
+): str = {
+    if (not core::valid_container_name(name)) { return "err invalid container name"; } else {};
+    var idx: int = core::find_container_idx(containers, name);
+    var[mut] cdef: core::ContainerDef = core::default_container_def(name);
+    if (idx >= 0) { cdef = containers[idx]; } else {};
+    var pid: int = spawn_jailed_container(scfg, [bor]cdef, cli_res, cfg_path, home_dir, url);
+    if (pid >= 0) { return "ok spawned " + name; } else {};
+    return "err spawn failed";
+};
+
 pro broker_dispatch_open(
     scfg[bor]: core::SandboxConfig,
     containers[bor]: vec[core::ContainerDef],
@@ -265,6 +293,8 @@ pro[exp] run_broker_daemon(cli_res: cli::CliResult): int = {
                 broker.reply(req.client_fd, out);
             } else if (req.cmd == "open") {
                 broker.reply(req.client_fd, broker_dispatch_open([bor]scfg, [bor]containers, [bor]cli_res, cfg_path, home_dir, req.id, req.arg));
+            } else if (req.cmd == "spawn") {
+                broker.reply(req.client_fd, broker_dispatch_spawn([bor]scfg, [bor]containers, [bor]cli_res, cfg_path, home_dir, req.id, req.arg));
             } else if (req.cmd == "route") {
                 var rt: vec[str] = resolve_route_target([bor]containers, [mut, bor]lua_sess, req.id, req.arg, true);
                 if (.len(rt) >= 2 and rt[0] == "block") {
