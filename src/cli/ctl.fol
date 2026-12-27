@@ -1,15 +1,16 @@
-// Remote control subcommands (`surf ctl`) over pure-FOL D-Bus 1.0 session IPC.
+// Remote control subcommands (`surf ctl`) over host broker and D-Bus session IPC.
 
 fun[exp] ctl_help_text(): str = {
     var nl: str = .byte_to_str(10);
     return "usage: surf ctl <command> [args...]" + nl + nl
     + "Commands:" + nl
-    + "  list                  List all running surf instances" + nl
-    + "  uri <id>              Get current URI of instance" + nl
-    + "  go <id> <url>         Navigate instance to URL" + nl
-    + "  find <id> <text>      Search text on current page" + nl
-    + "  open <url>            Navigate active instance or spawn surf" + nl
-    + "  help                  Show this help";
+    + "  list                          List all running surf instances" + nl
+    + "  containers                    List active containers" + nl
+    + "  uri <id>                      Get current URI of instance" + nl
+    + "  go <id> <url>                 Navigate instance to URL" + nl
+    + "  find <id> <text>              Search text on current page" + nl
+    + "  open [-p <name>] <url>        Open URL in container or active instance" + nl
+    + "  help                          Show this help";
 };
 
 fun ctl_has_str(items[bor]: vec[str], target: str): bol = {
@@ -35,13 +36,13 @@ fun ctl_join_from(items[bor]: vec[str], start: int): str = {
     return out;
 };
 
-pro ctl_find_owner(c[mut, bor]: dbus::DbusClient, instance_id: str): str = {
+pro ctl_find_owner(c[mut, bor]: ipc::DbusClient, instance_id: str): str = {
     var names: vec[str] = c.list_surf_bus_names();
     var n: int = .len(names);
     var[mut] i: int = 0;
     loop (i < n) {
         var bn: str = names[i];
-        if (std::strn::starts_with(bn, dbus::SURF_DBUS_NAME_PREFIX)) {
+        if (std::strn::starts_with(bn, ipc::SURF_DBUS_NAME_PREFIX)) {
             var insts: vec[str] = c.call_list_instances(bn);
             if (ctl_has_str([bor]insts, instance_id)) { return bn; } else {};
         } else {};
@@ -50,7 +51,7 @@ pro ctl_find_owner(c[mut, bor]: dbus::DbusClient, instance_id: str): str = {
     i = 0;
     loop (i < n) {
         var bn: str = names[i];
-        if (bn == dbus::SURF_DBUS_IFACE) {
+        if (bn == ipc::SURF_DBUS_IFACE) {
             var insts: vec[str] = c.call_list_instances(bn);
             if (ctl_has_str([bor]insts, instance_id)) { return bn; } else {};
         } else {};
@@ -59,13 +60,13 @@ pro ctl_find_owner(c[mut, bor]: dbus::DbusClient, instance_id: str): str = {
     return "";
 };
 
-pro ctl_first_target(c[mut, bor]: dbus::DbusClient): vec[str] = {
+pro ctl_first_target(c[mut, bor]: ipc::DbusClient): vec[str] = {
     var names: vec[str] = c.list_surf_bus_names();
     var n: int = .len(names);
     var[mut] i: int = 0;
     loop (i < n) {
         var bn: str = names[i];
-        if (std::strn::starts_with(bn, dbus::SURF_DBUS_NAME_PREFIX)) {
+        if (std::strn::starts_with(bn, ipc::SURF_DBUS_NAME_PREFIX)) {
             var insts: vec[str] = c.call_list_instances(bn);
             if (.len(insts) > 0) { return { bn, insts[0] }; } else {};
         } else {};
@@ -74,7 +75,7 @@ pro ctl_first_target(c[mut, bor]: dbus::DbusClient): vec[str] = {
     i = 0;
     loop (i < n) {
         var bn: str = names[i];
-        if (bn == dbus::SURF_DBUS_IFACE) {
+        if (bn == ipc::SURF_DBUS_IFACE) {
             var insts: vec[str] = c.call_list_instances(bn);
             if (.len(insts) > 0) { return { bn, insts[0] }; } else {};
         } else {};
@@ -97,24 +98,77 @@ pro[exp] run_ctl(sub_args[bor]: vec[str]): int = {
 
     var nl: str = .byte_to_str(10);
 
+    if (cmd == "containers") {
+        var bs_path: str = ipc::broker_default_sock_path();
+        var rep: str = ipc::broker_send_req(bs_path, "list");
+        if (.len(rep) == 0) {
+            std::io::echo_str("none");
+            return 0;
+        } else {};
+        var[mut] out: str = rep;
+        if (out == "ok") {
+            out = "none";
+        } else if (std::strn::starts_with(out, "ok ")) {
+            out = std::strn::trim(std::strn::sub(out, 3, .len(out) - 3));
+            if (.len(out) == 0) { out = "none"; } else {};
+        } else {};
+        std::io::echo_str(out);
+        return 0;
+    } else {};
+
     if (cmd == "open") {
-        if (n < 2) {
+        var[mut] cname: str = "";
+        var[mut] url_idx: int = 1;
+        if (url_idx < n) {
+            var a1: str = sub_args[url_idx];
+            if (a1 == "--container" or a1 == "-p") {
+                if (url_idx + 1 >= n) {
+                    std::io::write_err("surf ctl open: missing container name" + nl);
+                    return 2;
+                } else {};
+                cname = sub_args[url_idx + 1];
+                url_idx = url_idx + 2;
+            } else if (std::strn::starts_with(a1, "--container=")) {
+                cname = std::strn::sub(a1, 12, .len(a1) - 12);
+                url_idx = url_idx + 1;
+            } else {};
+        } else {};
+        if (url_idx >= n) {
             std::io::write_err("surf ctl open: URL required" + nl);
             return 2;
         } else {};
-        var url: str = sub_args[1];
-        var[mut] c: dbus::DbusClient = dbus::dbus_open_simple();
-        if (c.fd_handle() >= 0) {
-            var target: vec[str] = ctl_first_target([mut, bor]c);
-            if (.len(target) >= 2) {
-                var ok: bol = c.call_go(target[0], target[1], url);
-                c.close();
-                if (ok) { return 0; } else {};
-            } else {
-                c.close();
-            };
+        var url: str = sub_args[url_idx];
+        var bs_path: str = ipc::broker_default_sock_path();
+        var[mut] req_line: str = "route default " + url;
+        if (.len(cname) > 0) { req_line = "open " + cname + " " + url; } else {};
+        var brep: str = ipc::broker_send_req(bs_path, req_line);
+        if (.len(brep) > 0) {
+            if (std::strn::starts_with(brep, "err")) {
+                std::io::write_err("surf ctl open: " + brep + nl);
+                return 1;
+            } else {};
+            return 0;
         } else {};
-        var pid: int = std::os::spawn("surf", { url });
+        if (.len(cname) == 0) {
+            var[mut] c: ipc::DbusClient = ipc::dbus_open_simple();
+            if (c.fd_handle() >= 0) {
+                var target: vec[str] = ctl_first_target([mut, bor]c);
+                if (.len(target) >= 2) {
+                    var ok: bol = c.call_go(target[0], target[1], url);
+                    c.close();
+                    if (ok) { return 0; } else {};
+                } else {
+                    c.close();
+                };
+            } else {};
+        } else {};
+        var[mut] sargs: vec[str] = {};
+        if (.len(cname) > 0) {
+            sargs.push("--container");
+            sargs.push(cname);
+        } else {};
+        sargs.push(url);
+        var pid: int = std::os::spawn("surf", sargs);
         if (pid < 0) {
             std::io::write_err("surf ctl open: failed to spawn surf" + nl);
             return 1;
@@ -122,7 +176,7 @@ pro[exp] run_ctl(sub_args[bor]: vec[str]): int = {
         return 0;
     } else {};
 
-    var[mut] c: dbus::DbusClient = dbus::dbus_open_simple();
+    var[mut] c: ipc::DbusClient = ipc::dbus_open_simple();
     if (c.fd_handle() < 0) {
         std::io::write_err("surf ctl: unable to connect to D-Bus session bus" + nl);
         return 1;

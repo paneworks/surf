@@ -18,11 +18,7 @@ pro ov_tail_text(font[mut, bor]: FontRenderer, text: str, max_w: int): str = {
 };
 
 pro ov_draw_progress(
-    rgba[mut, bor]: vec[u8],
-    cw: int,
-    ch: int,
-    pal[bor]: core::UiPalette,
-    progress: int,
+    rgba[mut, bor]: vec[u8], cw: int, ch: int, pal[bor]: core::UiPalette, progress: int,
 ): non = {
     var fill_w: int = .max(3, (cw * r_clamp_i(progress, 0, 100)) / 100);
     canvas_fill_rect(rgba, cw, ch, 0, 0, cw, 3, pal.line, 100);
@@ -32,17 +28,8 @@ pro ov_draw_progress(
 };
 
 pro ov_draw_status_pill(
-    rgba[mut, bor]: vec[u8],
-    cw: int,
-    ch: int,
-    font[mut, bor]: FontRenderer,
-    pal[bor]: core::UiPalette,
-    skin: int,
-    px: int,
-    py: int,
-    pw: int,
-    ph: int,
-    text: str,
+    rgba[mut, bor]: vec[u8], cw: int, ch: int, font[mut, bor]: FontRenderer,
+    pal[bor]: core::UiPalette, skin: int, px: int, py: int, pw: int, ph: int, text: str,
 ): non = {
     var pad_x: int = 12;
     var max_tw: int = .max(32, pw - (pad_x * 2));
@@ -67,12 +54,7 @@ pro ov_draw_status_pill(
 };
 
 pro ov_draw_omni_shell(
-    rgba[mut, bor]: vec[u8],
-    cw: int,
-    ch: int,
-    pal[bor]: core::UiPalette,
-    skin: int,
-    lay: OmniLayout,
+    rgba[mut, bor]: vec[u8], cw: int, ch: int, pal[bor]: core::UiPalette, skin: int, lay: OmniLayout,
 ): non = {
     var bx: int = lay.box_x;
     var by: int = lay.box_y;
@@ -112,16 +94,8 @@ pro ov_draw_omni_shell(
 };
 
 pro ov_draw_keycap(
-    rgba[mut, bor]: vec[u8],
-    cw: int,
-    ch: int,
-    font_sm[mut, bor]: FontRenderer,
-    pal[bor]: core::UiPalette,
-    skin: int,
-    x: int,
-    cy: int,
-    key_txt: str,
-    lbl_txt: str,
+    rgba[mut, bor]: vec[u8], cw: int, ch: int, font_sm[mut, bor]: FontRenderer,
+    pal[bor]: core::UiPalette, skin: int, x: int, cy: int, key_txt: str, lbl_txt: str,
 ): int = {
     var ktw: int = measure_text(font_sm, key_txt);
     var kw: int = ktw + 12;
@@ -143,16 +117,9 @@ pro ov_draw_keycap(
 };
 
 pro ov_draw_omni_header_input(
-    rgba[mut, bor]: vec[u8],
-    cw: int,
-    ch: int,
-    font[mut, bor]: FontRenderer,
-    font_bold[mut, bor]: FontRenderer,
-    font_sm[mut, bor]: FontRenderer,
-    pal[bor]: core::UiPalette,
-    skin: int,
-    lay: OmniLayout,
-    st[bor]: OverlayState,
+    rgba[mut, bor]: vec[u8], cw: int, ch: int,
+    font[mut, bor]: FontRenderer, font_bold[mut, bor]: FontRenderer, font_sm[mut, bor]: FontRenderer,
+    pal[bor]: core::UiPalette, skin: int, lay: OmniLayout, st[bor]: OverlayState,
 ): non = {
     var bx: int = lay.box_x;
     var by: int = lay.box_y;
@@ -160,6 +127,7 @@ pro ov_draw_omni_header_input(
 
     var[mut] mode_tag: str = "URL";
     if (st.omni_mode == 1) { mode_tag = "FIND"; }
+    else if (st.omni_mode == 2) { mode_tag = "CMD"; }
     else if (std::strn::starts_with(st.omni_badge, "HTTPS")) { mode_tag = "HTTPS"; } else {};
     var skin_tag: str = std::strn::to_upper(core::skin_name(skin));
 
@@ -175,15 +143,33 @@ pro ov_draw_omni_header_input(
     var bty: int = pill_y + .max(1, (pill_h - font_sm.line_h) / 2);
     var _be: int = draw_text(rgba, cw, ch, font_sm, pill_x + 8, bty, mtw + 2, mode_tag, pal.on_primary, 255);
 
+    var[mut] next_x: int = pill_x + pill_w + 8;
+    if (.len(st.container_badge) > 0) {
+        var cb_tw: int = measure_text(font_sm, st.container_badge);
+        var cb_w: int = cb_tw + 14;
+        var[mut] cb_bg: int = pal.tertiary;
+        if (st.container_color >= 0) { cb_bg = st.container_color; } else {};
+        var lum: int = (.bit_and(.shr(cb_bg, 16), 255) * 299)
+            + (.bit_and(.shr(cb_bg, 8), 255) * 587) + (.bit_and(cb_bg, 255) * 114);
+        var[mut] cb_fg: int = 0x11131a;
+        if (lum < 128000) { cb_fg = 0xffffff; } else {};
+        canvas_fill_rounded_rect(rgba, cw, ch, next_x, pill_y, cb_w, pill_h, badge_r, cb_bg, 255);
+        var _cbe: int = draw_text(rgba, cw, ch, font_sm, next_x + 7, bty, cb_tw + 2, st.container_badge, cb_fg, 255);
+        next_x = next_x + cb_w + 8;
+    } else {};
+
     var sk_tw: int = measure_text(font_sm, skin_tag);
     var sk_w: int = sk_tw + 14;
-    var sk_x: int = pill_x + pill_w + 8;
+    var sk_x: int = next_x;
     canvas_fill_rounded_rect(rgba, cw, ch, sk_x, pill_y, sk_w, pill_h, badge_r, pal.surface_high, 255);
     var _se: int = draw_text(rgba, cw, ch, font_sm, sk_x + 7, bty, sk_tw + 2, skin_tag, pal.mute, 235);
 
     var[mut] rinfo: str = "Type URL or search";
     if (st.omni_mode == 1) {
         rinfo = "Incremental find";
+    } else if (st.omni_mode == 2) {
+        rinfo = "Vim command";
+        if (.len(st.omni_items) > 0) { rinfo = std::fmt::int_to_str(.len(st.omni_items)) + " commands"; } else {};
     } else if (.len(st.omni_items) > 0) {
         rinfo = std::fmt::int_to_str(.len(st.omni_items)) + " matches";
     } else {};
@@ -214,7 +200,8 @@ pro ov_draw_omni_header_input(
     };
 
     var[mut] prompt_ch: str = ">";
-    if (st.omni_mode == 1) { prompt_ch = "/"; } else {};
+    if (st.omni_mode == 1) { prompt_ch = "/"; }
+    else if (st.omni_mode == 2) { prompt_ch = ":"; } else {};
     var p_y: int = iy + .max(2, (ih - font_bold.line_h) / 2);
     var _pe: int = draw_text(rgba, cw, ch, font_bold, ix + 14, p_y, 20, prompt_ch, pal.primary, 255);
 
@@ -223,7 +210,8 @@ pro ov_draw_omni_header_input(
     var txt_max: int = .max(24, iw - 48);
     if (.len(st.omni_text) == 0) {
         var[mut] ph: str = "Search or enter address...";
-        if (st.omni_mode == 1) { ph = "Find in page..."; } else {};
+        if (st.omni_mode == 1) { ph = "Find in page..."; }
+        else if (st.omni_mode == 2) { ph = "Command (:q, :o url, :c work)..."; } else {};
         var _phe: int = draw_text(rgba, cw, ch, font, txt_x, txt_y, txt_max, ph, pal.mute, 150);
         canvas_fill_rect(rgba, cw, ch, txt_x, iy + 10, 2, ih - 20, pal.primary, 255);
     } else {
@@ -243,15 +231,9 @@ pro ov_draw_omni_header_input(
 };
 
 pro ov_draw_omni_rows(
-    rgba[mut, bor]: vec[u8],
-    cw: int,
-    ch: int,
-    font_bold[mut, bor]: FontRenderer,
-    font_sm[mut, bor]: FontRenderer,
-    pal[bor]: core::UiPalette,
-    skin: int,
-    lay: OmniLayout,
-    st[bor]: OverlayState,
+    rgba[mut, bor]: vec[u8], cw: int, ch: int,
+    font_bold[mut, bor]: FontRenderer, font_sm[mut, bor]: FontRenderer,
+    pal[bor]: core::UiPalette, skin: int, lay: OmniLayout, st[bor]: OverlayState,
 ): non = {
     if (lay.row_count <= 0) { return; } else {};
     var bx: int = lay.box_x;
@@ -327,19 +309,17 @@ pro ov_draw_omni_rows(
 };
 
 pro ov_draw_omni_footer(
-    rgba[mut, bor]: vec[u8],
-    cw: int,
-    ch: int,
-    font_sm[mut, bor]: FontRenderer,
-    pal[bor]: core::UiPalette,
-    skin: int,
-    lay: OmniLayout,
-    mode: int,
+    rgba[mut, bor]: vec[u8], cw: int, ch: int, font_sm[mut, bor]: FontRenderer,
+    pal[bor]: core::UiPalette, skin: int, lay: OmniLayout, mode: int,
 ): non = {
     var cy: int = lay.box_y + lay.box_h - 17;
     var[mut] x: int = lay.box_x + 14;
     if (mode == 1) {
         x = ov_draw_keycap(rgba, cw, ch, font_sm, pal, skin, x, cy, "ENTER", "next");
+        x = ov_draw_keycap(rgba, cw, ch, font_sm, pal, skin, x, cy, "ESC", "close");
+    } else if (mode == 2) {
+        x = ov_draw_keycap(rgba, cw, ch, font_sm, pal, skin, x, cy, "UP/DN", "nav");
+        x = ov_draw_keycap(rgba, cw, ch, font_sm, pal, skin, x, cy, "ENTER", "run");
         x = ov_draw_keycap(rgba, cw, ch, font_sm, pal, skin, x, cy, "ESC", "close");
     } else {
         x = ov_draw_keycap(rgba, cw, ch, font_sm, pal, skin, x, cy, "UP/DN", "nav");
@@ -355,9 +335,7 @@ pro ov_draw_omni_footer(
 };
 
 pro[exp] (Compositor[mut, bor])update_overlay(
-    pal[bor]: core::UiPalette,
-    cfg[bor]: core::ThemeConfig,
-    st[bor]: OverlayState,
+    pal[bor]: core::UiPalette, cfg[bor]: core::ThemeConfig, st[bor]: OverlayState,
 ): non = {
     var cw: int = self.width;
     var ch: int = self.height;
@@ -369,7 +347,19 @@ pro[exp] (Compositor[mut, bor])update_overlay(
 
     var show_omni: bol = st.omni_open;
     var show_prog: bol = (not show_omni) and st.show_progress_bar and st.progress > 0 and st.progress < 100;
-    var show_status: bol = (not show_omni) and st.status_visible and .len(st.status_text) > 0;
+    var[mut] status_str: str = "";
+    if (not show_omni) {
+        if (st.status_visible and .len(st.status_text) > 0) { status_str = st.status_text; } else {};
+        var[mut] pfx: str = "";
+        if (.len(st.container_badge) > 0) { pfx = "[" + st.container_badge + "]"; } else {};
+        if (.len(st.vim_mode) > 0) {
+            if (.len(pfx) > 0) { pfx = pfx + " " + st.vim_mode; } else { pfx = st.vim_mode; };
+        } else {};
+        if (.len(pfx) > 0) {
+            if (.len(status_str) > 0) { status_str = pfx + " · " + status_str; } else { status_str = pfx; };
+        } else {};
+    } else {};
+    var show_status: bol = (not show_omni) and .len(status_str) > 0;
     if (not show_prog and not show_status and not show_omni) {
         self.overlay_visible = false;
         self.overlay_dim = false;
@@ -398,7 +388,7 @@ pro[exp] (Compositor[mut, bor])update_overlay(
         oh = .max(1, y1 - oy);
     } else if (show_status) {
         var max_tw: int = .max(80, .min(cw - 56, 560));
-        var tw: int = .min(max_tw, measure_text([mut, bor]self.font_sm, st.status_text));
+        var tw: int = .min(max_tw, measure_text([mut, bor]self.font_sm, status_str));
         var[bor] fsm: FontRenderer = self.font_sm;
         pill_ph = fsm.line_h + 12;
         pill_pw = tw + 24;
@@ -427,7 +417,7 @@ pro[exp] (Compositor[mut, bor])update_overlay(
     if (show_status) {
         ov_draw_status_pill(
             [mut, bor]self.overlay_rgba, ow, oh, [mut, bor]self.font_sm,
-            pal, skin, pill_px - ox, pill_py - oy, pill_pw, pill_ph, st.status_text,
+            pal, skin, pill_px - ox, pill_py - oy, pill_pw, pill_ph, status_str,
         );
     } else {};
     if (show_omni) {

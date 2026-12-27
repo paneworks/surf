@@ -1,0 +1,210 @@
+// Fail-closed SO_PEERCRED Unix domain socket host broker and container RPC helpers.
+
+con[exp] BROKER_MAX_REPLY_BYTES: int = 4096;
+con[exp] BROKER_TIMEOUT_MS: int = 1500;
+
+typ[exp] BrokerServer: rec = {
+    rpc: RpcServer,
+};
+
+fun[exp] empty_broker_server(): BrokerServer = {
+    return { rpc = empty_rpc_server() };
+};
+
+fun[exp] broker_verb_allowed(cmd: str): bol = {
+    return cmd == "route" or cmd == "open" or cmd == "list" or cmd == "ping";
+};
+
+pro[exp] broker_default_sock_path(): str = {
+    return std::path::join(surf_runtime_dir(), "broker.sock");
+};
+
+pro[exp] broker_client_sock_path(): str = {
+    var env_sock: str = std::os::env("SURF_BROKER_SOCK");
+    if (.len(env_sock) > 0) { return env_sock; } else {};
+    return broker_default_sock_path();
+};
+
+pro[exp] container_rpc_sock_path(container_name: str, pid: int): str = {
+    if (.len(container_name) == 0) { return default_rpc_sock_path(pid); } else {};
+    var fname: str = "c-" + container_name + "-" + std::fmt::int_to_str(pid) + ".sock";
+    return std::path::join(surf_runtime_dir(), fname);
+};
+
+fun broker_is_digits(s: str): bol = {
+    var bs: vec[u8] = .str_bytes(s);
+    var n: int = .len(bs);
+    if (n == 0) { return false; } else {};
+    var[mut] i: int = 0;
+    loop (i < n) {
+        var b: int = .widen(bs[i]);
+        if (b < 48 or b > 57) { return false; } else {};
+        i = i + 1;
+    };
+    return true;
+};
+
+fun broker_extract_container_name(fname: str): str = {
+    if (not std::strn::starts_with(fname, "c-") or not std::strn::ends_with(fname, ".sock")) {
+        return "";
+    } else {};
+    var flen: int = .len(fname);
+    if (flen <= 7) { return ""; } else {};
+    var body: str = std::strn::sub(fname, 2, flen - 7);
+    var bs: vec[u8] = .str_bytes(body);
+    var[mut] dash: int = 0 - 1;
+    var[mut] i: int = .len(bs) - 1;
+    loop (i >= 0) {
+        var b: int = .widen(bs[i]);
+        if (b == 45) { dash = i; break; } else {};
+        i = i - 1;
+    };
+    if (dash <= 0 or dash + 1 >= .len(bs)) { return ""; } else {};
+    var pid_part: str = std::strn::sub(body, dash + 1, .len(bs) - dash - 1);
+    if (not broker_is_digits(pid_part)) { return ""; } else {};
+    return std::strn::sub(body, 0, dash);
+};
+
+fun broker_has_str(items[bor]: vec[str], target: str): bol = {
+    var[mut] i: int = 0;
+    loop (i < .len(items)) {
+        if (items[i] == target) { return true; } else {};
+        i = i + 1;
+    };
+    return false;
+};
+
+// Scan runtime directory for a live container RPC socket matching c-<name>-<pid>.sock.
+pro[exp] find_container_rpc_sock(container_name: str): str = {
+    if (.len(container_name) == 0) { return ""; } else {};
+    var dir: str = surf_runtime_dir();
+    if (not .is_dir(dir)) { return ""; } else {};
+    var entries: vec[str] = std::strn::lines(std::fs::dir_list(dir));
+    var[mut] i: int = 0;
+    loop (i < .len(entries)) {
+        var name: str = std::strn::trim(entries[i]);
+        if (broker_extract_container_name(name) == container_name) {
+            var full: str = std::path::join(dir, name);
+            var probe: int = std::unix::connect(full, std::unix::SOCK_STREAM);
+            if (probe >= 0) {
+                var _cl: int = std::unix::close(probe);
+                return full;
+            } else {};
+        } else {};
+        i = i + 1;
+    };
+    return "";
+};
+
+// Return deduplicated names of all live container RPC sockets in the runtime directory.
+pro[exp] list_active_containers(): vec[str] = {
+    var[mut] out: vec[str] = {};
+    var dir: str = surf_runtime_dir();
+    if (not .is_dir(dir)) { return out; } else {};
+    var entries: vec[str] = std::strn::lines(std::fs::dir_list(dir));
+    var[mut] i: int = 0;
+    loop (i < .len(entries)) {
+        var fname: str = std::strn::trim(entries[i]);
+        var cname: str = broker_extract_container_name(fname);
+        if (.len(cname) > 0 and not broker_has_str([bor]out, cname)) {
+            var full: str = std::path::join(dir, fname);
+            var probe: int = std::unix::connect(full, std::unix::SOCK_STREAM);
+            if (probe >= 0) {
+                var _cl: int = std::unix::close(probe);
+                out.push(cname);
+            } else {};
+        } else {};
+        i = i + 1;
+    };
+    return out;
+};
+
+// Open a non-blocking SO_PEERCRED broker socket server at sock_path (or default broker path).
+pro[exp] broker_open(sock_path: str): BrokerServer = {
+    var[mut] path: str = sock_path;
+    if (.len(path) == 0) { path = broker_default_sock_path(); } else {};
+    return { rpc = rpc_open_at(path) };
+};
+
+pro[exp] broker_open_default(): BrokerServer = {
+    return broker_open(broker_default_sock_path());
+};
+
+fun[exp] (BrokerServer[bor])is_open(): bol = {
+    return self.rpc.listen_fd >= 0;
+};
+
+fun[exp] (BrokerServer[bor])sock_path_val(): str = {
+    return self.rpc.sock_path;
+};
+
+fun[exp] (BrokerServer[bor])collect_fds(): vec[int] = {
+    return self.rpc.collect_fds();
+};
+
+pro[exp] (BrokerServer[mut, bor])poll_requests(): vec[RpcRequest] = {
+    return self.rpc.poll_requests();
+};
+
+pro[exp] (BrokerServer[mut, bor])reply(client_fd: int, line: str): non = {
+    self.rpc.reply(client_fd, line);
+    return;
+};
+
+pro[exp] (BrokerServer[mut, bor])close(): non = {
+    self.rpc.close();
+    return;
+};
+
+// Send one newline-terminated request to a Unix socket and read a bounded single-line reply.
+pro[exp] broker_send_req(sock_path: str, line: str): str = {
+    if (.len(sock_path) == 0 or .len(line) == 0) { return ""; } else {};
+    var fd: int = std::unix::connect(sock_path, std::unix::SOCK_STREAM);
+    if (fd < 0) { return ""; } else {};
+    var _nb: int = std::unix::set_nonblock(fd, true);
+
+    var nl: str = .byte_to_str(10);
+    var[mut] payload: str = line;
+    if (not std::strn::ends_with(payload, nl)) { payload = payload + nl; } else {};
+    var bs: vec[u8] = .str_bytes(payload);
+    if (not dbus_write_all(fd, [bor]bs, 500)) {
+        var _cl0: int = std::unix::close(fd);
+        return "";
+    } else {};
+
+    var deadline: int = std::time::now_ms() + BROKER_TIMEOUT_MS;
+    var[mut] buf: vec[u8] = {};
+    var[mut] got_nl: bol = false;
+    loop (not got_nl and .len(buf) < BROKER_MAX_REPLY_BYTES) {
+        var rem: int = deadline - std::time::now_ms();
+        if (rem <= 0) { break; } else {};
+        var ready: vec[int] = std::unix::poll({ fd }, { std::unix::POLL_IN }, rem);
+        if (.len(ready) < 2) { break; } else {};
+        var rev: int = ready[1];
+        if (.bit_and(rev, std::unix::POLL_IN) != 0) {
+            var want: int = .min(1024, BROKER_MAX_REPLY_BYTES - .len(buf));
+            var chunk: vec[u8] = std::unix::read(fd, want);
+            if (.len(chunk) == 0) {
+                var ek: int = std::os::error_kind();
+                if (ek != std::os::ERR_WOULD_BLOCK and ek != std::os::ERR_INTERRUPTED) { break; } else {};
+            } else {
+                var[mut] ci: int = 0;
+                loop (ci < .len(chunk)) {
+                    var b: int = .widen(chunk[ci]);
+                    if (b == 10) { got_nl = true; break; } else {};
+                    buf.push(chunk[ci]);
+                    ci = ci + 1;
+                };
+            };
+        } else if (.bit_and(rev, std::unix::POLL_HUP) != 0 or .bit_and(rev, std::unix::POLL_ERR) != 0) {
+            break;
+        } else {};
+    };
+    var _cl: int = std::unix::close(fd);
+    if (.len(buf) == 0) { return ""; } else {};
+    return std::strn::trim(.str_from_bytes(buf));
+};
+
+pro[exp] rpc_send_line(sock_path: str, line: str): str = {
+    return broker_send_req(sock_path, line);
+};

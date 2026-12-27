@@ -67,6 +67,9 @@ typ[exp] OverlayState: rec = {
     omni_selected_all: bol,
     omni_selected: int,
     omni_items: vec[core::SourceItem],
+    container_badge: str,
+    container_color: int,
+    vim_mode: str,
 };
 
 typ[exp] OmniLayout: rec = {
@@ -296,6 +299,9 @@ fun[exp] empty_overlay_state(): OverlayState = {
         omni_selected_all = false,
         omni_selected = 0 - 1,
         omni_items = {},
+        container_badge = "",
+        container_color = 0 - 1,
+        vim_mode = "",
     };
 };
 

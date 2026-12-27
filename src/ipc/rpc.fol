@@ -53,17 +53,18 @@ pro read_self_uid(): int = {
     return 0 - 1;
 };
 
-pro[exp] default_rpc_sock_path(pid: int): str = {
+pro[exp] surf_runtime_dir(): str = {
     var xdg: str = std::os::env("XDG_RUNTIME_DIR");
-    var[mut] dir: str = "";
     if (.len(xdg) > 0) {
-        dir = std::path::join(xdg, "surf");
-    } else {
-        var[mut] uid: int = read_self_uid();
-        if (uid < 0) { uid = 0; } else {};
-        dir = "/tmp/surf-" + std::fmt::int_to_str(uid);
-    };
-    return std::path::join(dir, std::fmt::int_to_str(pid) + ".sock");
+        return std::path::join(xdg, "surf");
+    } else {};
+    var[mut] uid: int = read_self_uid();
+    if (uid < 0) { uid = 0; } else {};
+    return "/tmp/surf-" + std::fmt::int_to_str(uid);
+};
+
+pro[exp] default_rpc_sock_path(pid: int): str = {
+    return std::path::join(surf_runtime_dir(), std::fmt::int_to_str(pid) + ".sock");
 };
 
 pro ensure_private_dir(dir: str): bol = {
@@ -101,12 +102,11 @@ pro sweep_stale_sockets(dir: str, skip_path: str): non = {
     return;
 };
 
-// Open a non-blocking SO_PEERCRED-verified Unix socket at $XDG_RUNTIME_DIR/surf/<pid>.sock.
-pro[exp] rpc_open(pid: int): RpcServer = {
-    if (pid <= 0) { return empty_rpc_server(); } else {};
+// Open a non-blocking SO_PEERCRED-verified Unix socket at an explicit path.
+pro[exp] rpc_open_at(sock_path: str): RpcServer = {
+    if (.len(sock_path) == 0) { return empty_rpc_server(); } else {};
     var self_uid: int = read_self_uid();
     if (self_uid < 0) { return empty_rpc_server(); } else {};
-    var sock_path: str = default_rpc_sock_path(pid);
     if (.len(.str_bytes(sock_path)) >= RPC_MAX_SOCKET_PATH) {
         return empty_rpc_server();
     } else {};
@@ -136,6 +136,12 @@ pro[exp] rpc_open(pid: int): RpcServer = {
         self_uid = self_uid,
         clients = {},
     };
+};
+
+// Open a non-blocking SO_PEERCRED-verified Unix socket at $XDG_RUNTIME_DIR/surf/<pid>.sock.
+pro[exp] rpc_open(pid: int): RpcServer = {
+    if (pid <= 0) { return empty_rpc_server(); } else {};
+    return rpc_open_at(default_rpc_sock_path(pid));
 };
 
 fun[exp] (RpcServer[bor])collect_fds(): vec[int] = {
