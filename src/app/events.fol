@@ -427,6 +427,34 @@ pro[exp] handle_rpc_events(
                 bridge::view_eval_js(b, app.clients[idx].cid, req.arg, false);
                 app.rpc.reply(req.client_fd, "ok");
             } else { app.rpc.reply(req.client_fd, "err invalid instance or script"); };
+        } else if (req.cmd == "omnibar") {
+            var idx: int = resolve_rpc_client_idx([bor]app, "active");
+            if (req.id == "close") {
+                handle_omnibar_cancel(app);
+                app.rpc.reply(req.client_fd, "ok");
+            } else if (idx >= 0 and req.id == "find") {
+                open_omnibar(b, app, idx, 1);
+                app.rpc.reply(req.client_fd, "ok");
+            } else if (idx >= 0) {
+                open_omnibar(b, app, idx, 0);
+                if (.len(req.arg) > 0) {
+                    app.omni_text = req.arg;
+                    app.omni_selected_all = false;
+                    refresh_omnibar_results(b, app, app.clients[idx].cid, 0, req.arg);
+                } else {};
+                app.rpc.reply(req.client_fd, "ok");
+            } else { app.rpc.reply(req.client_fd, "err no active instance"); };
+        } else if (req.cmd == "skin") {
+            var idx: int = resolve_rpc_client_idx([bor]app, "active");
+            if (req.id == "next") {
+                cycle_ui_theme(app, idx);
+            } else {
+                var[mut] tc: core::ThemeConfig = app.theme_cfg;
+                tc.skin = core::parse_skin_name(req.id, tc.skin);
+                app.theme_cfg = tc;
+                apply_ui_theme(app);
+            };
+            app.rpc.reply(req.client_fd, "ok " + core::skin_name(app.theme_cfg.skin));
         } else {
             app.rpc.reply(req.client_fd, "err unknown command: " + req.cmd);
         };

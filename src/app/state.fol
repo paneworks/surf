@@ -62,6 +62,7 @@ typ[exp] App: rec = {
     omni_cid: int,
     omni_mode: int,
     omni_text: str,
+    omni_selected_all: bol,
     omni_badge: str,
     omni_hint: str,
     omni_selected: int,

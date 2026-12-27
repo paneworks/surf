@@ -263,6 +263,7 @@ pro[exp] run_browser(cli_res: cli::CliResult): int = {
         omni_cid = 0,
         omni_mode = 0,
         omni_text = "",
+        omni_selected_all = false,
         omni_badge = "",
         omni_hint = "",
         omni_selected = 0 - 1,

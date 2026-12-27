@@ -178,8 +178,9 @@ pro[exp] open_omnibar(b[bor]: bridge::Bridge, app[mut, bor]: App, idx: int, mode
 
     if (mode == 1) {
         app.omni_text = c.needle;
+        app.omni_selected_all = .len(c.needle) > 0;
         app.omni_badge = "FIND · " + sk_name;
-        app.omni_hint = "↵ next · esc close";
+        app.omni_hint = "";
         app.omni_items = {};
         app.dirty_overlay = true;
         app.dirty_present = true;
@@ -191,8 +192,9 @@ pro[exp] open_omnibar(b[bor]: bridge::Bridge, app[mut, bor]: App, idx: int, mode
     var[mut] proto: str = "URL";
     if (c.is_https) { proto = "HTTPS"; } else {};
     app.omni_text = initial;
+    app.omni_selected_all = .len(initial) > 0;
     app.omni_badge = proto + " · " + sk_name;
-    app.omni_hint = "↑↓ nav · ↵ open · ?bang · esc";
+    app.omni_hint = "";
     refresh_omnibar_results(b, app, c.cid, 0, "");
     return;
 };
@@ -201,6 +203,7 @@ pro[exp] open_omnibar(b[bor]: bridge::Bridge, app[mut, bor]: App, idx: int, mode
 pro[exp] handle_omnibar_cancel(app[mut, bor]: App): non = {
     app.omni_open = false;
     app.omni_cid = 0;
+    app.omni_selected_all = false;
     app.omni_selected = 0 - 1;
     app.omni_items = {};
     app.dirty_overlay = true;
@@ -336,25 +339,37 @@ pro[exp] handle_omnibar_key(
     } else {};
 
     if (kv == core::GDK_KEY_BackSpace) {
-        app.omni_text = utf8_pop_char(app.omni_text);
+        if (app.omni_selected_all) { app.omni_text = ""; app.omni_selected_all = false; }
+        else { app.omni_text = utf8_pop_char(app.omni_text); };
         refresh_omnibar_results(b, app, app.omni_cid, app.omni_mode, app.omni_text);
         return;
     } else {};
+    if (has_ctrl and kv == core::GDK_KEY_a) {
+        app.omni_selected_all = .len(app.omni_text) > 0;
+        app.dirty_overlay = true; app.dirty_present = true;
+        return;
+    } else {};
     if (has_ctrl and kv == core::GDK_KEY_u) {
-        app.omni_text = "";
+        app.omni_text = ""; app.omni_selected_all = false;
         refresh_omnibar_results(b, app, app.omni_cid, app.omni_mode, app.omni_text);
         return;
     } else {};
     if (has_ctrl and kv == core::GDK_KEY_v) {
         var pasted: str = strip_ctrl_bytes(wl.request_clipboard(false));
         if (.len(pasted) > 0) {
-            app.omni_text = app.omni_text + pasted;
+            if (app.omni_selected_all) { app.omni_text = pasted; app.omni_selected_all = false; }
+            else { app.omni_text = app.omni_text + pasted; };
             refresh_omnibar_results(b, app, app.omni_cid, app.omni_mode, app.omni_text);
         } else {};
         return;
     } else {};
+    if (kv == core::GDK_KEY_Left or kv == core::GDK_KEY_Right or kv == core::GDK_KEY_Home or kv == core::GDK_KEY_End) {
+        if (app.omni_selected_all) { app.omni_selected_all = false; app.dirty_overlay = true; app.dirty_present = true; } else {};
+        return;
+    } else {};
     if (not has_ctrl and not has_alt and is_printable_text(text)) {
-        app.omni_text = app.omni_text + text;
+        if (app.omni_selected_all) { app.omni_text = text; app.omni_selected_all = false; }
+        else { app.omni_text = app.omni_text + text; };
         refresh_omnibar_results(b, app, app.omni_cid, app.omni_mode, app.omni_text);
         return;
     } else {};
@@ -418,6 +433,7 @@ pro[exp] sync_overlay_and_present(
             omni_badge = app.omni_badge,
             omni_hint = app.omni_hint,
             omni_text = app.omni_text,
+            omni_selected_all = app.omni_selected_all,
             omni_selected = app.omni_selected,
             omni_items = app.omni_items,
         };
