@@ -67,6 +67,10 @@
             ./native/wpe_view.c
             ./native/wpe_view_ops.c
             ./native/wpe_settings.c
+            ./native/sandbox.h
+            ./native/sandbox_loader.c
+            ./native/sandbox_landlock.c
+            ./native/sandbox_seccomp.c
             ./src
             ./test
             (lib.fileset.maybeMissing ./init.lua)
@@ -85,6 +89,7 @@
           freetype
           fontconfig
           libepoxy
+          libseccomp
           glib
           glib-networking
           wayland
@@ -146,6 +151,15 @@
               native/engine_loader_ops.c \
               -o native/libengine.so \
               -Wl,--as-needed -ldl
+            cc -shared -fPIC -O2 -Wall -Wextra \
+              -Wl,-soname,libsandbox.so \
+              $(pkg-config --cflags libseccomp) \
+              native/sandbox_loader.c \
+              native/sandbox_landlock.c \
+              native/sandbox_seccomp.c \
+              -o native/libsandbox.so \
+              $(pkg-config --libs libseccomp) \
+              -Wl,--as-needed -ldl
             cp -r ${luna} "$TMPDIR/luna"
             chmod -R u+w "$TMPDIR/luna"
             awk -v luna_t="$TMPDIR/luna" '
@@ -173,16 +187,18 @@
             install -Dm755 .fol/install/bin/surf "$out/bin/.surf-unwrapped"
             install -Dm755 native/libengine.so "$out/lib/surf/libengine.so"
             install -Dm755 native/libengine_wpe.so "$out/lib/surf/libengine_wpe.so"
+            install -Dm755 native/libsandbox.so "$out/lib/surf/libsandbox.so"
             if [ -f init.lua ]; then
               install -Dm644 init.lua "$out/share/surf/init.lua"
             fi
             makeWrapper "$out/bin/.surf-unwrapped" "$out/bin/surf" \
               --argv0 surf \
-              --prefix PATH : "${lib.makeBinPath [ pkgs.sqlite pkgs.fontconfig ]}" \
+              --prefix PATH : "${lib.makeBinPath [ pkgs.sqlite pkgs.fontconfig pkgs.bubblewrap pkgs.passt ]}" \
               --prefix GIO_EXTRA_MODULES : "${gioModulesPath}" \
               --prefix GST_PLUGIN_SYSTEM_PATH_1_0 : "${gstPluginPath}" \
               --prefix LD_LIBRARY_PATH : "$out/lib/surf:${lib.makeLibraryPath runtimeLibs}:/run/opengl-driver/lib" \
-              --set-default SURF_ENGINE_DIR "$out/lib/surf"
+              --set-default SURF_ENGINE_DIR "$out/lib/surf" \
+              --set-default SURF_SANDBOX_DIR "$out/lib/surf"
             runHook postInstall
           '';
 
@@ -190,6 +206,7 @@
             patchelf --set-interpreter "$(cat "$NIX_CC/nix-support/dynamic-linker")" "$out/bin/.surf-unwrapped"
             patchelf --set-rpath "$out/lib/surf:/run/opengl-driver/lib:${lib.makeLibraryPath (runtimeLibs ++ [ pkgs.glibc pkgs.stdenv.cc.cc.lib ])}" "$out/bin/.surf-unwrapped"
             patchelf --set-rpath "$out/lib/surf:${lib.makeLibraryPath [ pkgs.glibc ]}" "$out/lib/surf/libengine.so"
+            patchelf --set-rpath "$out/lib/surf:${lib.makeLibraryPath [ pkgs.libseccomp pkgs.glibc ]}" "$out/lib/surf/libsandbox.so"
             wpe_rpath="$(patchelf --print-rpath "$out/lib/surf/libengine_wpe.so")"
             patchelf --set-rpath "/run/opengl-driver/lib:$wpe_rpath:${lib.makeLibraryPath (runtimeLibs ++ [ pkgs.glibc pkgs.stdenv.cc.cc.lib ])}" "$out/lib/surf/libengine_wpe.so"
             remove-references-to -t "${folPkg}" "$out/bin/.surf-unwrapped"
@@ -273,6 +290,8 @@
             pkgs.pkg-config
             pkgs.sqlite
             pkgs.fontconfig
+            pkgs.bubblewrap
+            pkgs.passt
 
             nixGLAlias
             nixVulkanAlias

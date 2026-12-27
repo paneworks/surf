@@ -46,6 +46,13 @@ local ENGINE_LOAD_HDRS = {
   "native/engine_loader.h",
 }
 local ENGINE_SO      = "native/libengine.so"
+local SANDBOX_SRCS   = {
+  "native/sandbox_loader.c",
+  "native/sandbox_landlock.c",
+  "native/sandbox_seccomp.c",
+}
+local SANDBOX_HDRS   = { "native/sandbox.h" }
+local SANDBOX_SO     = "native/libsandbox.so"
 
 local function run_fol(args, opts)
   local cmd = { FOL_BIN }
@@ -211,11 +218,12 @@ end
 
 make.recipe{
   name = "bridge",
-  desc = "compile native/libengine_wpe.so and native/libengine.so",
+  desc = "compile native engine and sandbox libraries",
   run = function()
     local need_wpe = not file_is_fresh(ENGINE_WPE_SO, concat_lists(ENGINE_WPE_SRCS, ENGINE_WPE_HDRS))
     local need_load = not file_is_fresh(ENGINE_SO, concat_lists(ENGINE_LOAD_SRCS, ENGINE_LOAD_HDRS))
-    if not need_wpe and not need_load then return end
+    local need_sb = not file_is_fresh(SANDBOX_SO, concat_lists(SANDBOX_SRCS, SANDBOX_HDRS))
+    if not need_wpe and not need_load and not need_sb then return end
 
     need("cc", "C compiler (cc) is required to build the engine libraries")
 
@@ -252,6 +260,28 @@ make.recipe{
       cmd[#cmd + 1] = "-ldl"
       assert(oslo.run(cmd).ok, "failed to compile " .. ENGINE_SO)
     end
+
+    if need_sb then
+      need("pkg-config", "pkg-config is required to query libseccomp flags")
+      local sc_cf = oslo.run{ "pkg-config", "--cflags", "libseccomp", capture = true }
+      assert(sc_cf.ok, "pkg-config --cflags failed for libseccomp")
+      local sc_lb = oslo.run{ "pkg-config", "--libs", "libseccomp", capture = true }
+      assert(sc_lb.ok, "pkg-config --libs failed for libseccomp")
+
+      local cmd = {
+        "cc", "-shared", "-fPIC", "-O2",
+        "-Wall", "-Wextra",
+        "-Wl,-soname,libsandbox.so",
+      }
+      for _, flag in ipairs(split_words(sc_cf.out)) do cmd[#cmd + 1] = flag end
+      for _, src in ipairs(SANDBOX_SRCS) do cmd[#cmd + 1] = src end
+      cmd[#cmd + 1] = "-o"
+      cmd[#cmd + 1] = SANDBOX_SO
+      for _, flag in ipairs(split_words(sc_lb.out)) do cmd[#cmd + 1] = flag end
+      cmd[#cmd + 1] = "-Wl,--as-needed"
+      cmd[#cmd + 1] = "-ldl"
+      assert(oslo.run(cmd).ok, "failed to compile " .. SANDBOX_SO)
+    end
   end,
 }
 
@@ -268,7 +298,7 @@ local function runtime_rpath()
   for _, d in ipairs(dirs) do seen[d] = true end
   local pkgs = {
     "wpe-webkit-2.0", "wpe-platform-2.0", "gbm", "libdrm", "epoxy",
-    "egl", "glesv2", "xkbcommon", "freetype2", "glib-2.0", "wayland-client",
+    "egl", "glesv2", "xkbcommon", "freetype2", "glib-2.0", "wayland-client", "libseccomp",
   }
   for _, pkg in ipairs(pkgs) do
     local res = oslo.run{ "pkg-config", "--variable=libdir", pkg, capture = true }
@@ -388,7 +418,7 @@ make.recipe{
   desc = "remove every build output",
   run = function()
     oslo.run{ FOL_BIN, "tool", "clean" }
-    sh.rm("-rf", ".fol", NAME, ENGINE_SO, ENGINE_WPE_SO)
+    sh.rm("-rf", ".fol", NAME, ENGINE_SO, ENGINE_WPE_SO, SANDBOX_SO)
   end,
 }
 
@@ -405,9 +435,11 @@ make.recipe{
     sh.install("-d", PREFIX .. "/lib/surf")
     sh.install("-m", "0755", ENGINE_SO, PREFIX .. "/lib/surf/libengine.so")
     sh.install("-m", "0755", ENGINE_WPE_SO, PREFIX .. "/lib/surf/libengine_wpe.so")
+    sh.install("-m", "0755", SANDBOX_SO, PREFIX .. "/lib/surf/libsandbox.so")
     print("installed -> " .. PREFIX .. "/bin/" .. NAME)
     print("installed -> " .. PREFIX .. "/lib/surf/libengine.so")
     print("installed -> " .. PREFIX .. "/lib/surf/libengine_wpe.so")
+    print("installed -> " .. PREFIX .. "/lib/surf/libsandbox.so")
   end,
 }
 
@@ -418,6 +450,7 @@ make.recipe{
     sh.rm("-f", PREFIX .. "/bin/" .. NAME)
     sh.rm("-f", PREFIX .. "/lib/surf/libengine.so")
     sh.rm("-f", PREFIX .. "/lib/surf/libengine_wpe.so")
+    sh.rm("-f", PREFIX .. "/lib/surf/libsandbox.so")
   end,
 }
 

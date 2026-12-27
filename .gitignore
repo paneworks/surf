@@ -19,4 +19,6 @@ PLAN*.md
 plans/
 native/libengine.so
 native/libengine_*.so
+native/libsandbox.so
+native/libsandbox_*.so
 native/*.o
