@@ -34,6 +34,8 @@ pro[] attach(app: Artifact): non = {
                     "engine_view_go_forward",
                     "engine_view_set_zoom",
                     "engine_view_get_zoom",
+                    "engine_view_set_background_color",
+                    "engine_view_clear_scripts",
                     "engine_view_clear_styles",
                     "engine_view_find_next",
                     "engine_view_find_prev",
@@ -95,6 +97,10 @@ pro[] attach(app: Artifact): non = {
             },
             engine_view_get_uri = { string_result = true },
             engine_view_eval_js = {
+                handle_borrows = { "rt" },
+                string = { "script" },
+            },
+            engine_view_add_user_script = {
                 handle_borrows = { "rt" },
                 string = { "script" },
             },

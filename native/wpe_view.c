@@ -78,6 +78,7 @@ setup_view_slot(EngineRuntime *rt, WebKitWebView *view,
                          G_CALLBACK(on_download_started), slot);
     }
     connect_view_signals(slot);
+    wpe_content_attach(slot);
     return slot;
 }
 
@@ -86,6 +87,8 @@ free_view_slot(ViewSlot *slot)
 {
     if (!slot)
         return;
+
+    wpe_content_detach(slot);
 
     if (slot->owns_session_sig && slot->session)
         g_signal_handlers_disconnect_by_data(slot->session, slot);

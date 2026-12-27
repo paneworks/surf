@@ -58,6 +58,13 @@ typedef struct EngineVtable {
     double      (*engine_view_get_zoom)(EngineRuntime *rt, uint64_t vid);
     void        (*engine_view_eval_js)(EngineRuntime *rt, uint64_t vid,
                                        const char *script, uint32_t isolated_world);
+    void        (*engine_view_set_background_color)(EngineRuntime *rt, uint64_t vid,
+                                                    uint32_t rgba);
+    void        (*engine_view_clear_scripts)(EngineRuntime *rt, uint64_t vid);
+    void        (*engine_view_add_user_script)(EngineRuntime *rt, uint64_t vid,
+                                               const char *script, uint32_t at_start,
+                                               uint32_t all_frames,
+                                               uint32_t isolated_world);
     void        (*engine_view_clear_styles)(EngineRuntime *rt, uint64_t vid);
     void        (*engine_view_add_style)(EngineRuntime *rt, uint64_t vid, const char *css);
     void        (*engine_view_find_search)(EngineRuntime *rt, uint64_t vid,

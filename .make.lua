@@ -29,6 +29,7 @@ local ENGINE_WPE_SRCS = {
   "native/wpe_view.c",
   "native/wpe_view_ops.c",
   "native/wpe_settings.c",
+  "native/wpe_content.c",
 }
 local ENGINE_WPE_HDRS = {
   "native/engine.h",
@@ -229,10 +230,10 @@ make.recipe{
 
     if need_wpe then
       need("pkg-config", "pkg-config is required to query WPEWebKit/GBM/DRM/Epoxy flags")
-      local cflags = oslo.run{ "pkg-config", "--cflags", "wpe-webkit-2.0", "wpe-platform-2.0", "gbm", "libdrm", "epoxy", capture = true }
-      assert(cflags.ok, "pkg-config --cflags failed for wpe-webkit-2.0 wpe-platform-2.0 gbm libdrm epoxy")
-      local libs = oslo.run{ "pkg-config", "--libs", "wpe-webkit-2.0", "wpe-platform-2.0", "gbm", "libdrm", "epoxy", capture = true }
-      assert(libs.ok, "pkg-config --libs failed for wpe-webkit-2.0 wpe-platform-2.0 gbm libdrm epoxy")
+      local cflags = oslo.run{ "pkg-config", "--cflags", "wpe-webkit-2.0", "wpe-platform-2.0", "libsoup-3.0", "gbm", "libdrm", "epoxy", capture = true }
+      assert(cflags.ok, "pkg-config --cflags failed for wpe-webkit-2.0 wpe-platform-2.0 libsoup-3.0 gbm libdrm epoxy")
+      local libs = oslo.run{ "pkg-config", "--libs", "wpe-webkit-2.0", "wpe-platform-2.0", "libsoup-3.0", "gbm", "libdrm", "epoxy", capture = true }
+      assert(libs.ok, "pkg-config --libs failed for wpe-webkit-2.0 wpe-platform-2.0 libsoup-3.0 gbm libdrm epoxy")
 
       local cmd = {
         "cc", "-shared", "-fPIC", "-O2",
@@ -297,7 +298,7 @@ local function runtime_rpath()
   local seen = {}
   for _, d in ipairs(dirs) do seen[d] = true end
   local pkgs = {
-    "wpe-webkit-2.0", "wpe-platform-2.0", "gbm", "libdrm", "epoxy",
+    "wpe-webkit-2.0", "wpe-platform-2.0", "libsoup-3.0", "gbm", "libdrm", "epoxy",
     "egl", "glesv2", "xkbcommon", "freetype2", "glib-2.0", "wayland-client", "libseccomp",
   }
   for _, pkg in ipairs(pkgs) do

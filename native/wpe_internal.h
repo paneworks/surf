@@ -12,6 +12,7 @@
 
 #include <gio/gio.h>
 #include <glib.h>
+#include <libsoup/soup.h>
 #include <wpe/webkit.h>
 #include <wpe/wpe-platform.h>
 
@@ -49,6 +50,12 @@ typedef struct ViewSlot {
     double                last_y;
     uint32_t              pointer_inside;
     uint32_t              owns_session_sig;
+    SoupSession          *fetch_session;
+    GCancellable         *fetch_cancel;
+    WebKitColor           bg_color;
+    uint32_t              has_bg_color;
+    uint32_t              hide_background;
+    uint32_t              has_content_handler;
 } ViewSlot;
 
 typedef struct PendingPolicy {
@@ -106,6 +113,8 @@ WPE_INTERNAL ViewSlot *setup_view_slot(EngineRuntime *rt, WebKitWebView *view,
                                        int32_t width, int32_t height, double scale,
                                        uint32_t connect_downloads);
 WPE_INTERNAL void      free_view_slot(ViewSlot *slot);
+WPE_INTERNAL void      wpe_content_attach(ViewSlot *slot);
+WPE_INTERNAL void      wpe_content_detach(ViewSlot *slot);
 
 /* Vtable implementation entry points */
 WPE_INTERNAL EngineRuntime *impl_engine_rt_new(void);
@@ -177,6 +186,16 @@ WPE_INTERNAL double      impl_engine_view_get_zoom(EngineRuntime *rt, uint64_t v
 WPE_INTERNAL void        impl_engine_view_eval_js(EngineRuntime *rt, uint64_t vid,
                                                   const char *script,
                                                   uint32_t isolated_world);
+WPE_INTERNAL void        impl_engine_view_set_background_color(EngineRuntime *rt,
+                                                               uint64_t vid,
+                                                               uint32_t rgba);
+WPE_INTERNAL void        impl_engine_view_clear_scripts(EngineRuntime *rt, uint64_t vid);
+WPE_INTERNAL void        impl_engine_view_add_user_script(EngineRuntime *rt,
+                                                          uint64_t vid,
+                                                          const char *script,
+                                                          uint32_t at_start,
+                                                          uint32_t all_frames,
+                                                          uint32_t isolated_world);
 WPE_INTERNAL void        impl_engine_view_clear_styles(EngineRuntime *rt, uint64_t vid);
 WPE_INTERNAL void        impl_engine_view_add_style(EngineRuntime *rt, uint64_t vid,
                                                     const char *css);

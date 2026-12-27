@@ -83,6 +83,34 @@ engine_view_eval_js(EngineRuntime *rt, uint64_t vid,
 }
 
 void
+engine_view_set_background_color(EngineRuntime *rt, uint64_t vid, uint32_t rgba)
+{
+    const EngineVtable *vt = engine_active_vtable();
+    if (vt && vt->engine_view_set_background_color)
+        vt->engine_view_set_background_color(rt, vid, rgba);
+}
+
+void
+engine_view_clear_scripts(EngineRuntime *rt, uint64_t vid)
+{
+    const EngineVtable *vt = engine_active_vtable();
+    if (vt && vt->engine_view_clear_scripts)
+        vt->engine_view_clear_scripts(rt, vid);
+}
+
+void
+engine_view_add_user_script(EngineRuntime *rt, uint64_t vid,
+                            const char *script, uint32_t at_start,
+                            uint32_t all_frames, uint32_t isolated_world)
+{
+    const EngineVtable *vt = engine_active_vtable();
+    if (vt && vt->engine_view_add_user_script) {
+        vt->engine_view_add_user_script(rt, vid, script, at_start,
+                                        all_frames, isolated_world);
+    }
+}
+
+void
 engine_view_clear_styles(EngineRuntime *rt, uint64_t vid)
 {
     const EngineVtable *vt = engine_active_vtable();

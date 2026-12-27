@@ -69,6 +69,41 @@ pro[exp] view_eval_js(b[bor]: Bridge, vid: int, script: str, isolated_world: bol
     return;
 };
 
+pro[exp] view_set_background_color(b[bor]: Bridge, vid: int, rgb: int, alpha_u8: int): non = {
+    when (b.rt) {
+        on (r) {
+            var c: int = .bit_and(rgb, 0xffffff);
+            var a: int = .max(0, .min(255, alpha_u8));
+            var rgba: int = c * 256 + a;
+            engine::engine_view_set_background_color([bor]r, to_u64(vid), to_u32(rgba));
+        }
+        * {}
+    };
+    return;
+};
+
+pro[exp] view_clear_scripts(b[bor]: Bridge, vid: int): non = {
+    when (b.rt) { on (r) { engine::engine_view_clear_scripts([bor]r, to_u64(vid)); } * {} };
+    return;
+};
+
+pro[exp] view_add_user_script(
+    b[bor]: Bridge, vid: int, script: str,
+    at_start: bol, all_frames: bol, isolated_world: bol,
+): non = {
+    when (b.rt) {
+        on (r) {
+            var s: str = script;
+            engine::engine_view_add_user_script(
+                [bor]r, to_u64(vid), [bor]s,
+                bol_u32(at_start), bol_u32(all_frames), bol_u32(isolated_world),
+            );
+        }
+        * {}
+    };
+    return;
+};
+
 pro[exp] view_clear_styles(b[bor]: Bridge, vid: int): non = {
     when (b.rt) { on (r) { engine::engine_view_clear_styles([bor]r, to_u64(vid)); } * {} };
     return;

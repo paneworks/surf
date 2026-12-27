@@ -97,6 +97,55 @@ impl_engine_view_eval_js(EngineRuntime *rt, uint64_t vid,
 }
 
 void
+impl_engine_view_set_background_color(EngineRuntime *rt, uint64_t vid, uint32_t rgba)
+{
+    ViewSlot *slot = rt_find_view(rt, vid);
+    if (!slot || !slot->view)
+        return;
+    slot->bg_color.red = (double)((rgba >> 24) & 0xFFu) / 255.0;
+    slot->bg_color.green = (double)((rgba >> 16) & 0xFFu) / 255.0;
+    slot->bg_color.blue = (double)((rgba >> 8) & 0xFFu) / 255.0;
+    slot->bg_color.alpha = (double)(rgba & 0xFFu) / 255.0;
+    slot->has_bg_color = 1u;
+    if (!slot->hide_background)
+        webkit_web_view_set_background_color(slot->view, &slot->bg_color);
+}
+
+void
+impl_engine_view_clear_scripts(EngineRuntime *rt, uint64_t vid)
+{
+    ViewSlot *slot = rt_find_view(rt, vid);
+    if (slot && slot->view) {
+        webkit_user_content_manager_remove_all_scripts(
+            webkit_web_view_get_user_content_manager(slot->view));
+    }
+}
+
+void
+impl_engine_view_add_user_script(EngineRuntime *rt, uint64_t vid,
+                                 const char *script, uint32_t at_start,
+                                 uint32_t all_frames, uint32_t isolated_world)
+{
+    ViewSlot *slot = rt_find_view(rt, vid);
+    WebKitUserContentInjectedFrames frames;
+    WebKitUserScriptInjectionTime itime;
+    WebKitUserScript *us;
+    if (!slot || !slot->view || !script || !script[0])
+        return;
+    frames = all_frames ? WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES
+                        : WEBKIT_USER_CONTENT_INJECT_TOP_FRAME;
+    itime = at_start ? WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START
+                     : WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_END;
+    us = isolated_world
+         ? webkit_user_script_new_for_world(script, frames, itime,
+                                            "surf-internal", NULL, NULL)
+         : webkit_user_script_new(script, frames, itime, NULL, NULL);
+    webkit_user_content_manager_add_script(
+        webkit_web_view_get_user_content_manager(slot->view), us);
+    webkit_user_script_unref(us);
+}
+
+void
 impl_engine_view_clear_styles(EngineRuntime *rt, uint64_t vid)
 {
     ViewSlot *slot = rt_find_view(rt, vid);

@@ -67,6 +67,7 @@
             ./native/wpe_view.c
             ./native/wpe_view_ops.c
             ./native/wpe_settings.c
+            ./native/wpe_content.c
             ./native/sandbox.h
             ./native/sandbox_loader.c
             ./native/sandbox_landlock.c
@@ -92,6 +93,7 @@
           libseccomp
           glib
           glib-networking
+          libsoup_3
           wayland
           gst_all_1.gstreamer
           gst_all_1.gst-plugins-base
@@ -136,15 +138,16 @@
             mkdir -p "$HOME"
             cc -shared -fPIC -O2 -Wall -Wextra -Wno-deprecated-declarations \
               -Wl,-soname,libengine_wpe.so \
-              $(pkg-config --cflags wpe-webkit-2.0 wpe-platform-2.0 gbm libdrm epoxy) \
+              $(pkg-config --cflags wpe-webkit-2.0 wpe-platform-2.0 libsoup-3.0 gbm libdrm epoxy) \
               native/wpe_display.c \
               native/wpe_rt.c \
               native/wpe_signals.c \
               native/wpe_view.c \
               native/wpe_view_ops.c \
               native/wpe_settings.c \
+              native/wpe_content.c \
               -o native/libengine_wpe.so \
-              $(pkg-config --libs wpe-webkit-2.0 wpe-platform-2.0 gbm libdrm epoxy)
+              $(pkg-config --libs wpe-webkit-2.0 wpe-platform-2.0 libsoup-3.0 gbm libdrm epoxy)
             cc -shared -fPIC -O2 -Wall -Wextra \
               -Wl,-soname,libengine.so \
               native/engine_loader.c \

@@ -59,8 +59,14 @@ impl_engine_set_bool_setting(EngineRuntime *rt, uint64_t vid,
         webkit_settings_set_enable_html5_local_storage(s, b);
         break;
     case ENGINE_SET_HIDE_BACKGROUND: {
-        WebKitColor col = b ? (WebKitColor){ 0.0, 0.0, 0.0, 0.0 }
-                            : (WebKitColor){ 1.0, 1.0, 1.0, 1.0 };
+        WebKitColor col;
+        slot->hide_background = b ? 1u : 0u;
+        if (b)
+            col = (WebKitColor){ 0.0, 0.0, 0.0, 0.0 };
+        else if (slot->has_bg_color)
+            col = slot->bg_color;
+        else
+            col = (WebKitColor){ 1.0, 1.0, 1.0, 1.0 };
         webkit_web_view_set_background_color(slot->view, &col);
         break;
     }
@@ -203,17 +209,24 @@ impl_engine_set_proxy(EngineRuntime *rt, uint64_t vid, uint32_t mode,
     if (mode == 0u) {
         webkit_network_session_set_proxy_settings(
             slot->session, WEBKIT_NETWORK_PROXY_MODE_DEFAULT, NULL);
+        if (slot->fetch_session) {
+            soup_session_set_proxy_resolver(slot->fetch_session,
+                                            g_proxy_resolver_get_default());
+        }
         return;
     }
     if (mode == 1u) {
         webkit_network_session_set_proxy_settings(
             slot->session, WEBKIT_NETWORK_PROXY_MODE_NO_PROXY, NULL);
+        if (slot->fetch_session)
+            soup_session_set_proxy_resolver(slot->fetch_session, NULL);
         return;
     }
     if (mode == 2u) {
         const char *def = (default_uri && default_uri[0]) ? default_uri : NULL;
         gchar **ignore_hosts = NULL;
         WebKitNetworkProxySettings *ps;
+        GProxyResolver *pr = NULL;
         gsize i;
 
         if (ignore_csv && ignore_csv[0]) {
@@ -223,7 +236,9 @@ impl_engine_set_proxy(EngineRuntime *rt, uint64_t vid, uint32_t mode,
         }
         ps = webkit_network_proxy_settings_new(
             def, (const gchar *const *)ignore_hosts);
-        if (ps) {
+        if (slot->fetch_session)
+            pr = g_simple_proxy_resolver_new(def, ignore_hosts);
+        if (ps || pr) {
             if (scheme_csv && scheme_csv[0]) {
                 gchar **entries = g_strsplit(scheme_csv, ",", -1);
                 for (i = 0; entries[i]; ++i) {
@@ -233,16 +248,28 @@ impl_engine_set_proxy(EngineRuntime *rt, uint64_t vid, uint32_t mode,
                         g_strstrip(entries[i]);
                         g_strstrip(eq + 1);
                         if (entries[i][0] && eq[1]) {
-                            webkit_network_proxy_settings_add_proxy_for_scheme(
-                                ps, entries[i], eq + 1);
+                            if (ps) {
+                                webkit_network_proxy_settings_add_proxy_for_scheme(
+                                    ps, entries[i], eq + 1);
+                            }
+                            if (pr) {
+                                g_simple_proxy_resolver_set_uri_proxy(
+                                    G_SIMPLE_PROXY_RESOLVER(pr), entries[i], eq + 1);
+                            }
                         }
                     }
                 }
                 g_strfreev(entries);
             }
-            webkit_network_session_set_proxy_settings(
-                slot->session, WEBKIT_NETWORK_PROXY_MODE_CUSTOM, ps);
-            webkit_network_proxy_settings_free(ps);
+            if (ps) {
+                webkit_network_session_set_proxy_settings(
+                    slot->session, WEBKIT_NETWORK_PROXY_MODE_CUSTOM, ps);
+                webkit_network_proxy_settings_free(ps);
+            }
+            if (pr) {
+                soup_session_set_proxy_resolver(slot->fetch_session, pr);
+                g_object_unref(pr);
+            }
         }
         if (ignore_hosts)
             g_strfreev(ignore_hosts);
