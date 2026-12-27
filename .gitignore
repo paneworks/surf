@@ -17,6 +17,6 @@ compile_commands.json
 
 PLAN*.md
 plans/
-native/libwebkit_bridge.so
-native/libwebkit_bridge_impl.so
+native/libengine.so
+native/libengine_*.so
 native/*.o
