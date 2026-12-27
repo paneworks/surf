@@ -1,0 +1,424 @@
+// Dark-Reader-style continuous HSL stylesheet rewriter and live palette web-theme engine.
+
+fun wt_css_var(name: str, val: str): str = {
+    var nl: str = .byte_to_str(10);
+    var semi: str = std::strn::from_byte(59);
+    return "  " + name + ": " + val + semi + nl;
+};
+
+fun wt_css_imp(name: str, val: str): str = {
+    var nl: str = .byte_to_str(10);
+    var semi: str = std::strn::from_byte(59);
+    return "  " + name + ": " + val + " !important" + semi + nl;
+};
+
+fun wt_rgb_triple(rgb: int): str = {
+    var r: int = .bit_and(.shr(rgb, 16), 255);
+    var g: int = .bit_and(.shr(rgb, 8), 255);
+    var b: int = .bit_and(rgb, 255);
+    var comma: str = std::strn::from_byte(44);
+    return std::fmt::int_to_str(r) + comma + std::fmt::int_to_str(g) + comma + std::fmt::int_to_str(b);
+};
+
+fun wt_append_ansi_vars(pal[bor]: AnsiPalette, start_idx: int, end_idx: int): str = {
+    var[mut] out: str = "";
+    var[mut] i: int = start_idx;
+    loop (i <= end_idx) {
+        if (i < .len(pal.colors) and pal.colors[i] >= 0) {
+            out = out + wt_css_var("--surf-c" + std::fmt::int_to_str(i), rgb_to_hex(pal.colors[i]));
+        } else {};
+        i = i + 1;
+    };
+    return out;
+};
+
+// Build base stylesheet exporting --surf-* ANSI 0-255 tokens, color-scheme, scrollbars, and filter mode.
+fun[exp] build_web_theme_css(pal[bor]: AnsiPalette, wt[bor]: WebThemeConfig): str = {
+    if (not wt.enabled or wt.mode == WEB_THEME_OFF or not pal.loaded) { return ""; } else {};
+    var nl: str = .byte_to_str(10);
+    var open_blk: str = std::strn::from_byte(123) + nl;
+    var close_blk: str = std::strn::from_byte(125) + nl;
+    var t: WebTokens = derive_web_tokens(pal);
+
+    var[mut] scheme: str = "dark";
+    if (t.is_light) { scheme = "light"; } else {};
+
+    var[mut] css: str = ":root " + open_blk;
+    css = css + wt_css_var("color-scheme", scheme);
+    css = css + wt_css_var("--surf-bg", rgb_to_hex(t.bg));
+    css = css + wt_css_var("--surf-s1", rgb_to_hex(t.s1));
+    css = css + wt_css_var("--surf-s2", rgb_to_hex(t.s2));
+    css = css + wt_css_var("--surf-s3", rgb_to_hex(t.s3));
+    css = css + wt_css_var("--surf-border", rgb_to_hex(t.border));
+    css = css + wt_css_var("--surf-border-strong", rgb_to_hex(t.border_strong));
+    css = css + wt_css_var("--surf-fg", rgb_to_hex(t.fg));
+    css = css + wt_css_var("--surf-muted", rgb_to_hex(t.muted));
+    css = css + wt_css_var("--surf-accent", rgb_to_hex(t.accent));
+    css = css + wt_css_var("--surf-on-accent", rgb_to_hex(t.on_accent));
+    css = css + wt_css_var("--surf-accent2", rgb_to_hex(t.accent2));
+    css = css + wt_css_var("--surf-sel-bg", rgb_to_hex(t.sel_bg));
+    css = css + wt_css_var("--surf-ok", rgb_to_hex(t.ok));
+    css = css + wt_css_var("--surf-warn", rgb_to_hex(t.warn));
+    css = css + wt_css_var("--surf-bad", rgb_to_hex(t.bad));
+    css = css + wt_css_var("--surf-bg-rgb", wt_rgb_triple(t.bg));
+    css = css + wt_css_var("--surf-s1-rgb", wt_rgb_triple(t.s1));
+    css = css + wt_css_var("--surf-fg-rgb", wt_rgb_triple(t.fg));
+    css = css + wt_css_var("--surf-accent-rgb", wt_rgb_triple(t.accent));
+    css = css + wt_append_ansi_vars(pal, 0, 15);
+    css = css + wt_append_ansi_vars(pal, 232, 255);
+    css = css + close_blk;
+
+    if (wt.mode == WEB_THEME_FILTER) {
+        css = css + "html " + open_blk;
+        css = css + wt_css_var("filter", "invert(0.92) hue-rotate(180deg)");
+        css = css + wt_css_var("background", "var(--surf-bg)");
+        css = css + close_blk;
+        if (wt.preserve_media) {
+            css = css + "img, video, canvas, picture, iframe " + open_blk;
+            css = css + wt_css_var("filter", "invert(1) hue-rotate(180deg)");
+            css = css + close_blk;
+        } else {};
+        return css;
+    } else {};
+
+    css = css + "html, body " + open_blk;
+    css = css + wt_css_var("background-color", "var(--surf-bg)");
+    css = css + wt_css_var("color", "var(--surf-fg)");
+    css = css + close_blk;
+
+    css = css + "::selection " + open_blk;
+    css = css + wt_css_imp("background-color", "var(--surf-sel-bg)");
+    css = css + wt_css_imp("color", "var(--surf-fg)");
+    css = css + close_blk;
+
+    css = css + "html " + open_blk;
+    css = css + wt_css_var("scrollbar-color", "var(--surf-border-strong) var(--surf-bg)");
+    css = css + close_blk;
+
+    css = css + "::-webkit-scrollbar " + open_blk;
+    css = css + wt_css_var("background-color", "var(--surf-bg)");
+    css = css + close_blk;
+
+    css = css + "::-webkit-scrollbar-thumb " + open_blk;
+    css = css + wt_css_var("background-color", "var(--surf-border-strong)");
+    css = css + close_blk;
+
+    if (wt.mode == WEB_THEME_CSS) {
+        css = css + ":root, [data-color-mode], [data-light-theme], [data-dark-theme], html, body " + open_blk;
+        css = css + wt_css_imp("--bgColor-default", "var(--surf-bg)");
+        css = css + wt_css_imp("--bgColor-muted", "var(--surf-s1)");
+        css = css + wt_css_imp("--bgColor-inset", "var(--surf-s1)");
+        css = css + wt_css_imp("--bgColor-emphasis", "var(--surf-s2)");
+        css = css + wt_css_imp("--fgColor-default", "var(--surf-fg)");
+        css = css + wt_css_imp("--fgColor-muted", "var(--surf-muted)");
+        css = css + wt_css_imp("--fgColor-accent", "var(--surf-accent)");
+        css = css + wt_css_imp("--borderColor-default", "var(--surf-border)");
+        css = css + wt_css_imp("--color-canvas-default", "var(--surf-bg)");
+        css = css + wt_css_imp("--color-canvas-subtle", "var(--surf-s1)");
+        css = css + wt_css_imp("--color-fg-default", "var(--surf-fg)");
+        css = css + wt_css_imp("--color-fg-muted", "var(--surf-muted)");
+        css = css + wt_css_imp("--color-accent-fg", "var(--surf-accent)");
+        css = css + wt_css_imp("--color-border-default", "var(--surf-border)");
+        css = css + wt_css_imp("--background-color-base", "var(--surf-bg)");
+        css = css + wt_css_imp("--background-color-neutral-subtle", "var(--surf-s1)");
+        css = css + wt_css_imp("--color-base", "var(--surf-fg)");
+        css = css + close_blk;
+        css = css + "a " + open_blk + wt_css_var("color", "var(--surf-accent)") + close_blk;
+        css = css + "a:visited " + open_blk + wt_css_var("color", "var(--surf-accent2)") + close_blk;
+        css = css + "input, textarea, select, button " + open_blk
+        + wt_css_var("background-color", "var(--surf-s2)")
+        + wt_css_var("color", "var(--surf-fg)")
+        + wt_css_var("border-color", "var(--surf-border)") + close_blk;
+    } else {};
+
+    return css;
+};
+
+fun wt_js_kv(k: str, v: str): str = {
+    return "'" + k + "':'" + v + "'";
+};
+
+fun wt_js_bool(b: bol): str = {
+    if (b) { return "true"; } else {};
+    return "false";
+};
+
+fun wt_js_rgb_arr(rgb: int): str = {
+    return "[" + wt_rgb_triple(rgb) + "]";
+};
+
+// Build Dark-Reader-style continuous HSL stylesheet rewriter + live palette swapper JS.
+fun[exp] build_web_theme_js(pal[bor]: AnsiPalette, wt[bor]: WebThemeConfig): str = {
+    if (not wt.enabled or wt.mode == WEB_THEME_OFF or not pal.loaded) { return ""; } else {};
+    var nl: str = .byte_to_str(10);
+    var t: WebTokens = derive_web_tokens(pal);
+    var mode_s: str = web_theme_mode_name(wt.mode);
+
+    var tok_obj: str = "{mode:'" + mode_s
+    + "',isLight:" + wt_js_bool(t.is_light)
+    + ",harmonize:" + wt_js_bool(wt.harmonize_accents)
+    + ",preserveMedia:" + wt_js_bool(wt.preserve_media)
+    + ",bg:" + wt_js_rgb_arr(t.bg)
+    + ",s1:" + wt_js_rgb_arr(t.s1)
+    + ",s2:" + wt_js_rgb_arr(t.s2)
+    + ",fg:" + wt_js_rgb_arr(t.fg)
+    + ",muted:" + wt_js_rgb_arr(t.muted)
+    + ",acc:" + wt_js_rgb_arr(t.accent)
+    + ",acc2:" + wt_js_rgb_arr(t.accent2)
+    + ",bd:" + wt_js_rgb_arr(t.border)
+    + ",vars:{"
+    + wt_js_kv("--surf-bg", rgb_to_hex(t.bg)) + ","
+    + wt_js_kv("--surf-s1", rgb_to_hex(t.s1)) + ","
+    + wt_js_kv("--surf-s2", rgb_to_hex(t.s2)) + ","
+    + wt_js_kv("--surf-s3", rgb_to_hex(t.s3)) + ","
+    + wt_js_kv("--surf-border", rgb_to_hex(t.border)) + ","
+    + wt_js_kv("--surf-fg", rgb_to_hex(t.fg)) + ","
+    + wt_js_kv("--surf-muted", rgb_to_hex(t.muted)) + ","
+    + wt_js_kv("--surf-accent", rgb_to_hex(t.accent)) + ","
+    + wt_js_kv("--surf-accent2", rgb_to_hex(t.accent2)) + ","
+    + wt_js_kv("--surf-sel-bg", rgb_to_hex(t.sel_bg))
+    + "}}";
+
+    var[mut] js: str = "(function(){" + nl;
+    js = js + "if(!window.__surfTheme){" + nl;
+    js = js + "var STYLE_ID='__surf-dr-style';" + nl;
+    js = js + "var st={cfg:null,obs:null,tmr:0,cache:new Map(),vars:new Map(),fetched:new Map(),fbOrig:new Map(),corsFail:false,anchors:null};" + nl;
+    js = js + "function clamp(v,lo,hi){return v<lo?lo:(v>hi?hi:v);}" + nl;
+    js = js + "function scale(x,inLo,inHi,outLo,outHi){" + nl;
+    js = js + "if(inHi===inLo)return outLo;" + nl;
+    js = js + "return outLo+((x-inLo)*(outHi-outLo))/(inHi-inLo);}" + nl;
+    js = js + "function rgbToHsl(r,g,b){" + nl;
+    js = js + "r/=255;g/=255;b/=255;var mx=Math.max(r,g,b),mn=Math.min(r,g,b),d=mx-mn,h=0,s=0,l=(mx+mn)/2;" + nl;
+    js = js + "if(d>0){s=l>0.5?d/(2-mx-mn):d/(mx+mn);" + nl;
+    js = js + "if(mx===r)h=((g-b)/d+(g<b?6:0))*60;else if(mx===g)h=((b-r)/d+2)*60;else h=((r-g)/d+4)*60;}" + nl;
+    js = js + "return[h,s,l];}" + nl;
+    js = js + "function hslToRgb(h,s,l){" + nl;
+    js = js + "h=((h%360)+360)%360;var c=(1-Math.abs(2*l-1))*s,x=c*(1-Math.abs((h/60)%2-1)),m=l-c/2,r=0,g=0,b=0;" + nl;
+    js = js + "if(h<60){r=c;g=x;}else if(h<120){r=x;g=c;}else if(h<180){g=c;b=x;}" + nl;
+    js = js + "else if(h<240){g=x;b=c;}else if(h<300){r=x;b=c;}else{r=c;b=x;}" + nl;
+    js = js + "return[Math.round(clamp((r+m)*255,0,255)),Math.round(clamp((g+m)*255,0,255)),Math.round(clamp((b+m)*255,0,255))];}" + nl;
+    js = js + "function fmtRgba(r,g,b,a){" + nl;
+    js = js + "if(a>=0.995)return'rgb('+r+','+g+','+b+')';" + nl;
+    js = js + "return'rgba('+r+','+g+','+b+','+clamp(a,0,1).toFixed(3)+')';}" + nl;
+    js = js + "var NAMED={white:[255,255,255],black:[0,0,0],whitesmoke:[245,245,245],snow:[255,250,250],ghostwhite:[248,248,255],ivory:[255,255,240],aliceblue:[240,248,255],beige:[245,245,220],gainsboro:[220,220,220],lightgray:[211,211,211],lightgrey:[211,211,211],silver:[192,192,192],gray:[128,128,128],grey:[128,128,128],darkgray:[169,169,169],darkgrey:[169,169,169],dimgray:[105,105,105],dimgrey:[105,105,105],navy:[0,0,128],blue:[0,0,255]};" + nl;
+    js = js + "function parseCol(str){" + nl;
+    js = js + "if(!str)return null;var s=str.trim().toLowerCase();" + nl;
+    js = js + "if(s==='transparent'||s==='inherit'||s==='initial'||s==='unset'||s==='currentcolor'||s==='none')return null;" + nl;
+    js = js + "if(NAMED[s]){var nc=NAMED[s];return[nc[0],nc[1],nc[2],1];}" + nl;
+    js = js + "var m=s.match(/^#([0-9a-f]{3,8})$/);" + nl;
+    js = js + "if(m){var hx=m[1];" + nl;
+    js = js + "if(hx.length===3||hx.length===4){return[parseInt(hx[0]+hx[0],16),parseInt(hx[1]+hx[1],16),parseInt(hx[2]+hx[2],16),hx.length===4?parseInt(hx[3]+hx[3],16)/255:1];}" + nl;
+    js = js + "if(hx.length===6||hx.length===8){return[parseInt(hx.slice(0,2),16),parseInt(hx.slice(2,4),16),parseInt(hx.slice(4,6),16),hx.length===8?parseInt(hx.slice(6,8),16)/255:1];}}" + nl;
+    js = js + "m=s.match(/^rgba?\\(\\s*(\\d+(?:\\.\\d+)?)\\s*[,\\s]\\s*(\\d+(?:\\.\\d+)?)\\s*[,\\s]\\s*(\\d+(?:\\.\\d+)?)(?:\\s*[,\\/]\\s*(\\d*(?:\\.\\d+)?%?))?\\s*\\)$/);" + nl;
+    js = js + "if(m){var a=1;if(m[4]!==undefined&&m[4]!==''){a=m[4].indexOf('%')!==-1?parseFloat(m[4])/100:parseFloat(m[4]);}return[+m[1],+m[2],+m[3],a];}" + nl;
+    js = js + "m=s.match(/^hsla?\\(\\s*([\\d.]+)(?:deg)?\\s*[,\\s]\\s*([\\d.]+)%\\s*[,\\s]\\s*([\\d.]+)%(?:\\s*[,\\/]\\s*([\\d.]+%?))?\\s*\\)$/);" + nl;
+    js = js + "if(m){var c=hslToRgb(+m[1],+m[2]/100,+m[3]/100);var ha=1;if(m[4]){ha=m[4].indexOf('%')!==-1?parseFloat(m[4])/100:parseFloat(m[4]);}return[c[0],c[1],c[2],ha];}" + nl;
+    js = js + "return null;}" + nl;
+    js = js + "function modBg(c){" + nl;
+    js = js + "var an=st.anchors,hsl=rgbToHsl(c[0],c[1],c[2]),h=hsl[0],s=hsl[1],l=hsl[2],a=c[3];" + nl;
+    js = js + "if(a<0.01)return fmtRgba(c[0],c[1],c[2],a);" + nl;
+    js = js + "var chroma=(Math.max(c[0],c[1],c[2])-Math.min(c[0],c[1],c[2]))/255;" + nl;
+    js = js + "var isBlue=(h>=195&&h<=255);" + nl;
+    js = js + "var neutral=(s<0.14)||(chroma<0.11)||(l>0.90&&chroma<0.18)||(l<0.10&&chroma<0.18);" + nl;
+    js = js + "var harmBg=(!neutral&&st.cfg.harmonize&&isBlue&&l>0.82);" + nl;
+    js = js + "var nh=neutral?an.bgH:(harmBg?an.accH:h);" + nl;
+    js = js + "var ns=neutral?clamp(an.bgS,0.06,0.32):(harmBg?clamp(an.accS*0.45,0.12,0.42):clamp(s*0.85,0,0.75)),nlv;" + nl;
+    js = js + "if(!st.cfg.isLight){" + nl;
+    js = js + "var lMin=clamp(an.bgL,0.03,0.12),lMax=neutral?(lMin+0.17):scale(ns,0,1,lMin+0.20,0.36);" + nl;
+    js = js + "if(l>=0.5){nlv=scale(l,0.5,1,lMax,lMin);}" + nl;
+    js = js + "else{nlv=scale(l,0,0.5,lMin,lMax);}" + nl;
+    js = js + "}else{" + nl;
+    js = js + "var lHi=clamp(an.bgL,0.88,0.98),lLo=neutral?(lHi-0.18):0.70;" + nl;
+    js = js + "if(l<=0.5){nlv=scale(l,0,0.5,lHi,lLo);}else{nlv=scale(l,0.5,1,lLo,lHi);}" + nl;
+    js = js + "}" + nl;
+    js = js + "var o=hslToRgb(nh,ns,clamp(nlv,0.02,0.98));return fmtRgba(o[0],o[1],o[2],a);}" + nl;
+    js = js + "function modFg(c){" + nl;
+    js = js + "var an=st.anchors,hsl=rgbToHsl(c[0],c[1],c[2]),h=hsl[0],s=hsl[1],l=hsl[2],a=c[3];" + nl;
+    js = js + "if(a<0.01)return fmtRgba(c[0],c[1],c[2],a);" + nl;
+    js = js + "var chroma=(Math.max(c[0],c[1],c[2])-Math.min(c[0],c[1],c[2]))/255;" + nl;
+    js = js + "var neutral=(s<0.14)||(chroma<0.08);" + nl;
+    js = js + "var isBlue=(h>=195&&h<=255&&s>=0.25);" + nl;
+    js = js + "var nh=neutral?an.fgH:((st.cfg.harmonize&&isBlue)?an.accH:h);" + nl;
+    js = js + "var ns=neutral?clamp(an.fgS,0.03,0.22):((st.cfg.harmonize&&isBlue)?clamp(an.accS,0.38,0.88):clamp(s,0,0.88));" + nl;
+    js = js + "var nlv;" + nl;
+    js = js + "if(!st.cfg.isLight){" + nl;
+    js = js + "var lMax=clamp(an.fgL,0.88,0.97),lMin=neutral?0.67:(isBlue?0.72:0.66);" + nl;
+    js = js + "if(l<0.5){nlv=scale(l,0,0.5,lMax,lMin);}else{nlv=scale(l,0.5,1,lMin,lMax);}" + nl;
+    js = js + "}else{" + nl;
+    js = js + "var lMinL=clamp(an.fgL,0.06,0.18),lMaxL=0.45;" + nl;
+    js = js + "if(l>0.5){nlv=scale(l,0.5,1,lMaxL,lMinL);}else{nlv=scale(l,0,0.5,lMinL,lMaxL);}" + nl;
+    js = js + "}" + nl;
+    js = js + "var o=hslToRgb(nh,ns,clamp(nlv,0.04,0.97));return fmtRgba(o[0],o[1],o[2],a);}" + nl;
+    js = js + "function modBd(c){" + nl;
+    js = js + "var an=st.anchors,hsl=rgbToHsl(c[0],c[1],c[2]),h=hsl[0],s=hsl[1],l=hsl[2],a=c[3];" + nl;
+    js = js + "var neutral=(s<0.16),nh=neutral?an.bgH:h,ns=neutral?clamp(an.bgS*1.1,0.06,0.32):clamp(s*0.8,0,0.7);" + nl;
+    js = js + "var nlv=!st.cfg.isLight?scale(l,0,1,clamp(an.bgL+0.28,0.22,0.42),clamp(an.bgL+0.12,0.12,0.28)):scale(l,0,1,0.68,0.86);" + nl;
+    js = js + "var o=hslToRgb(nh,ns,clamp(nlv,0.08,0.90));return fmtRgba(o[0],o[1],o[2],a);}" + nl;
+    js = js + "var COL_RE=/url\\([^)]*\\)|#[0-9a-fA-F]{3,8}\\b|rgba?\\([^)]+\\)|hsla?\\([^)]+\\)|\\b(?:white|black|whitesmoke|snow|ghostwhite|ivory|aliceblue|beige|gainsboro|lightgr[ae]y|silver|gr[ae]y|darkgr[ae]y|dimgr[ae]y|navy|blue)\\b/gi;" + nl;
+    js = js + "var VAR_RE=/var\\(\\s*(--[a-zA-Z0-9_-]+)(?:\\s*,\\s*([^()]+))?\\s*\\)/g;" + nl;
+    js = js + "function resolveVars(val){" + nl;
+    js = js + "if(!val||val.indexOf('var(')===-1)return val;" + nl;
+    js = js + "var cur=val;" + nl;
+    js = js + "for(var step=0;step<6;step++){" + nl;
+    js = js + "if(cur.indexOf('var(')===-1)break;" + nl;
+    js = js + "var nxt=cur.replace(VAR_RE,function(m,n,fb){" + nl;
+    js = js + "if(n.indexOf('--surf-')===0)return m;" + nl;
+    js = js + "var rv=st.vars.has(n)?st.vars.get(n):(fb?fb.trim():'');" + nl;
+    js = js + "return rv?rv:m;});" + nl;
+    js = js + "if(nxt===cur)break;cur=nxt;}" + nl;
+    js = js + "return cur;}" + nl;
+    js = js + "function modVal(val,kind){" + nl;
+    js = js + "if(!val||val.indexOf('var(--surf-')!==-1)return null;" + nl;
+    js = js + "var key=kind+'|'+val;if(st.cache.has(key))return st.cache.get(key);" + nl;
+    js = js + "var src=val.indexOf('var(')!==-1?resolveVars(val):val;" + nl;
+    js = js + "var changed=false;" + nl;
+    js = js + "var out=src.replace(COL_RE,function(tok){" + nl;
+    js = js + "if(tok.slice(0,4).toLowerCase()==='url(')return tok;" + nl;
+    js = js + "var c=parseCol(tok);if(!c)return tok;changed=true;" + nl;
+    js = js + "if(kind==='bg')return modBg(c);if(kind==='fg')return modFg(c);return modBd(c);});" + nl;
+    js = js + "var res=changed?out:null;st.cache.set(key,res);return res;}" + nl;
+    js = js + "function classifyProp(p){" + nl;
+    js = js + "if(p==='color'||p==='caret-color'||p==='text-decoration-color')return'fg';" + nl;
+    js = js + "if(p==='background-color'||p==='background'||p==='background-image')return'bg';" + nl;
+    js = js + "if(p.indexOf('border')===0||p==='outline-color'||p==='column-rule-color')return'bd';" + nl;
+    js = js + "if(p==='box-shadow')return'bd';" + nl;
+    js = js + "if(p.indexOf('--')===0){" + nl;
+    js = js + "if(/bg|background|canvas|surface|fill|overlay|header|card|panel|paper|backdrop|elevated|popover|modal|dropdown|tooltip|inset/i.test(p))return'bg';" + nl;
+    js = js + "if(/fg|foreground|text|ink|link|accent|heading|title|label|icon|color-base|color-subtle|color-emphasized|color-progressive|color-destructive|color-inverted|color-placeholder|color-disabled|on-/i.test(p))return'fg';" + nl;
+    js = js + "if(/border|divider|line|outline|stroke|shadow|ring|separator/i.test(p))return'bd';}" + nl;
+    js = js + "return null;}" + nl;
+    js = js + "function rewriteDecl(style){" + nl;
+    js = js + "var out='';" + nl;
+    js = js + "for(var i=0;i<style.length;i++){" + nl;
+    js = js + "var p=style[i],k=classifyProp(p);if(!k)continue;" + nl;
+    js = js + "var v=style.getPropertyValue(p);if(!v)continue;" + nl;
+    js = js + "if(p==='background-image'&&v.indexOf('url(')!==-1&&v.indexOf('gradient(')===-1)continue;" + nl;
+    js = js + "var mv=modVal(v,k);if(mv&&mv!==v){out+=p+':'+mv+' !important;';}}" + nl;
+    js = js + "return out;}" + nl;
+    js = js + "function collectVars(rules){" + nl;
+    js = js + "if(!rules)return;" + nl;
+    js = js + "for(var i=0;i<rules.length;i++){var r=rules[i];" + nl;
+    js = js + "if(r.type===1&&r.style){for(var j=0;j<r.style.length;j++){var p=r.style[j];" + nl;
+    js = js + "if(p.indexOf('--')===0&&p.indexOf('--surf-')!==0){var v=r.style.getPropertyValue(p).trim();" + nl;
+    js = js + "if(v&&!st.vars.has(p))st.vars.set(p,v);}}}" + nl;
+    js = js + "if(r.type===4&&r.cssRules){if(!r.conditionText||matchMedia(r.conditionText).matches)collectVars(r.cssRules);}" + nl;
+    js = js + "else if(r.cssRules&&r.cssRules.length){collectVars(r.cssRules);}}}" + nl;
+    js = js + "function walkRules(rules){" + nl;
+    js = js + "var css='';if(!rules)return css;" + nl;
+    js = js + "for(var i=0;i<rules.length;i++){var r=rules[i];" + nl;
+    js = js + "if(r.type===1){var d=rewriteDecl(r.style);if(d)css+=r.selectorText+'{'+d+'}\\n';" + nl;
+    js = js + "if(r.cssRules&&r.cssRules.length){var sub=walkRules(r.cssRules);if(sub)css+=r.selectorText+'{\\n'+sub+'}\\n';}}" + nl;
+    js = js + "else if(r.type===4&&r.cssRules){var m=walkRules(r.cssRules);if(m)css+='@media '+r.conditionText+'{\\n'+m+'}\\n';}" + nl;
+    js = js + "else if(r.type===12&&r.cssRules){var s=walkRules(r.cssRules);if(s)css+='@supports '+r.conditionText+'{\\n'+s+'}\\n';}" + nl;
+    js = js + "else if(r.cssRules&&r.cssRules.length){css+=walkRules(r.cssRules);}}" + nl;
+    js = js + "return css;}" + nl;
+    js = js + "function parseSheetDoc(txt){" + nl;
+    js = js + "try{var doc=document.implementation.createHTMLDocument('');" + nl;
+    js = js + "var el=doc.createElement('style');el.textContent=txt;doc.head.appendChild(el);" + nl;
+    js = js + "return el.sheet?el.sheet.cssRules:null;}catch(e){return null;}}" + nl;
+    js = js + "function rewriteInline(){" + nl;
+    js = js + "var els=document.querySelectorAll('[style]');" + nl;
+    js = js + "for(var i=0;i<els.length;i++){var e=els[i];" + nl;
+    js = js + "if(e===document.documentElement)continue;" + nl;
+    js = js + "if(!e.hasAttribute('data-surf-os'))e.setAttribute('data-surf-os',e.getAttribute('style')||'');" + nl;
+    js = js + "var orig=e.getAttribute('data-surf-os')||'';if(!orig)continue;" + nl;
+    js = js + "var parts=orig.split(';'),changed=false,out=[];" + nl;
+    js = js + "for(var j=0;j<parts.length;j++){var kv=parts[j];var ci=kv.indexOf(':');if(ci<1){out.push(kv);continue;}" + nl;
+    js = js + "var p=kv.slice(0,ci).trim().toLowerCase(),v=kv.slice(ci+1).trim(),k=classifyProp(p);" + nl;
+    js = js + "if(k&&!(p==='background-image'&&v.indexOf('url(')!==-1&&v.indexOf('gradient(')===-1)){" + nl;
+    js = js + "var mv=modVal(v,k);if(mv&&mv!==v){out.push(p+':'+mv);changed=true;continue;}}out.push(kv);}" + nl;
+    js = js + "if(changed)e.setAttribute('style',out.join(';'));}" + nl;
+    js = js + "var bgs=document.querySelectorAll('[bgcolor]');" + nl;
+    js = js + "for(var b=0;b<bgs.length;b++){var be=bgs[b];" + nl;
+    js = js + "if(!be.hasAttribute('data-surf-obg'))be.setAttribute('data-surf-obg',be.getAttribute('bgcolor')||'');" + nl;
+    js = js + "var bc=parseCol(be.getAttribute('data-surf-obg')||'');if(bc)be.style.setProperty('background-color',modBg(bc),'important');}}" + nl;
+    js = js + "var SKIP_TAG={IMG:1,VIDEO:1,CANVAS:1,SVG:1,PICTURE:1,IFRAME:1,AUDIO:1,SCRIPT:1,STYLE:1,LINK:1,META:1,HEAD:1,BR:1,HR:1};" + nl;
+    js = js + "function restoreFallback(){" + nl;
+    js = js + "st.fbOrig.forEach(function(o,e){" + nl;
+    js = js + "if(o.bg!==null){if(o.bg)e.style.backgroundColor=o.bg;else e.style.removeProperty('background-color');}" + nl;
+    js = js + "if(o.fg!==null){if(o.fg)e.style.color=o.fg;else e.style.removeProperty('color');}" + nl;
+    js = js + "if(o.bd!==null){if(o.bd)e.style.borderColor=o.bd;else e.style.removeProperty('border-color');}});" + nl;
+    js = js + "st.fbOrig.clear();}" + nl;
+    js = js + "function runCorsFallback(){" + nl;
+    js = js + "if(!st.corsFail||!document.body)return;" + nl;
+    js = js + "var all=document.body.getElementsByTagName('*'),n=Math.min(all.length,3500);" + nl;
+    js = js + "for(var i=0;i<n;i++){var e=all[i];if(SKIP_TAG[e.tagName]||e.namespaceURI==='http://www.w3.org/2000/svg')continue;" + nl;
+    js = js + "var cs=getComputedStyle(e),rec=null;" + nl;
+    js = js + "var bgc=parseCol(cs.backgroundColor);" + nl;
+    js = js + "if(bgc&&bgc[3]>0.04){var bgl=rgbToHsl(bgc[0],bgc[1],bgc[2])[2];" + nl;
+    js = js + "if((!st.cfg.isLight&&bgl>0.42)||(st.cfg.isLight&&bgl<0.55)){" + nl;
+    js = js + "rec=st.fbOrig.get(e)||{bg:null,fg:null,bd:null};if(rec.bg===null)rec.bg=e.style.backgroundColor||'';st.fbOrig.set(e,rec);" + nl;
+    js = js + "e.style.setProperty('background-color',modBg(bgc),'important');}}" + nl;
+    js = js + "var fgc=parseCol(cs.color);" + nl;
+    js = js + "if(fgc&&fgc[3]>0.04){var fgl=rgbToHsl(fgc[0],fgc[1],fgc[2])[2];" + nl;
+    js = js + "if((!st.cfg.isLight&&fgl<0.45)||(st.cfg.isLight&&fgl>0.55)){" + nl;
+    js = js + "rec=st.fbOrig.get(e)||{bg:null,fg:null,bd:null};if(rec.fg===null)rec.fg=e.style.color||'';st.fbOrig.set(e,rec);" + nl;
+    js = js + "e.style.setProperty('color',modFg(fgc),'important');}}}}" + nl;
+    js = js + "function rebuild(){" + nl;
+    js = js + "if(!st.cfg||st.cfg.mode!=='dynamic'||!document.head)return;" + nl;
+    js = js + "restoreFallback();st.vars.clear();" + nl;
+    js = js + "var out='html,body{background-color:var(--surf-bg) !important;color:var(--surf-fg) !important;}\\n';" + nl;
+    js = js + "out+=':where(a){color:var(--surf-accent);}:where(a:visited){color:var(--surf-accent2);}\\n';" + nl;
+    js = js + "out+=':where(input,textarea,select,button){background-color:var(--surf-s2);color:var(--surf-fg);border-color:var(--surf-border);}\\n';" + nl;
+    js = js + "var sheets=document.styleSheets,lists=[];" + nl;
+    js = js + "for(var i=0;i<sheets.length;i++){var sh=sheets[i];" + nl;
+    js = js + "if(sh.ownerNode&&sh.ownerNode.id===STYLE_ID)continue;" + nl;
+    js = js + "try{if(sh.cssRules)lists.push(sh.cssRules);}catch(e){" + nl;
+    js = js + "var href=sh.href;if(href){" + nl;
+    js = js + "if(st.fetched.has(href)){var txt=st.fetched.get(href);if(txt){var rls=parseSheetDoc(txt);if(rls)lists.push(rls);}}" + nl;
+    js = js + "else{st.fetched.set(href,'');fetch(href).then(function(r){return r.ok?r.text():'';}).then(function(t){" + nl;
+    js = js + "if(t){st.fetched.set(href,t);schedule();}else{st.corsFail=true;schedule();}}).catch(function(){st.corsFail=true;schedule();});}}}}" + nl;
+    js = js + "for(var k=0;k<lists.length;k++)collectVars(lists[k]);" + nl;
+    js = js + "for(var k=0;k<lists.length;k++)out+=walkRules(lists[k]);" + nl;
+    js = js + "var el=document.getElementById(STYLE_ID);" + nl;
+    js = js + "if(!el){el=document.createElement('style');el.id=STYLE_ID;document.head.appendChild(el);}" + nl;
+    js = js + "el.textContent=out;rewriteInline();if(st.corsFail)runCorsFallback();}" + nl;
+    js = js + "function schedule(){if(st.tmr)return;st.tmr=setTimeout(function(){st.tmr=0;rebuild();},60);}" + nl;
+    js = js + "function startObs(){" + nl;
+    js = js + "if(st.obs||!document.documentElement)return;" + nl;
+    js = js + "if(document.readyState!=='complete')window.addEventListener('load',schedule,{once:true});" + nl;
+    js = js + "st.obs=new MutationObserver(function(ms){" + nl;
+    js = js + "if(document.documentElement.hasAttribute('data-surf-wt-off')){stopObs();return;}" + nl;
+    js = js + "for(var i=0;i<ms.length;i++){var a=ms[i].addedNodes;" + nl;
+    js = js + "for(var j=0;j<a.length;j++){var n=a[j];if(n.nodeType!==1||n.id===STYLE_ID)continue;" + nl;
+    js = js + "if(n.tagName==='STYLE'||n.tagName==='LINK'||(n.getAttribute&&n.getAttribute('style'))){schedule();return;}}}});" + nl;
+    js = js + "st.obs.observe(document.documentElement,{childList:true,subtree:true});}" + nl;
+    js = js + "function stopObs(){" + nl;
+    js = js + "if(st.obs){st.obs.disconnect();st.obs=null;}" + nl;
+    js = js + "if(st.tmr){clearTimeout(st.tmr);st.tmr=0;}}" + nl;
+    js = js + "function applyTokens(tok){" + nl;
+    js = js + "st.cfg=tok;st.cache.clear();" + nl;
+    js = js + "var bh=rgbToHsl(tok.bg[0],tok.bg[1],tok.bg[2]),fh=rgbToHsl(tok.fg[0],tok.fg[1],tok.fg[2]),ah=rgbToHsl(tok.acc[0],tok.acc[1],tok.acc[2]);" + nl;
+    js = js + "st.anchors={bgH:bh[0],bgS:bh[1],bgL:bh[2],fgH:fh[0],fgS:fh[1],fgL:fh[2],accH:ah[0],accS:ah[1],accL:ah[2]};" + nl;
+    js = js + "var root=document.documentElement;if(!root)return;" + nl;
+    js = js + "root.removeAttribute('data-surf-wt-off');" + nl;
+    js = js + "var vs=tok.vars||{},ks=Object.keys(vs);" + nl;
+    js = js + "for(var i=0;i<ks.length;i++)root.style.setProperty(ks[i],vs[ks[i]]);" + nl;
+    js = js + "root.style.colorScheme=tok.isLight?'light':'dark';" + nl;
+    js = js + "if(tok.mode==='dynamic'){" + nl;
+    js = js + "var run=function(){if(root.hasAttribute('data-surf-wt-off'))return;rebuild();startObs();};" + nl;
+    js = js + "if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',run,{once:true});else run();" + nl;
+    js = js + "}else{stopObs();var el=document.getElementById(STYLE_ID);if(el)el.remove();}}" + nl;
+    js = js + "function disable(){" + nl;
+    js = js + "stopObs();restoreFallback();st.cfg=null;var el=document.getElementById(STYLE_ID);if(el)el.remove();" + nl;
+    js = js + "var root=document.documentElement;if(root){root.setAttribute('data-surf-wt-off','1');root.style.removeProperty('color-scheme');}" + nl;
+    js = js + "var os=document.querySelectorAll('[data-surf-os]');for(var i=0;i<os.length;i++){var orig=os[i].getAttribute('data-surf-os');os[i].removeAttribute('data-surf-os');if(orig)os[i].setAttribute('style',orig);else os[i].removeAttribute('style');}" + nl;
+    js = js + "var ob=document.querySelectorAll('[data-surf-obg]');for(var j=0;j<ob.length;j++){ob[j].removeAttribute('data-surf-obg');ob[j].style.removeProperty('background-color');}}" + nl;
+    js = js + "window.__surfTheme={applyTokens:applyTokens,disable:disable};}" + nl;
+    js = js + "window.__surfTheme.applyTokens(" + tok_obj + ");" + nl;
+    js = js + "})();" + nl;
+    return js;
+};
+
+// Return JS snippet that cleanly disables the live web-theme engine without page reload.
+fun[exp] build_web_theme_disable_js(): str = {
+    return "(function(){"
+    + "if(window.__surfTheme){window.__surfTheme.disable();}"
+    + "var r=document.documentElement;if(r){r.setAttribute('data-surf-wt-off','1');r.style.removeProperty('color-scheme');"
+    + "var ks=['--surf-bg','--surf-s1','--surf-s2','--surf-s3','--surf-border','--surf-fg','--surf-muted','--surf-accent','--surf-accent2','--surf-sel-bg'];"
+    + "for(var k=0;k<ks.length;k++)r.style.removeProperty(ks[k]);}"
+    + "var el=document.getElementById('__surf-dr-style');if(el)el.remove();"
+    + "var os=document.querySelectorAll('[data-surf-os]');for(var i=0;i<os.length;i++){var o=os[i].getAttribute('data-surf-os');os[i].removeAttribute('data-surf-os');if(o)os[i].setAttribute('style',o);else os[i].removeAttribute('style');}"
+    + "var ob=document.querySelectorAll('[data-surf-obg]');for(var j=0;j<ob.length;j++){ob[j].removeAttribute('data-surf-obg');ob[j].style.removeProperty('background-color');}"
+    + "})();";
+};

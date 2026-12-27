@@ -24,6 +24,8 @@ con[exp] VCMD_SET: int = 12;
 con[exp] VCMD_NEW_WIN: int = 13;
 con[exp] VCMD_HELP: int = 14;
 con[exp] VCMD_UNKNOWN: int = 15;
+con[exp] VCMD_WEBTHEME: int = 16;
+con[exp] VCMD_COLORS: int = 17;
 
 typ[exp] VimState: rec = {
     enabled: bol,
@@ -291,6 +293,18 @@ fun[exp] parse_vim_command(raw: str): VimCommand = {
     if (verb == "skin" or verb == "theme") {
         return vim_cmd(VCMD_SKIN, bang, std::strn::to_lower(a0), a1, "");
     } else {};
+    if (verb == "webtheme" or verb == "wt") {
+        var[mut] m: str = std::strn::to_lower(a0);
+        if (.len(m) == 0) { m = "toggle"; } else {};
+        return vim_cmd(VCMD_WEBTHEME, bang, m, a1, "");
+    } else {};
+    if (verb == "colors" or verb == "col") {
+        var[mut] arg: str = rest;
+        if (.len(arg) == 0) { arg = "status"; } else {};
+        var low: str = std::strn::to_lower(arg);
+        if (low == "reload" or low == "status") { arg = low; } else {};
+        return vim_cmd(VCMD_COLORS, bang, arg, "", "");
+    } else {};
     if (vim_is_ch(verb, 99) or verb == "container" or verb == "ctn") {
         return vim_cmd(VCMD_CONTAINER, bang, a0, a1, "");
     } else {};
@@ -350,6 +364,8 @@ fun vim_cmd_catalog(): vec[SourceItem] = {
         vim_cmd_item(":skin material", "Switch UI skin to Material", 0),
         vim_cmd_item(":skin next", "Cycle to the next UI skin", 0),
         vim_cmd_item(":container", "Open or switch container (:c <name> [url])", 0),
+        vim_cmd_item(":webtheme", "Dynamic web theming (:wt [on|off|toggle|dynamic|css|filter])", 0),
+        vim_cmd_item(":colors", "Live palette colors (:col [reload|status|<path>])", 0),
         vim_cmd_item(":set", "Configure option (:set <opt> [on|off|toggle|val])", 0),
         vim_cmd_item(":js", "Toggle JavaScript (:js [on|off])", 0),
         vim_cmd_item(":dark", "Toggle dark mode (:dark [on|off])", 0),

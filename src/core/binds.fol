@@ -121,6 +121,7 @@ con[exp] ACT_NEW_WINDOW: int = 27;
 con[exp] ACT_CLOSE_WINDOW: int = 28;
 con[exp] ACT_CMD_OPEN: int = 29;
 con[exp] ACT_CONTAINER_PICK: int = 30;
+con[exp] ACT_TOGGLE_WEB_THEME: int = 31;
 
 typ[exp] KeyBind: rec = {
     mod: int,
@@ -247,6 +248,7 @@ fun[exp] default_keys(): vec[KeyBind] = {
         kb(ms, GDK_KEY_t, ACT_TOGGLE_PARAM, P_STRICT_TLS, ""),
         kb(ms, GDK_KEY_m, ACT_TOGGLE_PARAM, P_STYLE, ""),
         kb(ms, GDK_KEY_d, ACT_TOGGLE_PARAM, P_DARK_MODE, ""),
+        kb(ms, GDK_KEY_w, ACT_TOGGLE_WEB_THEME, 0, ""),
         kb(ms, GDK_KEY_y, ACT_CYCLE_UI_THEME, 0, ""),
         kb(MODKEY, GDK_KEY_F1, ACT_SHOW_XID, 0, ""),
     };
@@ -419,5 +421,6 @@ fun[exp] action_from_name(name: str): vec[int] = {
     if (k == "close_window" or k == "close" or k == "quit") { return { ACT_CLOSE_WINDOW, 0 }; } else {};
     if (k == "cmd" or k == "command") { return { ACT_CMD_OPEN, 0 }; } else {};
     if (k == "containers" or k == "container_pick") { return { ACT_CONTAINER_PICK, 0 }; } else {};
+    if (k == "web_theme" or k == "toggle_web_theme" or k == "dark_reader") { return { ACT_TOGGLE_WEB_THEME, 0 }; } else {};
     return { ACT_NONE, 0 };
 };
