@@ -1,4 +1,4 @@
-// Unified browser main loop multiplexing WebKit, D-Bus, Unix RPC, prompts, signals, and config reload.
+// Unified browser main loop multiplexing Wayland, engine, D-Bus, Unix RPC, prompts, signals, and config reload.
 
 con SIG_CHLD: int = 17;
 
@@ -20,14 +20,13 @@ pro print_config_diags(diags[bor]: vec[config::ConfigDiag]): non = {
 pro push_raw_fd(out[mut, bor]: vec[int], handle: int): non = {
     if (handle < 0) { return; } else {};
     var rfd: int = std::unix::raw_fd(handle);
-    if (rfd >= 0) {
-        out.push(rfd);
-    } else {};
+    if (rfd >= 0) { out.push(rfd); } else {};
     return;
 };
 
-pro collect_poll_fds(app[bor]: App): vec[int] = {
+pro collect_poll_fds(wl[bor]: wayland::WlClient, app[bor]: App): vec[int] = {
     var[mut] fds: vec[int] = {};
+    push_raw_fd([mut, bor]fds, wl.fd_handle());
     push_raw_fd([mut, bor]fds, app.dbus.fd_handle());
     push_raw_fd([mut, bor]fds, app.sig_fd);
     push_raw_fd([mut, bor]fds, app.ino_fd);
@@ -57,22 +56,23 @@ pro handle_signal_events(b[bor]: bridge::Bridge, app[mut, bor]: App): non = {
                 reload_client(b, [bor]app, ci, false);
                 ci = ci + 1;
             };
-        } else {
-            if (signo == SIG_CHLD) {
-                reap_children(app);
-            } else {
-                if (signo == std::os::SIGINT or signo == std::os::SIGTERM) {
-                    app.running = false;
-                } else {};
-            };
-        };
+        } else if (signo == SIG_CHLD) {
+            reap_children(app);
+        } else if (signo == std::os::SIGINT or signo == std::os::SIGTERM) {
+            app.running = false;
+            app.want_quit = true;
+        } else {};
         n = n + 1;
     };
     return;
 };
 
-// Hot-reload Lua config, re-apply CLI overrides, sync binds and UI theme, and update active clients.
-pro reload_lua_config(b[bor]: bridge::Bridge, app[mut, bor]: App): non = {
+// Hot-reload Lua config, re-apply CLI overrides, update UI theme, and refresh active clients.
+pro reload_lua_config(
+    b[bor]: bridge::Bridge,
+    wl[mut, bor]: wayland::WlClient,
+    app[mut, bor]: App,
+): non = {
     if (app.cli_res.clean or .len(app.cfg_path) == 0) { return; } else {};
     var lsr: config::LuaSessionResult = config::load_lua_session(app.cfg_path);
     if (.len(lsr.cfg.diags) > 0) { print_config_diags([bor]lsr.cfg.diags); } else {};
@@ -104,11 +104,9 @@ pro reload_lua_config(b[bor]: bridge::Bridge, app[mut, bor]: App): non = {
         if (next_cfg.dark_mode_auto) {
             if (cs == 1) {
                 next_cfg.params = core::param_set_int(next_cfg.params, core::P_DARK_MODE, 1, core::PRIO_DEFAULT);
-            } else {
-                if (cs == 2) {
-                    next_cfg.params = core::param_set_int(next_cfg.params, core::P_DARK_MODE, 0, core::PRIO_DEFAULT);
-                } else {};
-            };
+            } else if (cs == 2) {
+                next_cfg.params = core::param_set_int(next_cfg.params, core::P_DARK_MODE, 0, core::PRIO_DEFAULT);
+            } else {};
         } else {};
     } else {};
 
@@ -120,8 +118,7 @@ pro reload_lua_config(b[bor]: bridge::Bridge, app[mut, bor]: App): non = {
     app.zen_history_enabled = next_zen;
     app.custom_sources = next_sources;
     app.lua_session = [mov]lsr.session;
-    sync_binds_to_bridge(b, [bor]app);
-    apply_ui_theme(b, [bor]app);
+    apply_ui_theme(app);
 
     var n: int = .len(app.clients);
     var[mut] i: int = 0;
@@ -132,16 +129,13 @@ pro reload_lua_config(b[bor]: bridge::Bridge, app[mut, bor]: App): non = {
         c.cur_params = matched;
         set_client(app, i, c);
         apply_all_initial_settings(b, app, i);
-        if (not app.theme_cfg.show_progress_bar) {
-            bridge::ui_set_progress(b, c.cid, 0);
-        } else {};
-        update_title(b, [bor]app, i);
+        update_title(wl, app, i);
         i = i + 1;
     };
     return;
 };
 
-// Initialize runtime services, create the initial browser window, and run the main event loop.
+// Initialize Wayland, compositor, pluggable engine, and run the main browser event loop.
 pro[exp] run_browser(cli_res: cli::CliResult): int = {
     var nl: str = .byte_to_str(10);
     var home_dir: str = core::current_home_dir();
@@ -186,13 +180,23 @@ pro[exp] run_browser(cli_res: cli::CliResult): int = {
     } else {};
     var surf_history: vec[core::SourceItem] = core::load_surf_history(history_path, 500);
 
+    // Install signalfd before opening Wayland/GL/engine worker threads.
     var sig_fd: int = std::unix::signalfd_open({ std::os::SIGHUP, SIG_CHLD, std::os::SIGINT, std::os::SIGTERM });
-    if (sig_fd >= 0) {
-        var _snb: int = std::unix::set_nonblock(sig_fd, true);
+    if (sig_fd >= 0) { var _snb: int = std::unix::set_nonblock(sig_fd, true); } else {};
+
+    var[mut] wl: wayland::WlClient = wayland::wl_open("surf", "surf", base_cfg.winsize_w, base_cfg.winsize_h);
+    if (wl.sock < 0 or wl.closed) {
+        if (sig_fd >= 0) { var _csf: int = std::unix::close(sig_fd); } else {};
+        std::io::write_err("surf: failed to connect to Wayland display" + nl);
+        return 1;
     } else {};
 
-    var[mut] b: bridge::Bridge = bridge::open(base_cfg.backend_hint);
+    var[mut] comp: render::Compositor = render::comp_open(wl.width, wl.height, theme_cfg.font_family, theme_cfg.font_size);
+
+    var[mut] b: bridge::Bridge = bridge::open(base_cfg.engine_name);
     if (not b.ok) {
+        comp.close();
+        wl.close();
         if (sig_fd >= 0) { var _csf: int = std::unix::close(sig_fd); } else {};
         std::io::write_err("surf: " + b.err + nl);
         return 1;
@@ -208,16 +212,13 @@ pro[exp] run_browser(cli_res: cli::CliResult): int = {
         if (base_cfg.dark_mode_auto) {
             if (cs == 1) {
                 base_cfg.params = core::param_set_int(base_cfg.params, core::P_DARK_MODE, 1, core::PRIO_DEFAULT);
-            } else {
-                if (cs == 2) {
-                    base_cfg.params = core::param_set_int(base_cfg.params, core::P_DARK_MODE, 0, core::PRIO_DEFAULT);
-                } else {};
-            };
+            } else if (cs == 2) {
+                base_cfg.params = core::param_set_int(base_cfg.params, core::P_DARK_MODE, 0, core::PRIO_DEFAULT);
+            } else {};
         } else {};
     } else {};
 
     var rpc: ipc::RpcServer = ipc::rpc_open(pid);
-
     var[mut] ino_fd: int = 0 - 1;
     if (not cli_res.clean and .len(cfg_path) > 0) {
         ino_fd = config::open_config_watcher(cfg_path);
@@ -241,6 +242,11 @@ pro[exp] run_browser(cli_res: cli::CliResult): int = {
         sig_fd = sig_fd,
         ino_fd = ino_fd,
         running = true,
+        want_quit = false,
+        use_dmabuf = false,
+        dirty_overlay = true,
+        dirty_present = true,
+        shm_scratch = {},
         theme_cfg = theme_cfg,
         prefer_light = prefer_light,
         engines = engines,
@@ -252,16 +258,24 @@ pro[exp] run_browser(cli_res: cli::CliResult): int = {
         mozilla_loaded_at_ms = 0,
         custom_sources = custom_sources,
         lua_session = [mov]lua_sess,
+        omni_open = false,
         omni_cid = 0,
         omni_mode = 0,
+        omni_text = "",
+        omni_badge = "",
+        omni_hint = "",
+        omni_selected = 0 - 1,
         omni_items = {},
+        status_text = "",
+        status_visible = false,
+        pointer_x = 0.0,
+        pointer_y = 0.0,
     };
 
-    apply_ui_theme([bor]b, [bor]app);
-    sync_binds_to_bridge([bor]b, [bor]app);
+    rebind_presenter_buffers([mut, bor]wl, [mut, bor]comp, [mut, bor]app);
 
     var ephem: bol = app.cfg.params[core::P_EPHEMERAL].ival != 0;
-    var cid0: int = bridge::client_create([bor]b, ephem, app.cfg.cachedir, app.cfg.cookiefile);
+    var cid0: int = bridge::view_create([bor]b, ephem, app.cfg.cachedir, app.cfg.cookiefile, wl.logical_w, wl.logical_h, wl.scale_flt());
     if (cid0 <= 0) {
         std::io::write_err("surf: failed to create initial web view" + nl);
         app.rpc.close();
@@ -269,6 +283,8 @@ pro[exp] run_browser(cli_res: cli::CliResult): int = {
         if (app.sig_fd >= 0) { var _cs0: int = std::unix::close(app.sig_fd); } else {};
         if (app.ino_fd >= 0) { var _ci0: int = std::unix::close(app.ino_fd); } else {};
         bridge::close([mut, bor]b);
+        comp.close();
+        wl.close();
         return 1;
     } else {};
 
@@ -276,27 +292,30 @@ pro[exp] run_browser(cli_res: cli::CliResult): int = {
     var c0: ClientState = new_client_state(cid0, inst0, app.cfg.params);
     var idx0: int = push_client([mut, bor]app, c0);
     apply_all_initial_settings([bor]b, [mut, bor]app, idx0);
-    show_client_view([bor]b, [mut, bor]app, idx0);
+    show_client_view([bor]b, [mut, bor]wl, [mut, bor]app, idx0);
 
     var[mut] init_uri: str = "about:blank";
     if (.len(app.cli_res.uri) > 0) { init_uri = app.cli_res.uri; } else {};
-    load_uri([bor]b, [mut, bor]app, idx0, init_uri);
-    update_title([bor]b, [mut, bor]app, idx0);
+    load_uri([bor]b, [mut, bor]wl, [mut, bor]app, idx0, init_uri);
+    update_title([mut, bor]wl, [mut, bor]app, idx0);
+    sync_overlay_and_present([mut, bor]wl, [mut, bor]comp, [mut, bor]app);
 
-    loop (app.running and .len(app.clients) > 0) {
-        var extra_fds: vec[int] = collect_poll_fds([bor]app);
-        var[mut] timeout_ms: int = 0 - 1;
-        if (.len(app.children) > 0) { timeout_ms = 500; } else {};
+    loop (app.running and not app.want_quit and not wl.closed and .len(app.clients) > 0) {
+        var extra_fds: vec[int] = collect_poll_fds([bor]wl, [bor]app);
+        var[mut] timeout_ms: int = 100;
+        if (app.dirty_present or app.prompt.active) { timeout_ms = 16; } else {};
         var _mask: int = bridge::poll_step([bor]b, [bor]extra_fds, timeout_ms);
+
+        handle_wayland_events([bor]b, [mut, bor]wl, [mut, bor]comp, [mut, bor]app);
 
         loop (true) {
             var ev: bridge::BridgeEvent = bridge::next_event([bor]b);
             if (ev.kind == bridge::EV_NONE) { break; } else {};
-            handle_bridge_event([bor]b, [mut, bor]app, [bor]ev);
+            handle_bridge_event([bor]b, [mut, bor]wl, [mut, bor]comp, [mut, bor]app, [bor]ev);
         };
 
-        handle_dbus_events([bor]b, [mut, bor]app);
-        handle_rpc_events([bor]b, [mut, bor]app);
+        handle_dbus_events([bor]b, [mut, bor]wl, [mut, bor]app);
+        handle_rpc_events([bor]b, [mut, bor]wl, [mut, bor]app);
 
         if (app.prompt.active) {
             var pkind: int = app.prompt.kind;
@@ -306,12 +325,10 @@ pro[exp] run_browser(cli_res: cli::CliResult): int = {
                 var pidx: int = find_client_idx_by_cid([bor]app, pcid);
                 if (pidx >= 0) {
                     if (pkind == core::PROMPT_KIND_GO) {
-                        load_uri([bor]b, [mut, bor]app, pidx, pres[1]);
-                    } else {
-                        if (pkind == core::PROMPT_KIND_FIND) {
-                            find_text([bor]b, [mut, bor]app, pidx, pres[1]);
-                        } else {};
-                    };
+                        load_uri([bor]b, [mut, bor]wl, [mut, bor]app, pidx, pres[1]);
+                    } else if (pkind == core::PROMPT_KIND_FIND) {
+                        find_text([bor]b, [mut, bor]app, pidx, pres[1]);
+                    } else {};
                 } else {};
             } else {};
         } else {};
@@ -319,16 +336,20 @@ pro[exp] run_browser(cli_res: cli::CliResult): int = {
         handle_signal_events([bor]b, [mut, bor]app);
 
         if (app.ino_fd >= 0 and config::poll_config_watcher(app.ino_fd)) {
-            reload_lua_config([bor]b, [mut, bor]app);
+            reload_lua_config([bor]b, [mut, bor]wl, [mut, bor]app);
         } else {};
 
         reap_children([mut, bor]app);
+
+        if (app.running and not app.want_quit and not wl.closed) {
+            sync_overlay_and_present([mut, bor]wl, [mut, bor]comp, [mut, bor]app);
+        } else {};
     };
 
     core::cancel_prompt([mut, bor]app.prompt);
     var[mut] di: int = 0;
     loop (di < .len(app.clients)) {
-        bridge::client_stop_and_drop([bor]b, app.clients[di].cid);
+        bridge::view_destroy([bor]b, app.clients[di].cid);
         di = di + 1;
     };
     app.clients = {};
@@ -337,5 +358,7 @@ pro[exp] run_browser(cli_res: cli::CliResult): int = {
     if (app.sig_fd >= 0) { var _cs: int = std::unix::close(app.sig_fd); app.sig_fd = 0 - 1; } else {};
     if (app.ino_fd >= 0) { var _ci: int = std::unix::close(app.ino_fd); app.ino_fd = 0 - 1; } else {};
     bridge::close([mut, bor]b);
+    comp.close();
+    wl.close();
     return 0;
 };

@@ -1,7 +1,163 @@
-// WebKit bridge, D-Bus IPC, and local Unix socket RPC event dispatchers.
+// Wayland, engine bridge, D-Bus IPC, and local Unix socket RPC event dispatchers.
+
+// Bind compositor DMA-BUF buffers to Wayland or fall back to SHM buffers.
+pro[exp] rebind_presenter_buffers(
+    wl[mut, bor]: wayland::WlClient,
+    comp[mut, bor]: render::Compositor,
+    app[mut, bor]: App,
+): non = {
+    if (comp.gpu_ok) {
+        var db: vec[int] = comp.dmabuf_pair_info();
+        if (.len(db) >= 10) {
+            var bound: bol = wl.bind_dmabuf_pair(
+                wl.width, wl.height,
+                db[0], db[1], db[2], db[3], db[4],
+                db[5], db[6], db[7], db[8], db[9],
+            );
+            if (bound) {
+                app.use_dmabuf = true;
+                return;
+            } else {};
+        } else {};
+    } else {};
+    app.use_dmabuf = false;
+    wl.free_dmabuf_pair();
+    var _shm: bol = wl.ensure_shm_buffers(wl.width, wl.height);
+    return;
+};
+
+// Drain and dispatch Wayland window, keyboard, pointer, and scroll events.
+pro[exp] handle_wayland_events(
+    b[bor]: bridge::Bridge,
+    wl[mut, bor]: wayland::WlClient,
+    comp[mut, bor]: render::Compositor,
+    app[mut, bor]: App,
+): non = {
+    if (not wl.read_and_dispatch()) {
+        app.want_quit = true;
+        return;
+    } else {};
+    var evs: vec[wayland::WlEvent] = wl.take_events();
+    var[mut] i: int = 0;
+    loop (i < .len(evs)) {
+        var ev: wayland::WlEvent = evs[i];
+        var k: int = ev.kind;
+        if (k == wayland::WL_EV_CLOSE) {
+            app.want_quit = true;
+            break;
+        } else if (k == wayland::WL_EV_RESIZE) {
+            var _ok: bol = comp.resize(wl.width, wl.height);
+            rebind_presenter_buffers(wl, comp, app);
+            var aidx: int = active_client_idx([bor]app);
+            if (aidx >= 0) {
+                var[mut] c: ClientState = get_client([bor]app, aidx);
+                c.fullscreen = wl.fullscreen;
+                set_client(app, aidx, c);
+                bridge::view_resize(b, c.cid, wl.logical_w, wl.logical_h, wl.scale_flt());
+            } else {};
+            app.dirty_overlay = true;
+            app.dirty_present = true;
+        } else if (k == wayland::WL_EV_FOCUS) {
+            var aidx: int = active_client_idx([bor]app);
+            if (aidx >= 0) { bridge::view_set_focus(b, app.clients[aidx].cid, ev.pressed); } else {};
+        } else if (k == wayland::WL_EV_KEY_PRESS) {
+            if (app.omni_open) {
+                handle_omnibar_key(b, wl, app, ev.keyval, ev.mods, ev.text);
+            } else {
+                var aidx: int = active_client_idx([bor]app);
+                if (aidx >= 0) {
+                    var bid: int = match_key_bind([bor]app, ev.mods, ev.keyval);
+                    if (bid >= 0) {
+                        dispatch_key_bind(b, wl, app, aidx, bid);
+                    } else {
+                        bridge::input_key(b, app.clients[aidx].cid, true, ev.time_ms, ev.mods, ev.keycode, ev.keyval);
+                    };
+                } else {};
+            };
+        } else if (k == wayland::WL_EV_KEY_RELEASE) {
+            if (not app.omni_open) {
+                var aidx: int = active_client_idx([bor]app);
+                if (aidx >= 0) {
+                    bridge::input_key(b, app.clients[aidx].cid, false, ev.time_ms, ev.mods, ev.keycode, ev.keyval);
+                } else {};
+            } else {};
+        } else if (k == wayland::WL_EV_POINTER_ENTER) {
+            app.pointer_x = ev.x;
+            app.pointer_y = ev.y;
+            var aidx: int = active_client_idx([bor]app);
+            if (aidx >= 0) {
+                var[mut] c: ClientState = get_client([bor]app, aidx);
+                c.overtitle = c.target_uri;
+                set_client(app, aidx, c);
+                update_title(wl, app, aidx);
+            } else {};
+        } else if (k == wayland::WL_EV_POINTER_MOTION) {
+            app.pointer_x = ev.x;
+            app.pointer_y = ev.y;
+            if (not app.omni_open) {
+                var aidx: int = active_client_idx([bor]app);
+                if (aidx >= 0) {
+                    bridge::input_pointer_move(b, app.clients[aidx].cid, ev.time_ms, ev.mods, ev.x, ev.y);
+                } else {};
+            } else {};
+        } else if (k == wayland::WL_EV_POINTER_BUTTON) {
+            app.pointer_x = ev.x;
+            app.pointer_y = ev.y;
+            if (app.omni_open) {
+                if (ev.pressed) { var _h: bol = handle_omnibar_click(b, wl, app, ev.x, ev.y); } else {};
+            } else {
+                var aidx: int = active_client_idx([bor]app);
+                if (aidx >= 0) {
+                    var[mut] stop: bol = false;
+                    if (not ev.pressed) {
+                        var c: ClientState = app.clients[aidx];
+                        var bid: int = match_button_bind([bor]app, c.hit_ctx, ev.mods, ev.button);
+                        if (bid >= 0) {
+                            stop = app.buttons[bid].stop_event;
+                            dispatch_button_bind(b, app, aidx, bid, c.target_uri, c.media_uri);
+                        } else {};
+                    } else {};
+                    if (not stop) {
+                        bridge::input_pointer_button(b, app.clients[aidx].cid, ev.pressed, ev.time_ms, ev.mods, ev.button, ev.x, ev.y);
+                    } else {};
+                } else {};
+            };
+        } else if (k == wayland::WL_EV_POINTER_LEAVE) {
+            var aidx: int = active_client_idx([bor]app);
+            if (aidx >= 0) {
+                var[mut] c: ClientState = get_client([bor]app, aidx);
+                c.overtitle = "";
+                set_client(app, aidx, c);
+                update_title(wl, app, aidx);
+                bridge::input_pointer_leave(b, c.cid, ev.time_ms, ev.x, ev.y);
+            } else {};
+        } else if (k == wayland::WL_EV_POINTER_SCROLL) {
+            if (not app.omni_open) {
+                var aidx: int = active_client_idx([bor]app);
+                if (aidx >= 0) {
+                    bridge::input_scroll(b, app.clients[aidx].cid, ev.time_ms, ev.mods, ev.dx, ev.dy, false, app.pointer_x, app.pointer_y);
+                } else {};
+            } else {};
+        } else {};
+        i = i + 1;
+    };
+    return;
+};
+
+pro destroy_client_at(b[bor]: bridge::Bridge, app[mut, bor]: App, idx: int): non = {
+    if (idx < 0 or idx >= .len(app.clients)) { return; } else {};
+    var cid: int = app.clients[idx].cid;
+    if (app.omni_cid == cid) {
+        handle_omnibar_cancel(app);
+    } else {};
+    bridge::view_destroy(b, cid);
+    remove_client_at(app, idx);
+    return;
+};
 
 pro handle_load_changed(
     b[bor]: bridge::Bridge,
+    wl[mut, bor]: wayland::WlClient,
     app[mut, bor]: App,
     idx: int,
     ev[bor]: bridge::BridgeEvent,
@@ -16,59 +172,51 @@ pro handle_load_changed(
         c.title = ev_uri;
         c.is_https = false;
         c.insecure = false;
-        if (c.errorpage) {
-            c.errorpage = false;
-        } else {
-            bridge::clear_failed_cert(b, c.cid);
-        };
+        if (c.errorpage) { c.errorpage = false; } else { bridge::clear_failed_cert(b, c.cid); };
         var inst_id: str = c.instance_id;
         set_client(app, idx, c);
-        set_uri_parameters(b, app, idx, ev_uri, core::LOAD_TRANSIENT);
+        set_uri_parameters(b, wl, app, idx, ev_uri, core::LOAD_TRANSIENT);
         app.dbus.emit_uri_changed(inst_id, ev_uri);
-    } else {
-        if (ev.code == bridge::LOAD_REDIRECTED) {
-            var[mut] c: ClientState = get_client([bor]app, idx);
-            c.uri = ev_uri;
-            c.title = ev_uri;
-            var inst_id: str = c.instance_id;
-            set_client(app, idx, c);
-            set_uri_parameters(b, app, idx, ev_uri, core::LOAD_TRANSIENT);
-            app.dbus.emit_uri_changed(inst_id, ev_uri);
-        } else {
-            if (ev.code == bridge::LOAD_COMMITTED) {
-                var[mut] c: ClientState = get_client([bor]app, idx);
-                c.uri = ev_uri;
-                c.title = ev_uri;
-                var ti: bridge::TlsInfo = bridge::get_tls_info(b, c.cid);
-                c.is_https = ti.is_https;
-                c.tls_err = ti.err_flags;
-                var inst_id: str = c.instance_id;
-                set_client(app, idx, c);
-                set_uri_parameters(b, app, idx, ev_uri, core::LOAD_COMMITTED);
-                app.dbus.emit_uri_changed(inst_id, ev_uri);
-            } else {
-                if (ev.code == bridge::LOAD_FINISHED) {
-                    var[mut] c: ClientState = get_client([bor]app, idx);
-                    c.uri = ev_uri;
-                    var hist_title: str = c.title;
-                    set_client(app, idx, c);
-                    set_uri_parameters(b, app, idx, ev_uri, core::LOAD_FINISHED);
-                    run_script(b, [bor]app, idx);
-                    if (app.cfg.params[core::P_EPHEMERAL].ival == 0) {
-                        core::record_surf_history(app.history_path, hist_title, ev_uri);
-                        app.surf_history = core::load_surf_history(app.history_path, 500);
-                    } else {};
-                } else {};
-            };
-        };
-    };
-    update_title(b, [bor]app, idx);
+    } else if (ev.code == bridge::LOAD_REDIRECTED) {
+        var[mut] c: ClientState = get_client([bor]app, idx);
+        c.uri = ev_uri;
+        c.title = ev_uri;
+        var inst_id: str = c.instance_id;
+        set_client(app, idx, c);
+        set_uri_parameters(b, wl, app, idx, ev_uri, core::LOAD_TRANSIENT);
+        app.dbus.emit_uri_changed(inst_id, ev_uri);
+    } else if (ev.code == bridge::LOAD_COMMITTED) {
+        var[mut] c: ClientState = get_client([bor]app, idx);
+        c.uri = ev_uri;
+        c.title = ev_uri;
+        var ti: bridge::TlsInfo = bridge::get_tls_info(b, c.cid);
+        c.is_https = ti.is_https;
+        c.tls_err = ti.err_flags;
+        var inst_id: str = c.instance_id;
+        set_client(app, idx, c);
+        set_uri_parameters(b, wl, app, idx, ev_uri, core::LOAD_COMMITTED);
+        app.dbus.emit_uri_changed(inst_id, ev_uri);
+    } else if (ev.code == bridge::LOAD_FINISHED) {
+        var[mut] c: ClientState = get_client([bor]app, idx);
+        c.uri = ev_uri;
+        var hist_title: str = c.title;
+        set_client(app, idx, c);
+        set_uri_parameters(b, wl, app, idx, ev_uri, core::LOAD_FINISHED);
+        run_script(b, [bor]app, idx);
+        if (app.cfg.params[core::P_EPHEMERAL].ival == 0) {
+            core::record_surf_history(app.history_path, hist_title, ev_uri);
+            app.surf_history = core::load_surf_history(app.history_path, 500);
+        } else {};
+    } else {};
+    update_title(wl, app, idx);
     return;
 };
 
-// Dispatch a single GTK/WebKit bridge event against application state.
-pro handle_bridge_event(
+// Dispatch a single pluggable web engine bridge event against application state.
+pro[exp] handle_bridge_event(
     b[bor]: bridge::Bridge,
+    wl[mut, bor]: wayland::WlClient,
+    comp[mut, bor]: render::Compositor,
     app[mut, bor]: App,
     ev[bor]: bridge::BridgeEvent,
 ): non = {
@@ -78,56 +226,58 @@ pro handle_bridge_event(
         var[mut] init_ps: vec[core::ParamEntry] = app.cfg.params;
         if (pidx >= 0) { init_ps = app.clients[pidx].cur_params; } else {};
         var inst_id: str = generate_instance_id(app, false);
-        var c: ClientState = new_client_state(ev.client_id, inst_id, init_ps);
+        var c: ClientState = new_client_state(ev.view_id, inst_id, init_ps);
         var nidx: int = push_client(app, c);
         apply_all_initial_settings(b, app, nidx);
         return;
     } else {};
-    if (k == bridge::EV_DECIDE_POLICY) {
-        handle_decide_policy(b, app, ev);
-        return;
-    } else {};
-    if (k == bridge::EV_PERMISSION_REQ) {
-        handle_permission_request(b, [bor]app, ev);
-        return;
-    } else {};
-    if (k == bridge::EV_TLS_FAILED) {
-        handle_tls_failed(b, app, ev);
-        return;
-    } else {};
-    if (k == bridge::EV_DOWNLOAD) {
-        download_uri(app, ev.str0, ev.str1);
-        return;
-    } else {};
+    if (k == bridge::EV_DECIDE_POLICY) { handle_decide_policy(b, app, ev); return; } else {};
+    if (k == bridge::EV_PERMISSION_REQ) { handle_permission_request(b, [bor]app, ev); return; } else {};
+    if (k == bridge::EV_TLS_FAILED) { handle_tls_failed(b, wl, app, ev); return; } else {};
+    if (k == bridge::EV_DOWNLOAD) { download_uri(app, ev.str0, ev.str1); return; } else {};
 
-    var idx: int = find_client_idx_by_cid([bor]app, ev.client_id);
+    var idx: int = find_client_idx_by_cid([bor]app, ev.view_id);
     if (idx < 0) { return; } else {};
 
-    if (k == bridge::EV_READY_TO_SHOW) {
-        show_client_view(b, app, idx);
+    if (k == bridge::EV_FRAME_READY) {
+        var fr: bridge::FrameInfo = bridge::frame_acquire(b, ev.view_id);
+        if (fr.ok) {
+            if (idx == active_client_idx([bor]app)) {
+                if (fr.kind == bridge::FRAME_DMABUF and comp.gpu_ok) {
+                    if (comp.upload_engine_dmabuf(fr.fd, fr.width, fr.height, fr.format, fr.stride, fr.offset, fr.mod_lo, fr.mod_hi)) {
+                        app.dirty_present = true;
+                    } else {};
+                } else if (fr.kind == bridge::FRAME_SHM and fr.width > 0 and fr.height > 0) {
+                    var need: int = .max(fr.stride * fr.height, fr.width * fr.height * 4);
+                    ensure_shm_scratch(app, need);
+                    var got: int = bridge::frame_copy_shm(b, ev.view_id, [mut, bor]app.shm_scratch);
+                    if (got > 0) {
+                        comp.upload_engine_shm([bor]app.shm_scratch, fr.width, fr.height, fr.stride);
+                        app.dirty_present = true;
+                    } else {};
+                } else {};
+            } else {};
+            bridge::frame_release(b, ev.view_id, fr.frame_id);
+        } else {};
         return;
     } else {};
-    if (k == bridge::EV_LOAD_CHANGED) {
-        handle_load_changed(b, app, idx, ev);
-        return;
-    } else {};
+    if (k == bridge::EV_CURSOR_CHANGED) { wl.set_cursor_name(ev.str0); return; } else {};
+    if (k == bridge::EV_READY_TO_SHOW) { show_client_view(b, wl, app, idx); return; } else {};
+    if (k == bridge::EV_LOAD_CHANGED) { handle_load_changed(b, wl, app, idx, ev); return; } else {};
     if (k == bridge::EV_PROGRESS) {
         var[mut] c: ClientState = get_client([bor]app, idx);
         c.progress = ev.ival;
         set_client(app, idx, c);
-        if (app.theme_cfg.show_progress_bar) {
-            bridge::ui_set_progress(b, ev.client_id, ev.ival);
-        } else {
-            bridge::ui_set_progress(b, ev.client_id, 0);
-        };
-        update_title(b, [bor]app, idx);
+        app.dirty_overlay = true;
+        app.dirty_present = true;
+        update_title(wl, app, idx);
         return;
     } else {};
     if (k == bridge::EV_TITLE) {
         var[mut] c: ClientState = get_client([bor]app, idx);
         c.title = ev.str0;
         set_client(app, idx, c);
-        update_title(b, [bor]app, idx);
+        update_title(wl, app, idx);
         return;
     } else {};
     if (k == bridge::EV_MOUSE_TARGET) {
@@ -137,85 +287,26 @@ pro handle_bridge_event(
         c.media_uri = ev.str1;
         c.overtitle = ev.str0;
         set_client(app, idx, c);
-        update_title(b, [bor]app, idx);
-        return;
-    } else {};
-    if (k == bridge::EV_KEY_MATCH) {
-        dispatch_key_bind(b, app, idx, ev.code);
-        return;
-    } else {};
-    if (k == bridge::EV_BUTTON_MATCH) {
-        dispatch_button_bind(b, app, idx, ev.code, ev.str0, ev.str1);
+        update_title(wl, app, idx);
         return;
     } else {};
     if (k == bridge::EV_INSECURE_CONTENT) {
         var[mut] c: ClientState = get_client([bor]app, idx);
         c.insecure = true;
         set_client(app, idx, c);
-        update_title(b, [bor]app, idx);
+        update_title(wl, app, idx);
         return;
     } else {};
     if (k == bridge::EV_WEB_PROC_TERMINATED) {
         var nl: str = .byte_to_str(10);
         var[mut] reason: str = "terminated";
-        if (ev.code == bridge::TERM_CRASHED) { reason = "crashed"; } else {
-            if (ev.code == bridge::TERM_EXCEEDED_MEMORY) { reason = "no memory"; } else {};
-        };
+        if (ev.code == bridge::TERM_CRASHED) { reason = "crashed"; }
+        else if (ev.code == bridge::TERM_EXCEEDED_MEMORY) { reason = "no memory"; } else {};
         std::io::write_err("web process terminated: " + reason + nl);
-        bridge::client_destroy_window(b, ev.client_id);
+        destroy_client_at(b, app, idx);
         return;
     } else {};
-    if (k == bridge::EV_CLOSE_VIEW) {
-        bridge::client_destroy_window(b, ev.client_id);
-        return;
-    } else {};
-    if (k == bridge::EV_DESTROY_WIN) {
-        if (app.omni_cid == ev.client_id) {
-            app.omni_cid = 0;
-            app.omni_items = {};
-        } else {};
-        bridge::client_stop_and_drop(b, ev.client_id);
-        remove_client_at(app, idx);
-        return;
-    } else {};
-    if (k == bridge::EV_WINDOW_STATE) {
-        var[mut] c: ClientState = get_client([bor]app, idx);
-        c.fullscreen = ev.code != 0;
-        set_client(app, idx, c);
-        return;
-    } else {};
-    if (k == bridge::EV_ENTER_NOTIFY) {
-        var[mut] c: ClientState = get_client([bor]app, idx);
-        c.overtitle = c.target_uri;
-        set_client(app, idx, c);
-        update_title(b, [bor]app, idx);
-        return;
-    } else {};
-    if (k == bridge::EV_LEAVE_NOTIFY) {
-        var[mut] c: ClientState = get_client([bor]app, idx);
-        c.overtitle = "";
-        set_client(app, idx, c);
-        update_title(b, [bor]app, idx);
-        return;
-    } else {};
-    if (k == bridge::EV_CLIPBOARD_TEXT) {
-        if (.len(ev.str0) > 0) {
-            load_uri(b, app, idx, ev.str0);
-        } else {};
-        return;
-    } else {};
-    if (k == bridge::EV_OMNIBAR_CHANGED) {
-        refresh_omnibar_results(b, app, ev.client_id, ev.code, ev.str0);
-        return;
-    } else {};
-    if (k == bridge::EV_OMNIBAR_SUBMIT) {
-        handle_omnibar_submit(b, app, ev.client_id, ev.code, ev.ival, ev.str0);
-        return;
-    } else {};
-    if (k == bridge::EV_OMNIBAR_CANCEL) {
-        handle_omnibar_cancel(b, app, ev.client_id);
-        return;
-    } else {};
+    if (k == bridge::EV_CLOSE_VIEW) { destroy_client_at(b, app, idx); return; } else {};
     return;
 };
 
@@ -238,7 +329,11 @@ pro apply_dark_mode_all(b[bor]: bridge::Bridge, app[mut, bor]: App, dark: bol): 
 };
 
 // Poll D-Bus session bus for surf IPC method calls and portal color-scheme changes.
-pro handle_dbus_events(b[bor]: bridge::Bridge, app[mut, bor]: App): non = {
+pro[exp] handle_dbus_events(
+    b[bor]: bridge::Bridge,
+    wl[mut, bor]: wayland::WlClient,
+    app[mut, bor]: App,
+): non = {
     if (app.dbus.fd_handle() < 0) { return; } else {};
     var ev_mask: int = app.dbus.poll_events();
     if (.bit_and(ev_mask, ipc::DBUS_EV_CALL) != 0) {
@@ -249,43 +344,33 @@ pro handle_dbus_events(b[bor]: bridge::Bridge, app[mut, bor]: App): non = {
             if (call.member == "ListInstances") {
                 var[mut] ids: vec[str] = {};
                 var[mut] ci: int = 0;
-                loop (ci < .len(app.clients)) {
-                    ids.push(app.clients[ci].instance_id);
-                    ci = ci + 1;
-                };
+                loop (ci < .len(app.clients)) { ids.push(app.clients[ci].instance_id); ci = ci + 1; };
                 app.dbus.reply_string_array([bor]call, [bor]ids);
-            } else {
-                if (call.member == "GetURI") {
-                    var idx: int = find_client_idx_by_instance_id([bor]app, call.arg0);
-                    if (idx >= 0) {
-                        var u: str = get_client_uri(b, [bor]app, idx);
-                        app.dbus.reply_string([bor]call, u);
-                    } else {
-                        app.dbus.reply_error([bor]call, "org.suckless.surf.Error.NotFound", "Instance not found: " + call.arg0);
-                    };
+            } else if (call.member == "GetURI") {
+                var idx: int = find_client_idx_by_instance_id([bor]app, call.arg0);
+                if (idx >= 0) {
+                    app.dbus.reply_string([bor]call, get_client_uri(b, [bor]app, idx));
                 } else {
-                    if (call.member == "Go") {
-                        var idx: int = find_client_idx_by_instance_id([bor]app, call.arg0);
-                        if (idx >= 0) {
-                            load_uri(b, app, idx, call.arg1);
-                            app.dbus.reply_empty([bor]call);
-                        } else {
-                            app.dbus.reply_error([bor]call, "org.suckless.surf.Error.NotFound", "Instance not found: " + call.arg0);
-                        };
-                    } else {
-                        if (call.member == "Find") {
-                            var idx: int = find_client_idx_by_instance_id([bor]app, call.arg0);
-                            if (idx >= 0) {
-                                find_text(b, app, idx, call.arg1);
-                                app.dbus.reply_empty([bor]call);
-                            } else {
-                                app.dbus.reply_error([bor]call, "org.suckless.surf.Error.NotFound", "Instance not found: " + call.arg0);
-                            };
-                        } else {
-                            app.dbus.reply_error([bor]call, "org.freedesktop.DBus.Error.UnknownMethod", "Unknown method: " + call.member);
-                        };
-                    };
+                    app.dbus.reply_error([bor]call, "org.suckless.surf.Error.NotFound", "Instance not found: " + call.arg0);
                 };
+            } else if (call.member == "Go") {
+                var idx: int = find_client_idx_by_instance_id([bor]app, call.arg0);
+                if (idx >= 0) {
+                    load_uri(b, wl, app, idx, call.arg1);
+                    app.dbus.reply_empty([bor]call);
+                } else {
+                    app.dbus.reply_error([bor]call, "org.suckless.surf.Error.NotFound", "Instance not found: " + call.arg0);
+                };
+            } else if (call.member == "Find") {
+                var idx: int = find_client_idx_by_instance_id([bor]app, call.arg0);
+                if (idx >= 0) {
+                    find_text(b, app, idx, call.arg1);
+                    app.dbus.reply_empty([bor]call);
+                } else {
+                    app.dbus.reply_error([bor]call, "org.suckless.surf.Error.NotFound", "Instance not found: " + call.arg0);
+                };
+            } else {
+                app.dbus.reply_error([bor]call, "org.freedesktop.DBus.Error.UnknownMethod", "Unknown method: " + call.member);
             };
             i = i + 1;
         };
@@ -294,13 +379,10 @@ pro handle_dbus_events(b[bor]: bridge::Bridge, app[mut, bor]: App): non = {
     if (.bit_and(ev_mask, ipc::DBUS_EV_COLOR_SCHEME) != 0) {
         var cs: int = app.dbus.color_scheme_val();
         app.prefer_light = (cs == 2);
-        apply_ui_theme(b, [bor]app);
+        apply_ui_theme(app);
         if (app.cfg.dark_mode_auto) {
-            if (cs == 1) {
-                apply_dark_mode_all(b, app, true);
-            } else {
-                if (cs == 2) { apply_dark_mode_all(b, app, false); } else {};
-            };
+            if (cs == 1) { apply_dark_mode_all(b, app, true); }
+            else if (cs == 2) { apply_dark_mode_all(b, app, false); } else {};
         } else {};
     } else {};
     return;
@@ -308,12 +390,17 @@ pro handle_dbus_events(b[bor]: bridge::Bridge, app[mut, bor]: App): non = {
 
 fun resolve_rpc_client_idx(app[bor]: App, id: str): int = {
     if (.len(app.clients) == 0) { return 0 - 1; } else {};
-    if (.len(id) == 0 or id == "active" or id == "first") { return 0; } else {};
+    if (.len(id) == 0 or id == "active") { return active_client_idx(app); } else {};
+    if (id == "first") { return 0; } else {};
     return find_client_idx_by_instance_id(app, id);
 };
 
 // Poll and dispatch local Unix socket RPC requests.
-pro handle_rpc_events(b[bor]: bridge::Bridge, app[mut, bor]: App): non = {
+pro[exp] handle_rpc_events(
+    b[bor]: bridge::Bridge,
+    wl[mut, bor]: wayland::WlClient,
+    app[mut, bor]: App,
+): non = {
     var reqs: vec[ipc::RpcRequest] = app.rpc.poll_requests();
     var sp: str = .byte_to_str(32);
     var[mut] i: int = 0;
@@ -321,67 +408,39 @@ pro handle_rpc_events(b[bor]: bridge::Bridge, app[mut, bor]: App): non = {
         var req: ipc::RpcRequest = reqs[i];
         if (req.cmd == "ping") {
             app.rpc.reply(req.client_fd, "ok pong");
+        } else if (req.cmd == "list") {
+            var[mut] line: str = "ok";
+            var[mut] ci: int = 0;
+            loop (ci < .len(app.clients)) { line = line + sp + app.clients[ci].instance_id; ci = ci + 1; };
+            app.rpc.reply(req.client_fd, line);
+        } else if (req.cmd == "uri") {
+            var idx: int = resolve_rpc_client_idx([bor]app, req.id);
+            if (idx >= 0) { app.rpc.reply(req.client_fd, "ok " + get_client_uri(b, [bor]app, idx)); }
+            else { app.rpc.reply(req.client_fd, "err instance not found"); };
+        } else if (req.cmd == "go") {
+            var idx: int = resolve_rpc_client_idx([bor]app, req.id);
+            if (idx >= 0 and .len(req.arg) > 0) {
+                load_uri(b, wl, app, idx, req.arg);
+                app.rpc.reply(req.client_fd, "ok");
+            } else { app.rpc.reply(req.client_fd, "err invalid instance or uri"); };
+        } else if (req.cmd == "find") {
+            var idx: int = resolve_rpc_client_idx([bor]app, req.id);
+            if (idx >= 0) { find_text(b, app, idx, req.arg); app.rpc.reply(req.client_fd, "ok"); }
+            else { app.rpc.reply(req.client_fd, "err instance not found"); };
+        } else if (req.cmd == "reload") {
+            var idx: int = resolve_rpc_client_idx([bor]app, req.id);
+            if (idx >= 0) {
+                reload_client(b, [bor]app, idx, req.arg == "hard" or req.arg == .byte_to_str(49));
+                app.rpc.reply(req.client_fd, "ok");
+            } else { app.rpc.reply(req.client_fd, "err instance not found"); };
+        } else if (req.cmd == "eval") {
+            var idx: int = resolve_rpc_client_idx([bor]app, req.id);
+            if (idx >= 0 and .len(req.arg) > 0) {
+                bridge::view_eval_js(b, app.clients[idx].cid, req.arg, false);
+                app.rpc.reply(req.client_fd, "ok");
+            } else { app.rpc.reply(req.client_fd, "err invalid instance or script"); };
         } else {
-            if (req.cmd == "list") {
-                var[mut] line: str = "ok";
-                var[mut] ci: int = 0;
-                loop (ci < .len(app.clients)) {
-                    line = line + sp + app.clients[ci].instance_id;
-                    ci = ci + 1;
-                };
-                app.rpc.reply(req.client_fd, line);
-            } else {
-                if (req.cmd == "uri") {
-                    var idx: int = resolve_rpc_client_idx([bor]app, req.id);
-                    if (idx >= 0) {
-                        app.rpc.reply(req.client_fd, "ok " + get_client_uri(b, [bor]app, idx));
-                    } else {
-                        app.rpc.reply(req.client_fd, "err instance not found");
-                    };
-                } else {
-                    if (req.cmd == "go") {
-                        var idx: int = resolve_rpc_client_idx([bor]app, req.id);
-                        if (idx >= 0 and .len(req.arg) > 0) {
-                            load_uri(b, app, idx, req.arg);
-                            app.rpc.reply(req.client_fd, "ok");
-                        } else {
-                            app.rpc.reply(req.client_fd, "err invalid instance or uri");
-                        };
-                    } else {
-                        if (req.cmd == "find") {
-                            var idx: int = resolve_rpc_client_idx([bor]app, req.id);
-                            if (idx >= 0) {
-                                find_text(b, app, idx, req.arg);
-                                app.rpc.reply(req.client_fd, "ok");
-                            } else {
-                                app.rpc.reply(req.client_fd, "err instance not found");
-                            };
-                        } else {
-                            if (req.cmd == "reload") {
-                                var idx: int = resolve_rpc_client_idx([bor]app, req.id);
-                                if (idx >= 0) {
-                                    reload_client(b, [bor]app, idx, req.arg == "hard" or req.arg == .byte_to_str(49));
-                                    app.rpc.reply(req.client_fd, "ok");
-                                } else {
-                                    app.rpc.reply(req.client_fd, "err instance not found");
-                                };
-                            } else {
-                                if (req.cmd == "eval") {
-                                    var idx: int = resolve_rpc_client_idx([bor]app, req.id);
-                                    if (idx >= 0 and .len(req.arg) > 0) {
-                                        bridge::view_eval_js(b, app.clients[idx].cid, req.arg, false);
-                                        app.rpc.reply(req.client_fd, "ok");
-                                    } else {
-                                        app.rpc.reply(req.client_fd, "err invalid instance or script");
-                                    };
-                                } else {
-                                    app.rpc.reply(req.client_fd, "err unknown command: " + req.cmd);
-                                };
-                            };
-                        };
-                    };
-                };
-            };
+            app.rpc.reply(req.client_fd, "err unknown command: " + req.cmd);
         };
         i = i + 1;
     };

@@ -202,10 +202,15 @@ fun[exp] apply_lua_patch(
                                                             var se: str = std::strn::trim(sitem.value);
                                                             if (.len(se) > 0) { default_engine = se; } else {};
                                                         } else {
-                                                            var spidx: int = param_idx_from_key(sitem.key);
-                                                            if (spidx >= 0) {
-                                                                ps = core::param_set_str(ps, spidx, sitem.value, core::PRIO_DEFAULT);
-                                                            } else {};
+                                                            if (sitem.key == "engine") {
+                                                                var en: str = std::strn::to_lower(std::strn::trim(sitem.value));
+                                                                if (.len(en) > 0) { cfg.engine_name = en; } else {};
+                                                            } else {
+                                                                var spidx: int = param_idx_from_key(sitem.key);
+                                                                if (spidx >= 0) {
+                                                                    ps = core::param_set_str(ps, spidx, sitem.value, core::PRIO_DEFAULT);
+                                                                } else {};
+                                                            };
                                                         };
                                                     };
                                                 };
@@ -446,6 +451,7 @@ pro[exp] apply_cli_overrides(base: core::Config, cli_res[bor]: cli::CliResult): 
     if (.len(cli_res.backend_hint) > 0 and cli_res.backend_hint != "auto") {
         cfg.backend_hint = cli_res.backend_hint;
     } else {};
+    if (.len(cli_res.engine_name) > 0) { cfg.engine_name = cli_res.engine_name; } else {};
     if (.len(cli_res.instance_id) > 0) { cfg.instance_id = cli_res.instance_id; } else {};
     if (cli_res.show_xid) { cfg.show_xid = true; } else {};
 

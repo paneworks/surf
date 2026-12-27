@@ -6,6 +6,8 @@ use cli: loc = {"../cli"};
 use config: loc = {"../config"};
 use ipc: loc = {"../ipc"};
 use bridge: loc = {"../platform"};
+use wayland: loc = {"../wayland"};
+use render: loc = {"../render"};
 
 con[exp] VERSION: str = "0.1.0";
 

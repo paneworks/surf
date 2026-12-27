@@ -41,6 +41,11 @@ typ[exp] App: rec = {
     sig_fd: int,
     ino_fd: int,
     running: bol,
+    want_quit: bol,
+    use_dmabuf: bol,
+    dirty_overlay: bol,
+    dirty_present: bol,
+    shm_scratch: vec[u8],
     theme_cfg: core::ThemeConfig,
     prefer_light: bol,
     engines: vec[core::SearchEngine],
@@ -52,9 +57,18 @@ typ[exp] App: rec = {
     mozilla_loaded_at_ms: int,
     custom_sources: vec[core::SourceDef],
     lua_session: config::LuaSession,
+    omni_open: bol,
     omni_cid: int,
     omni_mode: int,
+    omni_text: str,
+    omni_badge: str,
+    omni_hint: str,
+    omni_selected: int,
     omni_items: vec[core::SourceItem],
+    status_text: str,
+    status_visible: bol,
+    pointer_x: flt,
+    pointer_y: flt,
 };
 
 // Read the current process PID from /proc/self/status.
@@ -111,6 +125,12 @@ fun[exp] new_client_state(
         mod_params = empty_mod_params(),
         shown = false,
     };
+};
+
+fun[exp] active_client_idx(app[bor]: App): int = {
+    var n: int = .len(app.clients);
+    if (n == 0) { return 0 - 1; } else {};
+    return n - 1;
 };
 
 fun[exp] find_client_idx_by_cid(app[bor]: App, cid: int): int = {
@@ -177,30 +197,6 @@ pro[exp] generate_instance_id(app[mut, bor]: App, prefer_cli: bol): str = {
     return "surf" + dash + std::fmt::int_to_str(app.pid) + dash + std::fmt::int_to_str(seq);
 };
 
-// Push kiosk flag and declarative key/mouse bindings into the C bridge.
-pro[exp] sync_binds_to_bridge(b[bor]: bridge::Bridge, app[bor]: App): non = {
-    var kiosk: bol = app.cfg.params[core::P_KIOSK_MODE].ival != 0;
-    bridge::set_kiosk(b, kiosk);
-    bridge::clear_binds(b);
-
-    var kn: int = .len(app.keys);
-    var[mut] ki: int = 0;
-    loop (ki < kn) {
-        var kb: core::KeyBind = app.keys[ki];
-        bridge::add_key_bind(b, ki, kb.mod, kb.keyval);
-        ki = ki + 1;
-    };
-
-    var bn: int = .len(app.buttons);
-    var[mut] bi: int = 0;
-    loop (bi < bn) {
-        var bb: core::ButtonBind = app.buttons[bi];
-        bridge::add_btn_bind(b, bi, bb.target, bb.mask, bb.button, bb.stop_event);
-        bi = bi + 1;
-    };
-    return;
-};
-
 // Expand and create configured files and directories, then compile regex rules.
 pro[exp] setup_filesystem(cfg: core::Config, home_dir: str): core::Config = {
     var[mut] out: core::Config = cfg;
@@ -262,5 +258,57 @@ pro[exp] reap_children(app[mut, bor]: App): non = {
         i = i + 1;
     };
     app.children = alive;
+    return;
+};
+
+fun[exp] fold_ascii_keyval(keyval: int): int = {
+    if (keyval >= 65 and keyval <= 90) { return keyval + 32; } else {};
+    return keyval;
+};
+
+fun[exp] normalize_mods(wl_mods: int): int = {
+    var[mut] m: int = .bit_and(wl_mods, core::CLEANMASK_BITS);
+    if (.bit_and(wl_mods, wayland::WL_MOD_SUPER) != 0) {
+        m = .bit_or(m, core::MOD_SUPER);
+    } else {};
+    return m;
+};
+
+fun[exp] match_key_bind(app[bor]: App, mods: int, keyval: int): int = {
+    if (app.cfg.params[core::P_KIOSK_MODE].ival != 0) { return 0 - 1; } else {};
+    var cm: int = normalize_mods(mods);
+    var kv: int = fold_ascii_keyval(keyval);
+    var n: int = .len(app.keys);
+    var[mut] i: int = 0;
+    loop (i < n) {
+        var kb: core::KeyBind = app.keys[i];
+        var kbm: int = .bit_or(.bit_and(kb.mod, core::CLEANMASK_BITS), .bit_and(kb.mod, core::MOD_SUPER));
+        if (kbm == cm and fold_ascii_keyval(kb.keyval) == kv) { return i; } else {};
+        i = i + 1;
+    };
+    return 0 - 1;
+};
+
+fun[exp] match_button_bind(app[bor]: App, hit_ctx: int, mods: int, button: int): int = {
+    if (app.cfg.params[core::P_KIOSK_MODE].ival != 0) { return 0 - 1; } else {};
+    var cm: int = normalize_mods(mods);
+    var n: int = .len(app.buttons);
+    var[mut] i: int = 0;
+    loop (i < n) {
+        var bb: core::ButtonBind = app.buttons[i];
+        var bbm: int = .bit_or(.bit_and(bb.mask, core::CLEANMASK_BITS), .bit_and(bb.mask, core::MOD_SUPER));
+        var ctx_ok: bol = (bb.target == core::ON_ANY) or (.bit_and(hit_ctx, bb.target) != 0);
+        if (ctx_ok and bbm == cm and bb.button == button) { return i; } else {};
+        i = i + 1;
+    };
+    return 0 - 1;
+};
+
+pro[exp] ensure_shm_scratch(app[mut, bor]: App, need: int): non = {
+    if (.len(app.shm_scratch) >= need) { return; } else {};
+    var[mut] buf: vec[u8] = app.shm_scratch;
+    buf.reserve(need);
+    loop (.len(buf) < need) { buf.push(0); };
+    app.shm_scratch = buf;
     return;
 };

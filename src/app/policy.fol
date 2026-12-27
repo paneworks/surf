@@ -1,13 +1,13 @@
-// WebKit navigation/resource policy, permission request, and TLS failure handlers.
+// Web engine navigation/resource policy, permission request, and TLS failure handlers.
 
-// Decide navigation, new-window, and response policies for WebKit policy decisions.
+// Decide navigation, new-window, and response policies for engine policy decisions.
 pro[exp] handle_decide_policy(
     b[bor]: bridge::Bridge,
     app[mut, bor]: App,
     ev[bor]: bridge::BridgeEvent,
 ): non = {
     var decision_id: int = ev.aux_id;
-    var idx: int = find_client_idx_by_cid([bor]app, ev.client_id);
+    var idx: int = find_client_idx_by_cid([bor]app, ev.view_id);
     if (idx < 0) {
         bridge::policy_respond(b, decision_id, false);
         return;
@@ -64,14 +64,14 @@ pro[exp] handle_decide_policy(
     return;
 };
 
-// Respond to WebKit geolocation, microphone, and webcam permission requests.
+// Respond to geolocation, microphone, and webcam permission requests.
 pro[exp] handle_permission_request(
     b[bor]: bridge::Bridge,
     app[bor]: App,
     ev[bor]: bridge::BridgeEvent,
 ): non = {
     var perm_id: int = ev.aux_id;
-    var idx: int = find_client_idx_by_cid(app, ev.client_id);
+    var idx: int = find_client_idx_by_cid(app, ev.view_id);
     if (idx < 0) {
         bridge::permission_respond(b, perm_id, false);
         return;
@@ -97,10 +97,11 @@ pro[exp] handle_permission_request(
 // Record TLS certificate failure details and load the alternate diagnostic HTML page.
 pro[exp] handle_tls_failed(
     b[bor]: bridge::Bridge,
+    wl[mut, bor]: wayland::WlClient,
     app[mut, bor]: App,
     ev[bor]: bridge::BridgeEvent,
 ): non = {
-    var idx: int = find_client_idx_by_cid([bor]app, ev.client_id);
+    var idx: int = find_client_idx_by_cid([bor]app, ev.view_id);
     if (idx < 0) { return; } else {};
     var[mut] c: ClientState = get_client([bor]app, idx);
     c.tls_err = ev.flags;
@@ -109,6 +110,6 @@ pro[exp] handle_tls_failed(
 
     var html: str = core::format_tls_error_html(ev.str0, ev.flags, ev.str1);
     bridge::view_load_alternate_html(b, c.cid, html, ev.str0);
-    update_title(b, [bor]app, idx);
+    update_title(wl, app, idx);
     return;
 };
