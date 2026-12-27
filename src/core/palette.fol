@@ -16,10 +16,32 @@ typ[exp] WebThemeConfig: rec = {
 };
 
 typ[exp] WebTokens: rec = {
-    is_light: bol, bg: int, s1: int, s2: int, s3: int,
-    border: int, border_strong: int, fg: int, muted: int,
-    accent: int, on_accent: int, accent2: int, sel_bg: int,
-    ok: int, warn: int, bad: int,
+    is_light: bol,
+    sunken: int,
+    bg: int,
+    s1: int,
+    s2: int,
+    s3: int,
+    border: int,
+    border_strong: int,
+    fg: int,
+    fg2: int,
+    muted: int,
+    accent: int,
+    accent_deep: int,
+    on_accent: int,
+    accent2: int,
+    sel_bg: int,
+    ok: int,
+    warn: int,
+    bad: int,
+    hue_red: int,
+    hue_orange: int,
+    hue_yellow: int,
+    hue_green: int,
+    hue_cyan: int,
+    hue_blue: int,
+    hue_purple: int,
 };
 
 typ PalScanStr: rec = { ok: bol, val: str, next: int };
@@ -311,76 +333,9 @@ fun pal_slot(pal[bor]: AnsiPalette, idx: int, fb: int): int = {
     return fb;
 };
 
-fun pal_chroma(rgb: int): int = {
-    var r: int = .bit_and(.shr(rgb, 16), 255);
-    var g: int = .bit_and(.shr(rgb, 8), 255);
-    var b: int = .bit_and(rgb, 255);
-    return .max(r, .max(g, b)) - .min(r, .min(g, b));
-};
-
-fun pal_pick_accent2(pal[bor]: AnsiPalette, accent: int): int = {
-    var slots: vec[int] = { 2, 5, 6, 4 };
-    var[mut] fb_c: int = 0 - 1;
-    var[mut] i: int = 0;
-    loop (i < 4) {
-        var c: int = pal_slot(pal, slots[i], 0 - 1);
-        if (c >= 0 and c != accent) {
-            if (pal_chroma(c) >= 18) { return c; } else {};
-            if (fb_c < 0) { fb_c = c; } else {};
-        } else {};
-        i = i + 1;
-    };
-    if (fb_c >= 0) { return fb_c; } else {};
-    if (accent != 0xbb9af7) { return 0xbb9af7; } else {};
-    return 0x7dcfff;
-};
-
 // Derive elevation, foreground, accent, and status tokens from an AnsiPalette.
 fun[exp] derive_web_tokens(pal[bor]: AnsiPalette): WebTokens = {
-    var[mut] bg: int = pal.bg;
-    if (bg < 0) { if (pal.is_light) { bg = 0xf5f5f5; } else { bg = 0x1a1b26; }; } else {};
-    var[mut] fg: int = pal.fg;
-    if (fg < 0) { if (pal.is_light) { fg = 0x1e2030; } else { fg = 0xc0caf5; }; } else {};
-    var[mut] accent: int = pal_slot(pal, 4, pal_slot(pal, 1, 0x7aa2f7));
-    if (pal.cursor >= 0 and pal.cursor != bg and pal.cursor != fg) { accent = pal.cursor; } else {};
-    var accent2: int = pal_pick_accent2(pal, accent);
-    var[mut] s1: int = mix_rgb(bg, fg, 6);
-    var[mut] s2: int = mix_rgb(bg, fg, 12);
-    var[mut] s3: int = mix_rgb(bg, fg, 18);
-    var[mut] border: int = mix_rgb(bg, fg, 22);
-    var[mut] border_strong: int = mix_rgb(bg, accent, 38);
-    if (pal.is_light) {
-        s1 = mix_rgb(bg, fg, 5); s2 = mix_rgb(bg, fg, 10); s3 = mix_rgb(bg, fg, 16);
-        border = mix_rgb(bg, fg, 22); border_strong = mix_rgb(bg, accent, 32);
-    } else {
-        var c236: int = pal_slot(pal, 236, 0 - 1);
-        var c237: int = pal_slot(pal, 237, 0 - 1);
-        var c238: int = pal_slot(pal, 238, 0 - 1);
-        if (c236 >= 0 and c237 >= 0 and c238 >= 0) {
-            s1 = mix_rgb(bg, c236, 65); s2 = c236; s3 = c237;
-            border = c238; border_strong = pal_slot(pal, 239, mix_rgb(c238, fg, 18));
-        } else {};
-    };
-    var muted: int = mix_rgb(fg, bg, 36);
-    var sel_bg: int = mix_rgb(bg, accent, 32);
-    var[mut] on_accent: int = 0x11131a;
-    if (th_is_dark_rgb(accent)) { on_accent = 0xffffff; } else {};
-    var[mut] ok_c: int = pal_slot(pal, 2, 0x83d89a);
-    var[mut] warn_c: int = pal_slot(pal, 3, 0xf1c268);
-    var[mut] bad_c: int = pal_slot(pal, 1, 0xf7768e);
-    if (pal.is_light) {
-        ok_c = pal_slot(pal, 2, 0x176530); warn_c = pal_slot(pal, 3, 0x815300); bad_c = pal_slot(pal, 1, 0xac2933);
-    } else {};
-    if (accent == pal_slot(pal, 1, 0 - 1)) {
-        if (pal.is_light) { ok_c = 0x176530; warn_c = 0x815300; bad_c = 0xac2933; }
-        else { ok_c = 0x83d89a; warn_c = 0xf1c268; bad_c = 0xf7768e; };
-    } else {};
-    return {
-        is_light = pal.is_light, bg = bg, s1 = s1, s2 = s2, s3 = s3,
-        border = border, border_strong = border_strong, fg = fg, muted = muted,
-        accent = accent, on_accent = on_accent, accent2 = accent2, sel_bg = sel_bg,
-        ok = ok_c, warn = warn_c, bad = bad_c,
-    };
+    return derive_oklch_tokens(pal);
 };
 
 // Build a browser UI palette from a live AnsiPalette, honoring skin and accent override.
@@ -388,26 +343,28 @@ fun[exp] palette_to_ui_palette(pal[bor]: AnsiPalette, cfg[bor]: ThemeConfig): Ui
     if (not pal.loaded) { return resolve_palette(cfg, pal.is_light); } else {};
     var t: WebTokens = derive_web_tokens(pal);
     var[mut] primary: int = t.accent;
+    var[mut] on_pri: int = t.on_accent;
     if (.len(cfg.accent_hex) > 0) {
         var parsed_acc: int = parse_hex_rgb(cfg.accent_hex);
-        if (parsed_acc >= 0) { primary = parsed_acc; } else {};
+        if (parsed_acc >= 0) {
+            primary = parsed_acc;
+            on_pri = ok_on_accent(primary);
+        } else {};
     } else {};
-    var[mut] on_pri: int = 0x11131a;
-    if (th_is_dark_rgb(primary)) { on_pri = 0xffffff; } else {};
-    var[mut] pcont: int = mix_rgb(t.s1, primary, 26);
-    var[mut] scont: int = mix_rgb(t.s2, primary, 22);
-    if (t.is_light) { pcont = mix_rgb(0xffffff, primary, 20); scont = mix_rgb(t.s2, primary, 16); } else {};
+    var[mut] pcont: int = mix_oklab(t.s1, primary, 0.26);
+    var[mut] scont: int = mix_oklab(t.s2, primary, 0.22);
+    if (t.is_light) { pcont = mix_oklab(0xffffff, primary, 0.20); scont = mix_oklab(t.s2, primary, 0.16); } else {};
     var[mut] line: int = t.border;
     var[mut] line_s: int = t.border_strong;
     if (cfg.skin == SKIN_PIXEL) {
-        line = mix_rgb(t.s1, primary, 24); line_s = mix_rgb(t.s1, primary, 48);
+        line = mix_oklab(t.s1, primary, 0.24); line_s = mix_oklab(t.s1, primary, 0.48);
     } else if (cfg.skin == SKIN_MATERIAL) {
-        line = mix_rgb(t.s1, t.muted, 14); line_s = mix_rgb(t.s1, t.muted, 26);
+        line = mix_oklab(t.s1, t.muted, 0.14); line_s = mix_oklab(t.s1, t.fg2, 0.26);
     } else if (.len(cfg.accent_hex) > 0) {
-        line_s = mix_rgb(t.s1, primary, 38);
+        line_s = mix_oklab(t.s1, primary, 0.36);
     } else {};
     var[mut] tname: str = "palette";
-    if (std::strn::contains(pal.source_path, "lule")) { tname = "lule"; }
+    if (is_lule_palette(pal) or std::strn::contains(pal.source_path, "lule")) { tname = "lule"; }
     else if (std::strn::contains(pal.source_path, "wal")) { tname = "pywal"; } else {};
     return {
         skin = cfg.skin, theme_name = tname, is_light = t.is_light,

@@ -1,0 +1,281 @@
+// Pure-FOL Oklab/Oklch color math, WCAG contrast, and semantic token derivation.
+
+typ[exp] Oklch: rec = { l: flt, c: flt, h: flt };
+typ Oklab: rec = { l: flt, a: flt, b: flt };
+typ OkRgb: rec = { r: flt, g: flt, b: flt };
+
+fun ok_abs(x: flt): flt = { if (x < 0.0) { return 0.0 - x; } else {}; return x; };
+fun ok_min(a: flt, b: flt): flt = { if (a < b) { return a; } else {}; return b; };
+fun ok_max(a: flt, b: flt): flt = { if (a > b) { return a; } else {}; return b; };
+fun ok_clamp(x: flt, lo: flt, hi: flt): flt = { return ok_min(hi, ok_max(lo, x)); };
+fun ok_pow_pos(x: flt, y: flt): flt = { if (x <= 0.0) { return 0.0; } else {}; return .exp(y * .ln(x)); };
+fun ok_sqrt(x: flt): flt = { if (x <= 0.0) { return 0.0; } else {}; return .exp(0.5 * .ln(x)); };
+
+fun ok_cbrt(x: flt): flt = {
+    if (x == 0.0) { return 0.0; } else {};
+    if (x > 0.0) { return .exp((1.0 / 3.0) * .ln(x)); } else {};
+    return 0.0 - .exp((1.0 / 3.0) * .ln(0.0 - x));
+};
+fun ok_wrap_deg(d: flt): flt = { var[mut] h: flt = d; loop (h < 0.0) { h = h + 360.0; }; loop (h >= 360.0) { h = h - 360.0; }; return h; };
+fun ok_hue_diff(a: flt, b: flt): flt = { var[mut] d: flt = ok_wrap_deg(b - a); if (d > 180.0) { d = d - 360.0; } else {}; return d; };
+
+// Range-reduced arctangent for non-negative input.
+fun ok_atan_pos(z: flt): flt = {
+    var[mut] inv: bol = false;
+    var[mut] v: flt = z;
+    if (v > 1.0) { inv = true; v = 1.0 / v; } else {};
+    var[mut] off: flt = 0.0;
+    if (v > 0.2679491924311227) {
+        v = ((v * 1.7320508075688772) - 1.0) / (1.7320508075688772 + v);
+        off = 0.5235987755982989;
+    } else {};
+    var v2: flt = v * v;
+    var poly: flt = v * (1.0 - (v2 * ((1.0 / 3.0) - (v2 * ((1.0 / 5.0) - (v2 * ((1.0 / 7.0) - (v2 / 9.0))))))));
+    var res: flt = off + poly;
+    if (inv) { return 1.5707963267948966 - res; } else {};
+    return res;
+};
+
+fun ok_atan2_deg(y: flt, x: flt): flt = {
+    if (x == 0.0 and y == 0.0) { return 0.0; } else {};
+    var[mut] rad: flt = 0.0;
+    if (x > 0.0) {
+        if (y >= 0.0) { rad = ok_atan_pos(y / x); } else { rad = 0.0 - ok_atan_pos((0.0 - y) / x); };
+    } else if (x < 0.0) {
+        if (y >= 0.0) { rad = 3.141592653589793 - ok_atan_pos(y / (0.0 - x)); }
+        else { rad = ok_atan_pos((0.0 - y) / (0.0 - x)) - 3.141592653589793; };
+    } else if (y > 0.0) { rad = 1.5707963267948966; }
+    else { rad = 0.0 - 1.5707963267948966; };
+    return ok_wrap_deg(rad * 57.29577951308232);
+};
+
+fun ok_srgb_to_lin(c: flt): flt = { if (c <= 0.04045) { return c / 12.92; } else {}; return ok_pow_pos((c + 0.055) / 1.055, 2.4); };
+fun ok_lin_to_srgb(c: flt): flt = { var v: flt = ok_clamp(c, 0.0, 1.0); if (v <= 0.0031308) { return 12.92 * v; } else {}; return (1.055 * ok_pow_pos(v, 1.0 / 2.4)) - 0.055; };
+
+fun ok_rgb_lin(rgb: int): OkRgb = {
+    return {
+        r = ok_srgb_to_lin(.int_to_flt(.bit_and(.shr(rgb, 16), 255)) / 255.0),
+        g = ok_srgb_to_lin(.int_to_flt(.bit_and(.shr(rgb, 8), 255)) / 255.0),
+        b = ok_srgb_to_lin(.int_to_flt(.bit_and(rgb, 255)) / 255.0),
+    };
+};
+
+// Convert packed sRGB integer to Oklab coordinates.
+fun ok_rgb_to_lab(rgb: int): Oklab = {
+    var c: OkRgb = ok_rgb_lin(rgb);
+    var l: flt = ok_cbrt((0.4122214708 * c.r) + (0.5363325363 * c.g) + (0.0514459929 * c.b));
+    var m: flt = ok_cbrt((0.2119034982 * c.r) + (0.6806995451 * c.g) + (0.1073969566 * c.b));
+    var s: flt = ok_cbrt((0.0883024619 * c.r) + (0.2817188376 * c.g) + (0.6299787005 * c.b));
+    return {
+        l = (0.2104542553 * l) + (0.7936177850 * m) - (0.0040720468 * s),
+        a = (1.9779984951 * l) - (2.4285922050 * m) + (0.4505937099 * s),
+        b = (0.0259040371 * l) + (0.7827717662 * m) - (0.8086757660 * s),
+    };
+};
+
+fun ok_lab_to_lin(ok_l: flt, ok_a: flt, ok_b: flt): OkRgb = {
+    var lc: flt = ok_l + (0.3963377774 * ok_a) + (0.2158037573 * ok_b);
+    var mc: flt = ok_l - (0.1055613458 * ok_a) - (0.0638541728 * ok_b);
+    var sc: flt = ok_l - (0.0894841775 * ok_a) - (1.2914855480 * ok_b);
+    var l: flt = lc * lc * lc;
+    var m: flt = mc * mc * mc;
+    var s: flt = sc * sc * sc;
+    return {
+        r = (4.0767416621 * l) - (3.3077115913 * m) + (0.2309699292 * s),
+        g = (0.0 - (1.2684380046 * l)) + (2.6097574011 * m) - (0.3413193965 * s),
+        b = (0.0 - (0.0041960863 * l)) - (0.7034186147 * m) + (1.7076147010 * s),
+    };
+};
+
+fun ok_lab_in_gamut(ok_l: flt, ok_a: flt, ok_b: flt): bol = {
+    var c: OkRgb = ok_lab_to_lin(ok_l, ok_a, ok_b);
+    var lo: flt = 0.0 - 0.0005;
+    return c.r >= lo and c.r <= 1.0005 and c.g >= lo and c.g <= 1.0005 and c.b >= lo and c.b <= 1.0005;
+};
+
+fun ok_lab_to_rgb(ok_l: flt, ok_a: flt, ok_b: flt): int = {
+    var c: OkRgb = ok_lab_to_lin(ok_l, ok_a, ok_b);
+    var ri: int = .max(0, .min(255, .flt_to_int((ok_lin_to_srgb(c.r) * 255.0) + 0.5)));
+    var gi: int = .max(0, .min(255, .flt_to_int((ok_lin_to_srgb(c.g) * 255.0) + 0.5)));
+    var bi: int = .max(0, .min(255, .flt_to_int((ok_lin_to_srgb(c.b) * 255.0) + 0.5)));
+    return .shl(ri, 16) + .shl(gi, 8) + bi;
+};
+
+fun[exp] rgb_to_oklch(rgb: int): Oklch = {
+    var lab: Oklab = ok_rgb_to_lab(rgb);
+    var c: flt = ok_sqrt((lab.a * lab.a) + (lab.b * lab.b));
+    var[mut] h: flt = 0.0;
+    if (c > 0.0001) { h = ok_atan2_deg(lab.b, lab.a); } else {};
+    return { l = lab.l, c = c, h = h };
+};
+
+// Convert Oklch to sRGB with chroma bisection to stay inside gamut.
+fun[exp] oklch_to_rgb(l: flt, c: flt, h: flt): int = {
+    var ll: flt = ok_clamp(l, 0.0, 1.0);
+    if (ll <= 0.0001) { return 0x000000; } else {};
+    if (ll >= 0.9999) { return 0xffffff; } else {};
+    var cc: flt = ok_max(0.0, c);
+    var rad: flt = ok_wrap_deg(h) * 0.017453292519943295;
+    var ca: flt = .sin(rad + 1.5707963267948966);
+    var cb: flt = .sin(rad);
+    if (ok_lab_in_gamut(ll, ca * cc, cb * cc)) { return ok_lab_to_rgb(ll, ca * cc, cb * cc); } else {};
+    var[mut] lo: flt = 0.0;
+    var[mut] hi: flt = cc;
+    var[mut] it: int = 0;
+    loop (it < 12) {
+        var mid: flt = (lo + hi) * 0.5;
+        if (ok_lab_in_gamut(ll, ca * mid, cb * mid)) { lo = mid; } else { hi = mid; };
+        it = it + 1;
+    };
+    return ok_lab_to_rgb(ll, ca * lo, cb * lo);
+};
+
+fun[exp] mix_oklab(a: int, b: int, t: flt): int = {
+    var u: flt = ok_clamp(t, 0.0, 1.0);
+    if (u <= 0.0) { return a; } else {};
+    if (u >= 1.0) { return b; } else {};
+    var la: Oklab = ok_rgb_to_lab(a);
+    var lb: Oklab = ok_rgb_to_lab(b);
+    return ok_lab_to_rgb(la.l + ((lb.l - la.l) * u), la.a + ((lb.a - la.a) * u), la.b + ((lb.b - la.b) * u));
+};
+
+fun[exp] wcag_contrast(a: int, b: int): flt = {
+    var ca: OkRgb = ok_rgb_lin(a);
+    var cb: OkRgb = ok_rgb_lin(b);
+    var la: flt = (0.2126 * ca.r) + (0.7152 * ca.g) + (0.0722 * ca.b);
+    var lb: flt = (0.2126 * cb.r) + (0.7152 * cb.g) + (0.0722 * cb.b);
+    return (ok_max(la, lb) + 0.05) / (ok_min(la, lb) + 0.05);
+};
+
+fun[exp] is_lule_palette(pal[bor]: AnsiPalette): bol = {
+    if (pal.cursor < 0 or .len(pal.colors) <= 1) { return false; } else {};
+    var c1: int = pal.colors[1];
+    return c1 >= 0 and pal.cursor == c1 and pal.cursor != pal.fg and pal.cursor != pal.bg;
+};
+
+fun ok_on_accent(accent: int): int = { if (wcag_contrast(0x11131a, accent) >= wcag_contrast(0xffffff, accent)) { return 0x11131a; } else {}; return 0xffffff; };
+fun ok_synth_hue(ml: flt, mc: flt, th: flt, h_acc: flt): int = { var d: flt = ok_clamp(ok_hue_diff(th, h_acc) * 0.15, 0.0 - 14.0, 14.0); return oklch_to_rgb(ml, mc, ok_wrap_deg(th + d)); };
+
+fun ok_pick_lule_hue(pal[bor]: AnsiPalette, th: flt, ml: flt, mc: flt, h_acc: flt): int = {
+    var[mut] best: int = 0 - 1;
+    var[mut] best_d: flt = 28.001;
+    var[mut] i: int = 1;
+    loop (i <= 6) {
+        var c: int = pal_slot(pal, i, 0 - 1);
+        if (c >= 0) {
+            var ok: Oklch = rgb_to_oklch(c);
+            var d: flt = ok_abs(ok_hue_diff(th, ok.h));
+            if (ok.c >= 0.05 and d <= 28.0 and d < best_d) { best = c; best_d = d; } else {};
+        } else {};
+        i = i + 1;
+    };
+    if (best >= 0) { return best; } else {};
+    return ok_synth_hue(ml, mc, th, h_acc);
+};
+
+fun ok_pick_accent2(pal[bor]: AnsiPalette, accent: int, bg: int, acc_ok: Oklch): int = {
+    var[mut] best: int = 0 - 1;
+    var[mut] best_d: flt = 34.999;
+    var[mut] i: int = 2;
+    loop (i <= 6) {
+        var c: int = pal_slot(pal, i, 0 - 1);
+        if (c >= 0 and c != accent) {
+            var ok: Oklch = rgb_to_oklch(c);
+            var d: flt = ok_abs(ok_hue_diff(acc_ok.h, ok.h));
+            if (ok.c >= 0.04 and wcag_contrast(c, bg) >= 3.0 and d >= 35.0 and d > best_d) { best = c; best_d = d; } else {};
+        } else {};
+        i = i + 1;
+    };
+    if (best >= 0) { return best; } else {};
+    return oklch_to_rgb(acc_ok.l, acc_ok.c, ok_wrap_deg(acc_ok.h + 62.0));
+};
+
+// Derive full Oklch surface ladder, WCAG text hierarchy, accents, and 7 hue anchors.
+fun[exp] derive_oklch_tokens(pal[bor]: AnsiPalette): WebTokens = {
+    var lule: bol = is_lule_palette(pal);
+    var[mut] bg: int = pal.bg;
+    if (bg < 0) { if (pal.is_light) { bg = 0xf5f5f5; } else { bg = 0x1a1b26; }; } else {};
+    var[mut] fg: int = pal.fg;
+    if (fg < 0) { if (pal.is_light) { fg = 0x1e2030; } else { fg = 0xc0caf5; }; } else {};
+    var[mut] accent: int = pal_slot(pal, 4, pal_slot(pal, 6, 0x7aa2f7));
+    if (lule) { accent = pal.cursor; }
+    else if (pal.cursor >= 0 and pal.cursor != bg and pal.cursor != fg and rgb_to_oklch(pal.cursor).c >= 0.04) { accent = pal.cursor; } else {};
+    var acc_ok: Oklch = rgb_to_oklch(accent);
+    var bg_ok: Oklch = rgb_to_oklch(bg);
+    var h_acc: flt = acc_ok.h;
+    var c_acc: flt = acc_ok.c;
+
+    var[mut] sunken: int = mix_oklab(bg, 0x000000, 0.32);
+    var[mut] s1: int = oklch_to_rgb(ok_clamp(bg_ok.l + 0.042, 0.14, 0.24), ok_min(c_acc * 0.20, 0.020), h_acc);
+    var[mut] s2: int = oklch_to_rgb(ok_clamp(bg_ok.l + 0.078, 0.18, 0.28), ok_min(c_acc * 0.24, 0.024), h_acc);
+    var[mut] s3: int = oklch_to_rgb(ok_clamp(bg_ok.l + 0.112, 0.22, 0.32), ok_min(c_acc * 0.28, 0.028), h_acc);
+    if (pal.is_light) {
+        sunken = mix_oklab(bg, fg, 0.06);
+        s1 = oklch_to_rgb(ok_clamp(bg_ok.l - 0.038, 0.84, 0.96), ok_min(c_acc * 0.18, 0.018), h_acc);
+        s2 = oklch_to_rgb(ok_clamp(bg_ok.l - 0.075, 0.78, 0.92), ok_min(c_acc * 0.22, 0.022), h_acc);
+        s3 = oklch_to_rgb(ok_clamp(bg_ok.l - 0.115, 0.72, 0.88), ok_min(c_acc * 0.26, 0.026), h_acc);
+    } else {
+        var c234: int = pal_slot(pal, 234, 0 - 1);
+        if (c234 >= 0 and rgb_to_oklch(c234).l < bg_ok.l) { sunken = c234; } else {};
+    };
+    var border: int = mix_oklab(s1, fg, 0.18);
+    var border_strong: int = mix_oklab(s1, accent, 0.36);
+
+    var[mut] fg2: int = mix_oklab(fg, bg, 0.22);
+    var[mut] muted: int = mix_oklab(fg, bg, 0.42);
+    if (lule) {
+        var c8: int = pal_slot(pal, 8, 0 - 1);
+        if (c8 >= 0 and wcag_contrast(c8, s1) >= 4.5) { fg2 = c8; } else {};
+        var c7: int = pal_slot(pal, 7, 0 - 1);
+        if (c7 >= 0 and wcag_contrast(c7, s1) >= 3.2) { muted = c7; } else {};
+    } else {};
+
+    var[mut] accent_deep: int = oklch_to_rgb(ok_clamp(acc_ok.l - 0.14, 0.38, 0.62), ok_clamp(c_acc * 1.05, 0.08, 0.20), h_acc);
+    if (pal.is_light) { accent_deep = oklch_to_rgb(ok_clamp(acc_ok.l - 0.06, 0.35, 0.56), ok_clamp(c_acc * 1.05, 0.08, 0.20), h_acc); } else {};
+    if (lule) { var c9: int = pal_slot(pal, 9, 0 - 1); if (c9 >= 0) { accent_deep = c9; } else {}; } else {};
+    var[mut] sel_bg: int = mix_oklab(bg, accent, 0.32);
+    if (pal.is_light) { sel_bg = mix_oklab(bg, accent, 0.24); } else {};
+
+    var[mut] sum_l: flt = 0.0;
+    var[mut] sum_c: flt = 0.0;
+    var[mut] cnt: int = 0;
+    var[mut] k: int = 1;
+    loop (k <= 6) {
+        var pk: int = pal_slot(pal, k, 0 - 1);
+        if (pk >= 0) { var okk: Oklch = rgb_to_oklch(pk); sum_l = sum_l + okk.l; sum_c = sum_c + okk.c; cnt = cnt + 1; } else {};
+        k = k + 1;
+    };
+    var[mut] ml: flt = 0.76;
+    var[mut] mc: flt = 0.13;
+    if (pal.is_light) { ml = 0.50; mc = 0.14; } else {};
+    if (cnt > 0) { ml = sum_l / .int_to_flt(cnt); mc = sum_c / .int_to_flt(cnt); } else {};
+    if (pal.is_light) { ml = ok_clamp(ml, 0.42, 0.58); mc = ok_clamp(mc, 0.10, 0.18); }
+    else { ml = ok_clamp(ml, 0.68, 0.84); mc = ok_clamp(mc, 0.09, 0.17); };
+
+    var[mut] hue_red: int = pal_slot(pal, 1, ok_synth_hue(ml, mc, 25.0, h_acc));
+    var[mut] hue_yellow: int = pal_slot(pal, 3, ok_synth_hue(ml, mc, 95.0, h_acc));
+    var[mut] hue_orange: int = mix_oklab(hue_red, hue_yellow, 0.5);
+    var[mut] hue_green: int = pal_slot(pal, 2, ok_synth_hue(ml, mc, 145.0, h_acc));
+    var[mut] hue_cyan: int = pal_slot(pal, 6, ok_synth_hue(ml, mc, 198.0, h_acc));
+    var[mut] hue_blue: int = pal_slot(pal, 4, ok_synth_hue(ml, mc, 255.0, h_acc));
+    var[mut] hue_purple: int = pal_slot(pal, 5, ok_synth_hue(ml, mc, 305.0, h_acc));
+    if (lule) {
+        hue_red = ok_pick_lule_hue(pal, 25.0, ml, mc, h_acc);
+        hue_orange = ok_pick_lule_hue(pal, 58.0, ml, mc, h_acc);
+        hue_yellow = ok_pick_lule_hue(pal, 95.0, ml, mc, h_acc);
+        hue_green = ok_pick_lule_hue(pal, 145.0, ml, mc, h_acc);
+        hue_cyan = ok_pick_lule_hue(pal, 198.0, ml, mc, h_acc);
+        hue_blue = ok_pick_lule_hue(pal, 255.0, ml, mc, h_acc);
+        hue_purple = ok_pick_lule_hue(pal, 305.0, ml, mc, h_acc);
+    } else {};
+
+    return {
+        is_light = pal.is_light, sunken = sunken, bg = bg, s1 = s1, s2 = s2, s3 = s3,
+        border = border, border_strong = border_strong, fg = fg, fg2 = fg2, muted = muted,
+        accent = accent, accent_deep = accent_deep, on_accent = ok_on_accent(accent),
+        accent2 = ok_pick_accent2(pal, accent, bg, acc_ok), sel_bg = sel_bg,
+        ok = hue_green, warn = hue_yellow, bad = hue_red,
+        hue_red = hue_red, hue_orange = hue_orange, hue_yellow = hue_yellow,
+        hue_green = hue_green, hue_cyan = hue_cyan, hue_blue = hue_blue, hue_purple = hue_purple,
+    };
+};
