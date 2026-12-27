@@ -1,0 +1,292 @@
+// Headless tests for ANSI palette parsing, web-theme CSS/JS, Lua colors/watches, and Vim commands.
+
+fun wt_t_q(s: str): str = { var q: str = std::strn::from_byte(34); return q + s + q; };
+fun wt_t_kv(k: str, v: str): str = { return wt_t_q(k) + ":" + wt_t_q(v); };
+
+fun wt_t_lule_json(): str = {
+    var[mut] arr: str = "[";
+    var[mut] i: int = 0;
+    loop (i < 256) {
+        if (i > 0) { arr = arr + ","; } else {};
+        var[mut] h: str = "#555555";
+        if (i == 0) { h = "#111318"; } else if (i == 1) { h = "#f7768e"; }
+        else if (i == 2) { h = "#9ece6a"; } else if (i == 3) { h = "#e0af68"; }
+        else if (i == 4) { h = "#7aa2f7"; } else if (i == 5) { h = "#bb9af7"; }
+        else if (i == 6) { h = "#7dcfff"; } else if (i == 15) { h = "#e6e8f0"; }
+        else if (i == 236) { h = "#242733"; } else if (i == 237) { h = "#2e3240"; }
+        else if (i == 238) { h = "#3d4254"; } else if (i == 239) { h = "#4d5368"; } else {};
+        arr = arr + wt_t_q(h);
+        i = i + 1;
+    };
+    return "{" + wt_t_kv("theme", "dark") + "," + wt_t_q("special") + ":{"
+    + wt_t_kv("background", "#111318") + "," + wt_t_kv("foreground", "#e6e8f0") + ","
+    + wt_t_kv("cursor", "#ff9e64") + "}," + wt_t_q("colors") + ":" + arr + "]}";
+};
+
+fun wt_t_has_slot(slots[bor]: vec[config::LuaPaletteSlot], idx: int, hex: str): bol = {
+    var[mut] i: int = 0;
+    loop (i < .len(slots)) { var s: config::LuaPaletteSlot = slots[i]; if (s.idx == idx and s.hex == hex) { return true; } else {}; i = i + 1; };
+    return false;
+};
+
+fun wt_t_has_cmd(items[bor]: vec[core::SourceItem], title: str): bol = {
+    var[mut] i: int = 0;
+    loop (i < .len(items)) { var it: core::SourceItem = items[i]; if (it.title == title) { return true; } else {}; i = i + 1; };
+    return false;
+};
+
+fun wt_t_has_key(keys[bor]: vec[core::KeyBind], mod_v: int, kv: int, act: int): bol = {
+    var[mut] i: int = 0;
+    loop (i < .len(keys)) { var k: core::KeyBind = keys[i]; if (k.mod == mod_v and k.keyval == kv and k.action == act) { return true; } else {}; i = i + 1; };
+    return false;
+};
+
+pro wt_t_rm(path: str): int = {
+    var p: int = std::os::spawn("rm", { "-f", path });
+    if (p < 0) { return 1; } else {};
+    return std::os::await_child(p);
+};
+
+pro[] run_web_theme_tests(): int = {
+    var[mut] bad: int = 0;
+    var nl: str = std::strn::from_byte(10);
+
+    // Parse lule 256-slot dark JSON, pywal color0..color15 object JSON, and matugen JSON.
+    var[mut] pal_lule: core::AnsiPalette = core::parse_lule_wal_json(wt_t_lule_json());
+    pal_lule.source_path = "/tmp/lule/colors.json";
+    var lc: vec[int] = pal_lule.colors;
+
+    var pywal_json: str = "{" + wt_t_q("special") + ":{" + wt_t_kv("background", "#1e1e2e") + ","
+    + wt_t_kv("foreground", "#cdd6f4") + "," + wt_t_kv("cursor", "#f5e0dc") + "},"
+    + wt_t_q("colors") + ":{" + wt_t_kv("color0", "#1e1e2e") + "," + wt_t_kv("color1", "#f38ba8") + ","
+    + wt_t_kv("color4", "#89b4fa") + "," + wt_t_kv("color15", "#cdd6f4") + "}}";
+    var pal_wal: core::AnsiPalette = core::parse_lule_wal_json(pywal_json);
+    var wc: vec[int] = pal_wal.colors;
+
+    var mat_json: str = "{" + wt_t_q("colors") + ":{" + wt_t_q("dark") + ":{"
+    + wt_t_kv("background", "#121316") + "," + wt_t_kv("on_background", "#e3e2e6") + ","
+    + wt_t_kv("primary", "#adc6ff") + "," + wt_t_kv("secondary", "#bfc6dc") + ","
+    + wt_t_kv("surface_container", "#1e1f23") + "," + wt_t_kv("surface_container_high", "#292a2e") + ","
+    + wt_t_kv("outline", "#8e9099") + "," + wt_t_kv("error", "#ffb4ab") + "},"
+    + wt_t_q("light") + ":{" + wt_t_kv("background", "#faf8ff") + "," + wt_t_kv("on_background", "#1a1b20") + "}}}";
+    var pal_mat: core::AnsiPalette = core::parse_lule_wal_json(mat_json);
+    var mc: vec[int] = pal_mat.colors;
+
+    bad = bad + expect_true(
+        "palette: parse_lule_wal_json handles lule 256-slot, pywal map, and matugen JSON",
+        pal_lule.loaded and (not pal_lule.is_light)
+        and pal_lule.bg == 0x111318 and pal_lule.fg == 0xe6e8f0 and pal_lule.cursor == 0xff9e64
+        and .len(lc) == 256 and lc[0] == 0x111318 and lc[1] == 0xf7768e and lc[15] == 0xe6e8f0
+        and lc[236] == 0x242733 and lc[237] == 0x2e3240 and lc[238] == 0x3d4254 and lc[239] == 0x4d5368
+        and pal_wal.loaded and (not pal_wal.is_light)
+        and pal_wal.bg == 0x1e1e2e and pal_wal.fg == 0xcdd6f4 and pal_wal.cursor == 0xf5e0dc
+        and wc[0] == 0x1e1e2e and wc[1] == 0xf38ba8 and wc[4] == 0x89b4fa and wc[15] == 0xcdd6f4
+        and pal_mat.loaded and (not pal_mat.is_light)
+        and pal_mat.bg == 0x121316 and pal_mat.fg == 0xe3e2e6 and pal_mat.cursor == 0xadc6ff
+        and mc[1] == 0xffb4ab and mc[4] == 0xadc6ff and mc[5] == 0xbfc6dc
+        and mc[236] == 0x1e1f23 and mc[237] == 0x292a2e and mc[238] == 0x8e9099
+    );
+
+    // Parse newline-separated plain hex palettes.
+    var plain_raw: str = "#111318" + nl + "#f7768e" + nl + "#9ece6a" + nl + "#e0af68" + nl
+    + "#7aa2f7" + nl + "#bb9af7" + nl + "#7dcfff" + nl + "#a9b1d6" + nl
+    + "#414868" + nl + "#f7768e" + nl + "#9ece6a" + nl + "#e0af68" + nl
+    + "#7aa2f7" + nl + "#bb9af7" + nl + "#7dcfff" + nl + "#e6e8f0" + nl;
+    var pal_plain: core::AnsiPalette = core::parse_plain_palette(plain_raw);
+    var pc: vec[int] = pal_plain.colors;
+    var pal_plain_lt: core::AnsiPalette = core::parse_plain_palette("#fafafa" + nl + "#222222" + nl);
+    bad = bad + expect_true(
+        "palette: parse_plain_palette parses dark 16-line and light plain hex palettes",
+        pal_plain.loaded and (not pal_plain.is_light)
+        and pal_plain.bg == 0x111318 and pal_plain.fg == 0xe6e8f0 and pal_plain.cursor == 0xf7768e
+        and pc[0] == 0x111318 and pc[4] == 0x7aa2f7 and pc[15] == 0xe6e8f0
+        and pal_plain_lt.loaded and pal_plain_lt.is_light
+        and pal_plain_lt.bg == 0xfafafa and pal_plain_lt.fg == 0x222222
+    );
+
+    // Token derivation (dark 256-slot ramp, light mode) and UI palette mapping with skin/accent.
+    var tok_dk: core::WebTokens = core::derive_web_tokens([bor]pal_lule);
+    var light_json: str = "{" + wt_t_kv("theme", "light") + "," + wt_t_q("special") + ":{"
+    + wt_t_kv("background", "#f5f6fa") + "," + wt_t_kv("foreground", "#1c1e26") + ","
+    + wt_t_kv("cursor", "#2e7de9") + "}," + wt_t_q("colors") + ":{"
+    + wt_t_kv("color0", "#f5f6fa") + "," + wt_t_kv("color1", "#f52a65") + ","
+    + wt_t_kv("color2", "#587539") + "," + wt_t_kv("color4", "#2e7de9") + ","
+    + wt_t_kv("color15", "#1c1e26") + "}}";
+    var pal_lt: core::AnsiPalette = core::parse_lule_wal_json(light_json);
+    var tok_lt: core::WebTokens = core::derive_web_tokens([bor]pal_lt);
+
+    var cfg_tsu: core::ThemeConfig = core::default_theme_config();
+    var ui_tsu: core::UiPalette = core::palette_to_ui_palette([bor]pal_lule, [bor]cfg_tsu);
+    var[mut] cfg_mat: core::ThemeConfig = core::default_theme_config();
+    cfg_mat.skin = core::SKIN_MATERIAL;
+    var ui_mat: core::UiPalette = core::palette_to_ui_palette([bor]pal_lule, [bor]cfg_mat);
+    var[mut] cfg_ov: core::ThemeConfig = core::default_theme_config();
+    cfg_ov.accent_hex = "#e06c75";
+    var ui_ov: core::UiPalette = core::palette_to_ui_palette([bor]pal_lule, [bor]cfg_ov);
+
+    bad = bad + expect_true(
+        "palette: derive_web_tokens and palette_to_ui_palette derive ramp, light mode, skins, accent",
+        (not tok_dk.is_light) and tok_dk.bg == lc[0] and tok_dk.fg == lc[15]
+        and tok_dk.accent == 0xff9e64 and tok_dk.on_accent == 0x11131a
+        and tok_dk.s1 != tok_dk.bg and tok_dk.s2 == 0x242733 and tok_dk.s3 == 0x2e3240
+        and tok_dk.border == 0x3d4254 and tok_dk.border_strong == 0x4d5368
+        and tok_lt.is_light and tok_lt.bg == 0xf5f6fa and tok_lt.fg == 0x1c1e26
+        and tok_lt.accent == 0x2e7de9 and tok_lt.on_accent == 0xffffff
+        and tok_lt.s1 != tok_lt.bg and tok_lt.s2 != tok_lt.s1 and tok_lt.s3 != tok_lt.s2
+        and ui_tsu.skin == core::SKIN_TSUGUMORI and ui_tsu.theme_name == "lule"
+        and ui_tsu.page == 0x111318 and ui_tsu.primary == 0xff9e64 and ui_tsu.line == 0x3d4254
+        and ui_mat.skin == core::SKIN_MATERIAL and ui_mat.primary == 0xff9e64 and ui_mat.line != ui_tsu.line
+        and ui_ov.primary == 0xe06c75 and ui_ov.line_strong != ui_tsu.line_strong
+    );
+
+    // Web-theme host exclusion, CSS generation across all modes, and JS engine/disable builders.
+    var[mut] wt_dyn: core::WebThemeConfig = core::default_web_theme_config();
+    wt_dyn.enabled = true; wt_dyn.mode = core::WEB_THEME_DYNAMIC; wt_dyn.exclude = { "figma.com", "*.local" };
+    var[mut] wt_css: core::WebThemeConfig = wt_dyn; wt_css.mode = core::WEB_THEME_CSS;
+    var[mut] wt_flt: core::WebThemeConfig = wt_dyn; wt_flt.mode = core::WEB_THEME_FILTER;
+    var[mut] wt_off: core::WebThemeConfig = wt_dyn; wt_off.mode = core::WEB_THEME_OFF;
+
+    var css_dyn: str = core::build_web_theme_css([bor]pal_lule, [bor]wt_dyn);
+    var css_stat: str = core::build_web_theme_css([bor]pal_lule, [bor]wt_css);
+    var css_flt: str = core::build_web_theme_css([bor]pal_lule, [bor]wt_flt);
+    var css_off: str = core::build_web_theme_css([bor]pal_lule, [bor]wt_off);
+    var js_dyn: str = core::build_web_theme_js([bor]pal_lule, [bor]wt_dyn);
+    var js_off: str = core::build_web_theme_js([bor]pal_lule, [bor]wt_off);
+    var js_dis: str = core::build_web_theme_disable_js();
+
+    bad = bad + expect_true(
+        "web_theme: exclusion matching, CSS modes, and dynamic/disable JS builders",
+        core::web_theme_excluded([bor]wt_dyn, "https://figma.com/file/abc")
+        and core::web_theme_excluded([bor]wt_dyn, "https://router.local/admin")
+        and (not core::web_theme_excluded([bor]wt_dyn, "https://github.com/bresilla/surf"))
+        and core::parse_web_theme_mode("filter", core::WEB_THEME_OFF) == core::WEB_THEME_FILTER
+        and core::web_theme_mode_name(core::WEB_THEME_DYNAMIC) == "dynamic"
+        and std::strn::contains(css_dyn, "--surf-bg: #111318")
+        and std::strn::contains(css_dyn, "--surf-c0: #111318")
+        and std::strn::contains(css_dyn, "--surf-accent: #ff9e64")
+        and std::strn::contains(css_dyn, "color-scheme: dark")
+        and (not std::strn::contains(css_dyn, "filter: invert"))
+        and std::strn::contains(css_stat, "--surf-bg: #111318")
+        and std::strn::contains(css_stat, "--bgColor-default: var(--surf-bg) !important")
+        and std::strn::contains(css_flt, "--surf-bg: #111318")
+        and std::strn::contains(css_flt, "filter: invert")
+        and .len(css_off) == 0 and .len(js_off) == 0
+        and std::strn::contains(js_dyn, "__surfTheme")
+        and std::strn::contains(js_dyn, "MutationObserver")
+        and std::strn::contains(js_dyn, "'--surf-bg':'#111318'")
+        and std::strn::contains(js_dis, "__surfTheme") and std::strn::contains(js_dis, "disable()")
+    );
+
+    // Lua surf.colors, surf.web_theme, and surf.color.apply_wal (array + color0.. map).
+    var lua_cfg_src: str = "local surf = require('surf')" + nl
+    + "surf.colors.source = '~/.cache/lule/colors.json'" + nl
+    + "surf.colors.auto_watch = true" + nl
+    + "surf.colors.theme = 'dark'" + nl
+    + "surf.colors.bg = '#111318'" + nl
+    + "surf.colors.fg = '#e6e8f0'" + nl
+    + "surf.colors.cursor = '#ff9e64'" + nl
+    + "surf.colors.palette[0] = '#111318'" + nl
+    + "surf.colors.palette.color15 = '#e6e8f0'" + nl
+    + "surf.web_theme.enabled = true" + nl
+    + "surf.web_theme.mode = 'dynamic'" + nl
+    + "surf.web_theme.harmonize_accents = true" + nl
+    + "surf.web_theme.preserve_media = false" + nl
+    + "surf.web_theme.strength = 0.85" + nl
+    + "surf.web_theme.exclude = { 'figma.com', '*.local' }" + nl;
+    var r_cfg: config::LuaConfigResult = config::eval_lua_config_str(lua_cfg_src, "wt_cfg.lua");
+    var rc: config::LuaColorsPatch = r_cfg.colors;
+    var rc_slots: vec[config::LuaPaletteSlot] = rc.slots;
+    var rwt: config::LuaWebThemePatch = r_cfg.web_theme;
+    var rwt_ex: vec[str] = rwt.exclude;
+    var[mut] ex_ok: bol = false;
+    if (.len(rwt_ex) == 2) { ex_ok = rwt_ex[0] == "figma.com" and rwt_ex[1] == "*.local"; } else {};
+
+    var wal_arr_src: str = "local surf = require('surf')" + nl
+    + "surf.color.apply_wal({ theme = 'dark', special = { background = '#101018', foreground = '#eeeeff', cursor = '#7aa2f7' }, colors = { '#101018', '#f7768e' } })" + nl;
+    var r_arr: config::LuaConfigResult = config::eval_lua_config_str(wal_arr_src, "wal_arr.lua");
+    var ra_col: config::LuaColorsPatch = r_arr.colors;
+    var ra_slots: vec[config::LuaPaletteSlot] = ra_col.slots;
+
+    var wal_map_src: str = "local surf = require('surf')" + nl
+    + "surf.color.apply_wal({ theme = 'dark', special = { background = '#1e1e2e', foreground = '#cdd6f4', cursor = '#f5e0dc' }, colors = { color0 = '#1e1e2e', color1 = '#f38ba8', color15 = '#cdd6f4' } })" + nl;
+    var r_map: config::LuaConfigResult = config::eval_lua_config_str(wal_map_src, "wal_map.lua");
+    var rm_col: config::LuaColorsPatch = r_map.colors;
+    var rm_slots: vec[config::LuaPaletteSlot] = rm_col.slots;
+
+    bad = bad + expect_true(
+        "lua: surf.colors, surf.web_theme, and surf.color.apply_wal array/map extraction",
+        r_cfg.ok and .len(r_cfg.diags) == 0 and rc.has_colors
+        and rc.source == "~/.cache/lule/colors.json" and rc.auto_watch == 2
+        and rc.theme_mode == "dark" and rc.bg == "#111318" and rc.fg == "#e6e8f0" and rc.cursor == "#ff9e64"
+        and wt_t_has_slot([bor]rc_slots, 0, "#111318") and wt_t_has_slot([bor]rc_slots, 15, "#e6e8f0")
+        and rwt.has_enabled and rwt.enabled and rwt.mode == "dynamic"
+        and rwt.has_harmonize and rwt.harmonize and rwt.has_preserve_media and (not rwt.preserve_media)
+        and rwt.has_strength and rwt.strength > 0.84 and rwt.strength < 0.86 and ex_ok
+        and r_arr.ok and ra_col.bg == "#101018" and ra_col.fg == "#eeeeff" and ra_col.cursor == "#7aa2f7"
+        and wt_t_has_slot([bor]ra_slots, 0, "#101018") and wt_t_has_slot([bor]ra_slots, 1, "#f7768e")
+        and r_map.ok and rm_col.bg == "#1e1e2e" and rm_col.fg == "#cdd6f4" and rm_col.cursor == "#f5e0dc"
+        and wt_t_has_slot([bor]rm_slots, 0, "#1e1e2e") and wt_t_has_slot([bor]rm_slots, 15, "#cdd6f4")
+    );
+
+    // Lua surf.watch.json immediate load and config::fire_lua_watch live reload.
+    var dash: str = std::strn::from_byte(45);
+    var tmp_json: str = "/tmp/surf-test-wt-" + std::fmt::int_to_str(std::os::ppid()) + dash + std::fmt::int_to_str(std::time::now_ms()) + ".json";
+    var init_json: str = "{" + wt_t_kv("theme", "dark") + "," + wt_t_q("special") + ":{"
+    + wt_t_kv("background", "#111318") + "," + wt_t_kv("foreground", "#e6e8f0") + ","
+    + wt_t_kv("cursor", "#ff9e64") + "}," + wt_t_q("colors") + ":[" + wt_t_q("#111318") + "," + wt_t_q("#f7768e") + "]}";
+    var upd_json: str = "{" + wt_t_kv("theme", "light") + "," + wt_t_q("special") + ":{"
+    + wt_t_kv("background", "#fafafa") + "," + wt_t_kv("foreground", "#1a1b26") + ","
+    + wt_t_kv("cursor", "#2e7de9") + "}," + wt_t_q("colors") + ":[" + wt_t_q("#fafafa") + "," + wt_t_q("#f52a65") + "]}";
+    var _wf: int = std::fs::write_file(tmp_json, init_json);
+    var watch_src: str = "local surf = require('surf')" + nl
+    + "surf.watch.json('" + tmp_json + "', function(data) if data then surf.color.apply_wal(data) end end)" + nl;
+    var[mut] sr_w: config::LuaSessionResult = config::eval_lua_session_str(watch_src, "wt_watch.lua");
+    var rel_col: config::LuaColorsPatch = config::fire_lua_watch([mut, bor]sr_w.session, tmp_json, upd_json);
+    var rel_slots: vec[config::LuaPaletteSlot] = rel_col.slots;
+    var w_cfg: config::LuaConfigResult = sr_w.cfg;
+    var w_col: config::LuaColorsPatch = w_cfg.colors;
+    var w_slots: vec[config::LuaPaletteSlot] = w_col.slots;
+    var w_list: vec[config::LuaWatchPatch] = w_cfg.watches;
+    var[mut] w_patch_ok: bol = false;
+    if (.len(w_list) == 1) { var wp0: config::LuaWatchPatch = w_list[0]; w_patch_ok = wp0.path == tmp_json and wp0.is_json and wp0.immediate; } else {};
+    var _rm: int = wt_t_rm(tmp_json);
+
+    bad = bad + expect_true(
+        "lua: surf.watch.json runs immediate callback and fire_lua_watch reloads updated JSON",
+        w_cfg.ok and .len(w_cfg.diags) == 0 and w_patch_ok
+        and w_col.bg == "#111318" and w_col.fg == "#e6e8f0" and w_col.cursor == "#ff9e64" and w_col.theme_mode == "dark"
+        and wt_t_has_slot([bor]w_slots, 0, "#111318") and wt_t_has_slot([bor]w_slots, 1, "#f7768e")
+        and rel_col.bg == "#fafafa" and rel_col.fg == "#1a1b26" and rel_col.cursor == "#2e7de9" and rel_col.theme_mode == "light"
+        and wt_t_has_slot([bor]rel_slots, 0, "#fafafa") and wt_t_has_slot([bor]rel_slots, 1, "#f52a65")
+    );
+
+    // Vim :webtheme/:wt/:colors parsing, suggestions, and Ctrl+Shift+w / action_from_name bindings.
+    var c_wt_def: core::VimCommand = core::parse_vim_command(":webtheme");
+    var c_wt_dyn: core::VimCommand = core::parse_vim_command(":wt dynamic");
+    var c_wt_off: core::VimCommand = core::parse_vim_command(":wt off");
+    var c_col_def: core::VimCommand = core::parse_vim_command(":colors");
+    var c_col_rel: core::VimCommand = core::parse_vim_command(":col reload");
+    var c_col_pth: core::VimCommand = core::parse_vim_command(":colors /tmp/Wal.json");
+    var sug_wt: vec[core::SourceItem] = core::vim_command_suggestions("web");
+    var sug_col: vec[core::SourceItem] = core::vim_command_suggestions("col");
+    var dkeys: vec[core::KeyBind] = core::default_keys();
+    var ctrl_shift: int = .bit_or(core::MOD_CTRL, core::MOD_SHIFT);
+    var act_wt: vec[int] = core::action_from_name("web_theme");
+    var[mut] act_wt_ok: bol = false;
+    if (.len(act_wt) >= 1) { act_wt_ok = act_wt[0] == core::ACT_TOGGLE_WEB_THEME; } else {};
+
+    bad = bad + expect_true(
+        "vim+binds: :webtheme/:wt/:colors parsing, suggestions, Ctrl+Shift+w, and action_from_name",
+        c_wt_def.kind == core::VCMD_WEBTHEME and c_wt_def.arg0 == "toggle"
+        and c_wt_dyn.kind == core::VCMD_WEBTHEME and c_wt_dyn.arg0 == "dynamic"
+        and c_wt_off.kind == core::VCMD_WEBTHEME and c_wt_off.arg0 == "off"
+        and c_col_def.kind == core::VCMD_COLORS and c_col_def.arg0 == "status"
+        and c_col_rel.kind == core::VCMD_COLORS and c_col_rel.arg0 == "reload"
+        and c_col_pth.kind == core::VCMD_COLORS and c_col_pth.arg0 == "/tmp/Wal.json"
+        and wt_t_has_cmd([bor]sug_wt, ":webtheme") and wt_t_has_cmd([bor]sug_col, ":colors")
+        and wt_t_has_key([bor]dkeys, ctrl_shift, core::GDK_KEY_w, core::ACT_TOGGLE_WEB_THEME)
+        and act_wt_ok
+    );
+
+    return bad;
+};
