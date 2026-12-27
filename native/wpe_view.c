@@ -142,8 +142,18 @@ impl_engine_view_create(EngineRuntime *rt, uint32_t ephemeral,
     if (ephemeral) {
         sess = webkit_network_session_new_ephemeral();
     } else {
-        const char *cdir = (cache_dir && cache_dir[0]) ? cache_dir : NULL;
-        sess = webkit_network_session_new(cdir, cdir);
+        const char *sep = (cache_dir && cache_dir[0]) ? strchr(cache_dir, '|') : NULL;
+        if (sep) {
+            gchar *ddir = (sep > cache_dir)
+                          ? g_strndup(cache_dir, (gsize)(sep - cache_dir))
+                          : NULL;
+            const char *cdir = sep[1] ? (sep + 1) : NULL;
+            sess = webkit_network_session_new(ddir, cdir);
+            g_free(ddir);
+        } else {
+            const char *cdir = (cache_dir && cache_dir[0]) ? cache_dir : NULL;
+            sess = webkit_network_session_new(cdir, cdir);
+        }
         if (cookie_file && cookie_file[0]) {
             webkit_cookie_manager_set_persistent_storage(
                 webkit_network_session_get_cookie_manager(sess),

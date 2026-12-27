@@ -226,6 +226,24 @@ engine_set_cache_model(EngineRuntime *rt, uint64_t vid, uint32_t disk_cache)
         vt->engine_set_cache_model(rt, vid, disk_cache);
 }
 
+void
+engine_set_proxy(EngineRuntime *rt, uint64_t vid, uint32_t mode,
+                 const char *default_uri, const char *ignore_csv,
+                 const char *scheme_csv)
+{
+    const EngineVtable *vt = engine_active_vtable();
+    if (vt && vt->engine_set_proxy)
+        vt->engine_set_proxy(rt, vid, mode, default_uri, ignore_csv, scheme_csv);
+}
+
+void
+engine_set_itp(EngineRuntime *rt, uint64_t vid, uint32_t enabled)
+{
+    const EngineVtable *vt = engine_active_vtable();
+    if (vt && vt->engine_set_itp)
+        vt->engine_set_itp(rt, vid, enabled);
+}
+
 uint32_t
 engine_allow_tls_cert_file(EngineRuntime *rt, uint64_t vid,
                            const char *cert_path, const char *host)

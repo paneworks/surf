@@ -193,6 +193,27 @@ pro[exp] set_cache_model(b[bor]: Bridge, vid: int, disk_cache: bol): non = {
     return;
 };
 
+pro[exp] set_proxy(
+    b[bor]: Bridge, vid: int, mode: int,
+    default_uri: str, ignore_csv: str, scheme_csv: str,
+): non = {
+    when (b.rt) {
+        on (r) {
+            var du: str = default_uri;
+            var ic: str = ignore_csv;
+            var sc: str = scheme_csv;
+            engine::engine_set_proxy([bor]r, to_u64(vid), to_u32(mode), [bor]du, [bor]ic, [bor]sc);
+        }
+        * {}
+    };
+    return;
+};
+
+pro[exp] set_itp(b[bor]: Bridge, vid: int, enabled: bol): non = {
+    when (b.rt) { on (r) { engine::engine_set_itp([bor]r, to_u64(vid), bol_u32(enabled)); } * {} };
+    return;
+};
+
 pro[exp] allow_tls_cert_file(b[bor]: Bridge, vid: int, cert_path: str, host: str): bol = {
     when (b.rt) {
         on (r) {

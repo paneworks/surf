@@ -210,6 +210,13 @@ WPE_INTERNAL void        impl_engine_set_tls_strict(EngineRuntime *rt, uint64_t 
                                                     uint32_t strict);
 WPE_INTERNAL void        impl_engine_set_cache_model(EngineRuntime *rt, uint64_t vid,
                                                      uint32_t disk_cache);
+WPE_INTERNAL void        impl_engine_set_proxy(EngineRuntime *rt, uint64_t vid,
+                                               uint32_t mode,
+                                               const char *default_uri,
+                                               const char *ignore_csv,
+                                               const char *scheme_csv);
+WPE_INTERNAL void        impl_engine_set_itp(EngineRuntime *rt, uint64_t vid,
+                                             uint32_t enabled);
 WPE_INTERNAL uint32_t    impl_engine_allow_tls_cert_file(EngineRuntime *rt, uint64_t vid,
                                                          const char *cert_path,
                                                          const char *host);

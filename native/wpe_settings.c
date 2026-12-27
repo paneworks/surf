@@ -1,5 +1,7 @@
 #include "wpe_internal.h"
 
+#include <string.h>
+
 /* Settings, cookies, TLS, certificates, and async responses */
 
 void
@@ -188,6 +190,72 @@ impl_engine_set_cache_model(EngineRuntime *rt, uint64_t vid, uint32_t disk_cache
     webkit_web_context_set_cache_model(
         slot->context,
         disk_cache ? WEBKIT_CACHE_MODEL_WEB_BROWSER : WEBKIT_CACHE_MODEL_DOCUMENT_VIEWER);
+}
+
+void
+impl_engine_set_proxy(EngineRuntime *rt, uint64_t vid, uint32_t mode,
+                      const char *default_uri, const char *ignore_csv,
+                      const char *scheme_csv)
+{
+    ViewSlot *slot = rt_find_view(rt, vid);
+    if (!slot || !slot->session)
+        return;
+    if (mode == 0u) {
+        webkit_network_session_set_proxy_settings(
+            slot->session, WEBKIT_NETWORK_PROXY_MODE_DEFAULT, NULL);
+        return;
+    }
+    if (mode == 1u) {
+        webkit_network_session_set_proxy_settings(
+            slot->session, WEBKIT_NETWORK_PROXY_MODE_NO_PROXY, NULL);
+        return;
+    }
+    if (mode == 2u) {
+        const char *def = (default_uri && default_uri[0]) ? default_uri : NULL;
+        gchar **ignore_hosts = NULL;
+        WebKitNetworkProxySettings *ps;
+        gsize i;
+
+        if (ignore_csv && ignore_csv[0]) {
+            ignore_hosts = g_strsplit(ignore_csv, ",", -1);
+            for (i = 0; ignore_hosts[i]; ++i)
+                g_strstrip(ignore_hosts[i]);
+        }
+        ps = webkit_network_proxy_settings_new(
+            def, (const gchar *const *)ignore_hosts);
+        if (ps) {
+            if (scheme_csv && scheme_csv[0]) {
+                gchar **entries = g_strsplit(scheme_csv, ",", -1);
+                for (i = 0; entries[i]; ++i) {
+                    gchar *eq = strchr(entries[i], '=');
+                    if (eq) {
+                        *eq = '\0';
+                        g_strstrip(entries[i]);
+                        g_strstrip(eq + 1);
+                        if (entries[i][0] && eq[1]) {
+                            webkit_network_proxy_settings_add_proxy_for_scheme(
+                                ps, entries[i], eq + 1);
+                        }
+                    }
+                }
+                g_strfreev(entries);
+            }
+            webkit_network_session_set_proxy_settings(
+                slot->session, WEBKIT_NETWORK_PROXY_MODE_CUSTOM, ps);
+            webkit_network_proxy_settings_free(ps);
+        }
+        if (ignore_hosts)
+            g_strfreev(ignore_hosts);
+    }
+}
+
+void
+impl_engine_set_itp(EngineRuntime *rt, uint64_t vid, uint32_t enabled)
+{
+    ViewSlot *slot = rt_find_view(rt, vid);
+    if (!slot || !slot->session)
+        return;
+    webkit_network_session_set_itp_enabled(slot->session, enabled ? TRUE : FALSE);
 }
 
 uint32_t

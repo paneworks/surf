@@ -87,6 +87,10 @@ typedef struct EngineVtable {
     void        (*engine_set_tls_strict)(EngineRuntime *rt, uint64_t vid, uint32_t strict);
     void        (*engine_set_cache_model)(EngineRuntime *rt, uint64_t vid,
                                           uint32_t disk_cache);
+    void        (*engine_set_proxy)(EngineRuntime *rt, uint64_t vid, uint32_t mode,
+                                    const char *default_uri, const char *ignore_csv,
+                                    const char *scheme_csv);
+    void        (*engine_set_itp)(EngineRuntime *rt, uint64_t vid, uint32_t enabled);
     uint32_t    (*engine_allow_tls_cert_file)(EngineRuntime *rt, uint64_t vid,
                                               const char *cert_path, const char *host);
     uint32_t    (*engine_get_tls_info)(EngineRuntime *rt, uint64_t vid, uint32_t *out_err);
