@@ -167,11 +167,54 @@ typ[exp] LuaRouteDecision: rec = {
     err: str,
 };
 
+typ[exp] LuaPaletteSlot: rec = {
+    idx: int,
+    hex: str,
+};
+
+typ[exp] LuaColorsPatch: rec = {
+    has_colors: bol,
+    source: str,
+    auto_watch: int,
+    theme_mode: str,
+    bg: str,
+    fg: str,
+    cursor: str,
+    slots: vec[LuaPaletteSlot],
+};
+
+typ[exp] LuaWebThemePatch: rec = {
+    has_enabled: bol,
+    enabled: bol,
+    mode: str,
+    has_harmonize: bol,
+    harmonize: bol,
+    has_preserve_media: bol,
+    preserve_media: bol,
+    has_strength: bol,
+    strength: flt,
+    exclude: vec[str],
+};
+
+typ[exp] LuaWatchPatch: rec = {
+    path: str,
+    is_json: bol,
+    debounce_ms: int,
+    immediate: bol,
+};
+
+typ[exp] LuaWatchHook: rec = {
+    path: str,
+    is_json: bol,
+    callable: lval::Value,
+};
+
 typ[exp] LuaSession: rec = {
     active: bol,
     vm: lheap::Vm,
     fn_sources: vec[LuaFnSource],
     route_hooks: vec[lval::Value],
+    watch_hooks: vec[LuaWatchHook],
 };
 
 typ[exp] LuaConfigResult: rec = {
@@ -198,6 +241,9 @@ typ[exp] LuaConfigResult: rec = {
     sources: vec[LuaSourcePatch],
     sandbox: LuaSandboxPatch,
     containers: vec[LuaContainerPatch],
+    colors: LuaColorsPatch,
+    web_theme: LuaWebThemePatch,
+    watches: vec[LuaWatchPatch],
 };
 
 typ[exp] LuaSessionResult: rec = {
@@ -229,6 +275,22 @@ fun[exp] empty_lua_container_sandbox_patch(): LuaContainerSandboxPatch = {
     };
 };
 
+fun[exp] empty_lua_colors_patch(): LuaColorsPatch = {
+    return {
+        has_colors = false, source = "", auto_watch = 0, theme_mode = "",
+        bg = "", fg = "", cursor = "", slots = {},
+    };
+};
+
+fun[exp] empty_lua_web_theme_patch(): LuaWebThemePatch = {
+    return {
+        has_enabled = false, enabled = false, mode = "",
+        has_harmonize = false, harmonize = false,
+        has_preserve_media = false, preserve_media = false,
+        has_strength = false, strength = 0.0, exclude = {},
+    };
+};
+
 fun[exp] empty_lua_config_result(path: str, found: bol): LuaConfigResult = {
     return {
         ok = true,
@@ -254,11 +316,14 @@ fun[exp] empty_lua_config_result(path: str, found: bol): LuaConfigResult = {
         sources = {},
         sandbox = empty_lua_sandbox_patch(),
         containers = {},
+        colors = empty_lua_colors_patch(),
+        web_theme = empty_lua_web_theme_patch(),
+        watches = {},
     };
 };
 
 pro[exp] empty_lua_session(): LuaSession = {
-    return { active = false, vm = lheap::new_vm(), fn_sources = {}, route_hooks = {} };
+    return { active = false, vm = lheap::new_vm(), fn_sources = {}, route_hooks = {}, watch_hooks = {} };
 };
 
 fun[exp] config_path_from(xdg_config: str, home: str): str = {

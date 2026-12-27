@@ -10,6 +10,9 @@ con SFN_URL_ENCODE: int = 5;
 con SURF_SOURCE: int = 6;
 con SURF_CONTAINER: int = 7;
 con SURF_ON_ROUTE: int = 8;
+con SURF_WATCH_JSON: int = 9;
+con SURF_WATCH_FILE: int = 10;
+con SURF_APPLY_WAL: int = 11;
 con SURF_EXEC_MAX_BYTES: int = 262144;
 
 typ SurfExtractCtx: rec = {
@@ -37,6 +40,10 @@ typ SurfExtractCtx: rec = {
     sandbox: LuaSandboxPatch,
     containers: vec[LuaContainerPatch],
     route_hooks: vec[lval::Value],
+    colors: LuaColorsPatch,
+    web_theme: LuaWebThemePatch,
+    watches: vec[LuaWatchPatch],
+    watch_hooks: vec[LuaWatchHook],
 };
 
 fun empty_next_pair(): lheap::NextPair = {

@@ -1,0 +1,231 @@
+// Compact pure-FOL JSON-to-Luna value decoder for live palette and config JSON files.
+
+typ JsonCur: rec = {
+    pos: int,
+    ok: bol,
+};
+
+fun json_hex_val(b: int): int = {
+    if (b >= 48 and b <= 57) { return b - 48; } else {};
+    if (b >= 65 and b <= 70) { return b - 55; } else {};
+    if (b >= 97 and b <= 102) { return b - 87; } else {};
+    return 0 - 1;
+};
+
+fun utf8_from_cp(cp: int): str = {
+    if (cp < 128) { return .byte_to_str(cp); } else {};
+    if (cp < 2048) {
+        var b1: int = 192 + (cp / 64);
+        var b2: int = 128 + (cp - ((cp / 64) * 64));
+        return .byte_to_str(b1) + .byte_to_str(b2);
+    } else {};
+    var hi: int = cp / 4096;
+    var mid: int = (cp / 64) - (hi * 64);
+    var lo: int = cp - ((cp / 64) * 64);
+    return .byte_to_str(224 + hi) + .byte_to_str(128 + mid) + .byte_to_str(128 + lo);
+};
+
+pro json_skip_ws(raw: str, n: int, cur[mut, bor]: JsonCur): non = {
+    loop (cur.pos < n) {
+        var b: int = std::strn::byte_at(raw, cur.pos);
+        if (b == 32 or b == 9 or b == 10 or b == 13) { cur.pos = cur.pos + 1; } else { break; };
+    };
+    return;
+};
+
+pro json_parse_str(raw: str, n: int, cur[mut, bor]: JsonCur): str = {
+    if (cur.pos >= n or std::strn::byte_at(raw, cur.pos) != 34) { cur.ok = false; return ""; } else {};
+    cur.pos = cur.pos + 1;
+    var[mut] start: int = cur.pos;
+    var[mut] out: str = "";
+    loop (cur.pos < n) {
+        var b: int = std::strn::byte_at(raw, cur.pos);
+        if (b == 34) {
+            if (cur.pos > start) { out = out + std::strn::sub(raw, start, cur.pos - start); } else {};
+            cur.pos = cur.pos + 1;
+            return out;
+        } else {};
+        if (b == 92) {
+            if (cur.pos > start) { out = out + std::strn::sub(raw, start, cur.pos - start); } else {};
+            cur.pos = cur.pos + 1;
+            if (cur.pos >= n) { cur.ok = false; return ""; } else {};
+            var esc: int = std::strn::byte_at(raw, cur.pos);
+            cur.pos = cur.pos + 1;
+            if (esc == 34 or esc == 92 or esc == 47) { out = out + .byte_to_str(esc); }
+            else if (esc == 98) { out = out + .byte_to_str(8); }
+            else if (esc == 102) { out = out + .byte_to_str(12); }
+            else if (esc == 110) { out = out + .byte_to_str(10); }
+            else if (esc == 114) { out = out + .byte_to_str(13); }
+            else if (esc == 116) { out = out + .byte_to_str(9); }
+            else if (esc == 117 and cur.pos + 4 <= n) {
+                var h0: int = json_hex_val(std::strn::byte_at(raw, cur.pos));
+                var h1: int = json_hex_val(std::strn::byte_at(raw, cur.pos + 1));
+                var h2: int = json_hex_val(std::strn::byte_at(raw, cur.pos + 2));
+                var h3: int = json_hex_val(std::strn::byte_at(raw, cur.pos + 3));
+                if (h0 < 0 or h1 < 0 or h2 < 0 or h3 < 0) { cur.ok = false; return ""; } else {};
+                cur.pos = cur.pos + 4;
+                out = out + utf8_from_cp((h0 * 4096) + (h1 * 256) + (h2 * 16) + h3);
+            } else { cur.ok = false; return ""; };
+            start = cur.pos;
+        } else {
+            cur.pos = cur.pos + 1;
+        };
+    };
+    cur.ok = false;
+    return "";
+};
+
+pro json_parse_num(raw: str, n: int, cur[mut, bor]: JsonCur): lval::Value = {
+    var[mut] neg: bol = false;
+    if (cur.pos < n and std::strn::byte_at(raw, cur.pos) == 45) {
+        neg = true;
+        cur.pos = cur.pos + 1;
+    } else {};
+    var d0: int = cur.pos;
+    var[mut] ival: int = 0;
+    var[mut] fval: flt = 0.0;
+    loop (cur.pos < n) {
+        var b: int = std::strn::byte_at(raw, cur.pos);
+        if (b >= 48 and b <= 57) {
+            ival = (ival * 10) + (b - 48);
+            fval = (fval * 10.0) + .int_to_flt(b - 48);
+            cur.pos = cur.pos + 1;
+        } else { break; };
+    };
+    if (cur.pos == d0) { cur.ok = false; return lval::Value::Nil; } else {};
+    var[mut] is_flt: bol = false;
+    if (cur.pos < n and std::strn::byte_at(raw, cur.pos) == 46) {
+        is_flt = true;
+        cur.pos = cur.pos + 1;
+        var f0: int = cur.pos;
+        var[mut] scale: flt = 0.1;
+        loop (cur.pos < n) {
+            var b: int = std::strn::byte_at(raw, cur.pos);
+            if (b >= 48 and b <= 57) {
+                fval = fval + (.int_to_flt(b - 48) * scale);
+                scale = scale * 0.1;
+                cur.pos = cur.pos + 1;
+            } else { break; };
+        };
+        if (cur.pos == f0) { cur.ok = false; return lval::Value::Nil; } else {};
+    } else {};
+    if (cur.pos < n and (std::strn::byte_at(raw, cur.pos) == 101 or std::strn::byte_at(raw, cur.pos) == 69)) {
+        is_flt = true;
+        cur.pos = cur.pos + 1;
+        var[mut] eneg: bol = false;
+        if (cur.pos < n) {
+            var sb: int = std::strn::byte_at(raw, cur.pos);
+            if (sb == 45) { eneg = true; cur.pos = cur.pos + 1; }
+            else if (sb == 43) { cur.pos = cur.pos + 1; } else {};
+        } else {};
+        var e0: int = cur.pos;
+        var[mut] expv: int = 0;
+        loop (cur.pos < n) {
+            var b: int = std::strn::byte_at(raw, cur.pos);
+            if (b >= 48 and b <= 57) {
+                expv = (expv * 10) + (b - 48);
+                cur.pos = cur.pos + 1;
+            } else { break; };
+        };
+        if (cur.pos == e0) { cur.ok = false; return lval::Value::Nil; } else {};
+        var[mut] ei: int = 0;
+        loop (ei < expv and ei < 64) {
+            if (eneg) { fval = fval * 0.1; } else { fval = fval * 10.0; };
+            ei = ei + 1;
+        };
+    } else {};
+    if (is_flt) {
+        if (neg) { return lval::Value::Float(0.0 - fval); } else { return lval::Value::Float(fval); };
+    } else {};
+    if (neg) { return lval::Value::Int(0 - ival); } else { return lval::Value::Int(ival); };
+};
+
+// Recursively decode a JSON value into a Luna value.
+pro json_parse_val(v[mut, bor]: lheap::Vm, raw: str, n: int, cur[mut, bor]: JsonCur, depth: int): lval::Value = {
+    if (depth > 48 or not cur.ok) { cur.ok = false; return lval::Value::Nil; } else {};
+    json_skip_ws(raw, n, cur);
+    if (cur.pos >= n) { cur.ok = false; return lval::Value::Nil; } else {};
+    var b: int = std::strn::byte_at(raw, cur.pos);
+    if (b == 34) {
+        var s: str = json_parse_str(raw, n, cur);
+        if (not cur.ok) { return lval::Value::Nil; } else {};
+        var sid: int = lheap::intern_str(v, s);
+        return lval::Value::Str(sid);
+    } else {};
+    if (b == 123) {
+        cur.pos = cur.pos + 1;
+        var tid: int = lheap::table_new(v, 0, 8);
+        json_skip_ws(raw, n, cur);
+        if (cur.pos < n and std::strn::byte_at(raw, cur.pos) == 125) {
+            cur.pos = cur.pos + 1;
+            return lval::Value::Table(tid);
+        } else {};
+        loop (cur.ok) {
+            json_skip_ws(raw, n, cur);
+            var k: str = json_parse_str(raw, n, cur);
+            if (not cur.ok) { return lval::Value::Nil; } else {};
+            json_skip_ws(raw, n, cur);
+            if (cur.pos >= n or std::strn::byte_at(raw, cur.pos) != 58) { cur.ok = false; return lval::Value::Nil; } else {};
+            cur.pos = cur.pos + 1;
+            var val: lval::Value = json_parse_val(v, raw, n, cur, depth + 1);
+            if (not cur.ok) { return lval::Value::Nil; } else {};
+            lheap::set_field_str(v, tid, k, val);
+            json_skip_ws(raw, n, cur);
+            if (cur.pos < n and std::strn::byte_at(raw, cur.pos) == 44) { cur.pos = cur.pos + 1; }
+            else if (cur.pos < n and std::strn::byte_at(raw, cur.pos) == 125) {
+                cur.pos = cur.pos + 1;
+                return lval::Value::Table(tid);
+            } else { cur.ok = false; return lval::Value::Nil; };
+        };
+        return lval::Value::Nil;
+    } else {};
+    if (b == 91) {
+        cur.pos = cur.pos + 1;
+        var tid: int = lheap::table_new(v, 8, 0);
+        json_skip_ws(raw, n, cur);
+        if (cur.pos < n and std::strn::byte_at(raw, cur.pos) == 93) {
+            cur.pos = cur.pos + 1;
+            return lval::Value::Table(tid);
+        } else {};
+        var[mut] idx: int = 1;
+        loop (cur.ok) {
+            var val: lval::Value = json_parse_val(v, raw, n, cur, depth + 1);
+            if (not cur.ok) { return lval::Value::Nil; } else {};
+            var _st: int = lheap::table_raw_set(v, tid, lval::Value::Int(idx), val) || on(_) { 0 };
+            idx = idx + 1;
+            json_skip_ws(raw, n, cur);
+            if (cur.pos < n and std::strn::byte_at(raw, cur.pos) == 44) { cur.pos = cur.pos + 1; }
+            else if (cur.pos < n and std::strn::byte_at(raw, cur.pos) == 93) {
+                cur.pos = cur.pos + 1;
+                return lval::Value::Table(tid);
+            } else { cur.ok = false; return lval::Value::Nil; };
+        };
+        return lval::Value::Nil;
+    } else {};
+    if (b == 116 and cur.pos + 4 <= n and std::strn::sub(raw, cur.pos, 4) == "true") {
+        cur.pos = cur.pos + 4;
+        return lval::Value::Bool(true);
+    } else {};
+    if (b == 102 and cur.pos + 5 <= n and std::strn::sub(raw, cur.pos, 5) == "false") {
+        cur.pos = cur.pos + 5;
+        return lval::Value::Bool(false);
+    } else {};
+    if (b == 110 and cur.pos + 4 <= n and std::strn::sub(raw, cur.pos, 4) == "null") {
+        cur.pos = cur.pos + 4;
+        return lval::Value::Nil;
+    } else {};
+    if (b == 45 or (b >= 48 and b <= 57)) { return json_parse_num(raw, n, cur); } else {};
+    cur.ok = false;
+    return lval::Value::Nil;
+};
+
+pro json_to_lval(v[mut, bor]: lheap::Vm, raw: str): lval::Value = {
+    var n: int = .len(raw);
+    if (n == 0) { return lval::Value::Nil; } else {};
+    var[mut] cur: JsonCur = { pos = 0, ok = true };
+    var res: lval::Value = json_parse_val(v, raw, n, [mut, bor]cur, 0);
+    if (not cur.ok) { return lval::Value::Nil; } else {};
+    json_skip_ws(raw, n, [mut, bor]cur);
+    if (cur.pos != n) { return lval::Value::Nil; } else {};
+    return res;
+};

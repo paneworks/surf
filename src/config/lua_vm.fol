@@ -107,6 +107,7 @@ pro call_surf_native(
         };
         return lstd::ret_none();
     } else {};
+    if (tag >= SURF_WATCH_JSON and tag <= SURF_APPLY_WAL) { return handle_color_watch_native(v, tid, tag, base, argc, ret_dest); } else {};
     var _nid: int = native_id;
     return lstd::ret_err("unknown surf native callback");
 };
@@ -155,6 +156,7 @@ pro init_surf_vm(): lheap::Vm = {
     var _n6: int = lheap::register_native([mut, bor]v, mod_tid, "source", NK_SURF, SURF_SOURCE);
     var _n7: int = lheap::register_native([mut, bor]v, mod_tid, "container", NK_SURF, SURF_CONTAINER);
     var _n8: int = lheap::register_native([mut, bor]v, on_tid, "route", NK_SURF, SURF_ON_ROUTE);
+    register_color_watch_api([mut, bor]v, mod_tid);
 
     var reg: int = v.registry_table;
     lheap::set_field_str([mut, bor]v, reg, "_SURF_MOD", lval::Value::Table(mod_tid));
@@ -204,7 +206,7 @@ pro (SurfExtractCtx[mut, bor])extract_all(v[mut, bor]: lheap::Vm): non = {
     var top_keys: vec[str] = {
         "options", "paths", "commands", "keys", "uri_rules", "styles", "certs",
         "theme", "ui", "engines", "sources", "sandbox", "containers", "container", "on",
-        "source", "exec", "read_file", "file_exists", "env", "url_encode",
+        "colors", "web_theme", "color", "watch", "source", "exec", "read_file", "file_exists", "env", "url_encode",
     };
     self.check_known_keys([bor]v, mod_tid, "surf", [bor]top_keys);
 
@@ -307,6 +309,7 @@ pro (SurfExtractCtx[mut, bor])extract_all(v[mut, bor]: lheap::Vm): non = {
     };
 
     self.extract_route_hooks([bor]v);
+    self.extract_colors_and_watches(v, mod_tid);
     return;
 };
 
@@ -328,7 +331,7 @@ pro eval_surf_lua_session_bytes(src[bor]: vec[u8], label: str, found: bol): LuaS
         err_cfg.diags = diags;
         return {
             cfg = err_cfg,
-            session = { active = false, vm = vm, fn_sources = {}, route_hooks = {} },
+            session = { active = false, vm = vm, fn_sources = {}, route_hooks = {}, watch_hooks = {} },
         };
     } else {};
 
@@ -357,6 +360,8 @@ pro eval_surf_lua_session_bytes(src[bor]: vec[u8], label: str, found: bol): LuaS
         sandbox = empty_lua_sandbox_patch(),
         containers = {},
         route_hooks = {},
+        colors = empty_lua_colors_patch(), web_theme = empty_lua_web_theme_patch(),
+        watches = {}, watch_hooks = {},
     };
     ctx.extract_all([mut, bor]vm);
     var cfg: LuaConfigResult = {
@@ -383,12 +388,14 @@ pro eval_surf_lua_session_bytes(src[bor]: vec[u8], label: str, found: bol): LuaS
         sources = ctx.sources,
         sandbox = ctx.sandbox,
         containers = ctx.containers,
+        colors = ctx.colors, web_theme = ctx.web_theme, watches = ctx.watches,
     };
     var sess: LuaSession = {
         active = ctx.ok,
         vm = vm,
         fn_sources = ctx.fn_sources,
         route_hooks = ctx.route_hooks,
+        watch_hooks = ctx.watch_hooks,
     };
     return { cfg = cfg, session = sess };
 };

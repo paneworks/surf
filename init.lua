@@ -4,6 +4,23 @@ local surf = require("surf")
 -- Color theme (string or { dark = "...", light = "..." }).
 surf.theme = { dark = "tokyonight", light = "tokyonight-day" }
 
+-- Live palette sourcing and file watchers (lule / pywal / matugen).
+-- surf.colors.source = "~/.cache/lule/colors.json"
+-- surf.colors.auto_watch = true
+-- surf.watch.json("~/.cache/lule/colors.json", { debounce_ms = 30, immediate = true }, function(data)
+--   if data then surf.color.apply_wal(data) end
+-- end)
+
+-- Dynamic web page theming ("off", "none", "dynamic", "css", or "filter").
+surf.web_theme = {
+  enabled = false,
+  mode = "dynamic",
+  harmonize_accents = true,
+  preserve_media = true,
+  strength = 1.0,
+  exclude = {},
+}
+
 -- Overlay UI skin and chrome appearance ("tsugumori", "pixel", or "material").
 surf.ui = {
   theme = "tsugumori",
