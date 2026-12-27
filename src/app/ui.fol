@@ -413,7 +413,7 @@ pro[exp] sync_overlay_and_present(
     comp[mut, bor]: render::Compositor,
     app[mut, bor]: App,
 ): non = {
-    var pal: core::UiPalette = core::resolve_palette([bor]app.theme_cfg, app.prefer_light);
+    var pal: core::UiPalette = resolve_active_ui_palette([bor]app);
     if (app.dirty_overlay) {
         var[mut] prog: int = 100;
         var aidx: int = active_client_idx([bor]app);

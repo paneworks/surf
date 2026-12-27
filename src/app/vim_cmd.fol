@@ -218,7 +218,17 @@ pro[exp] exec_vim_command(
         return;
     } else {};
     if (cmd.kind == core::VCMD_SET) { vim_apply_set(b, wl, app, idx, cmd.arg0, cmd.arg1); return; } else {};
-    if (cmd.kind == core::VCMD_HELP) { set_status_msg(app, ":q :o :r :b :f :z :c :skin :set :y", true); return; } else {};
+    if (cmd.kind == core::VCMD_WEBTHEME) {
+        var msg: str = handle_webtheme_cmd(b, app, cmd.arg0);
+        set_status_msg(app, msg, true);
+        return;
+    } else {};
+    if (cmd.kind == core::VCMD_COLORS) {
+        var msg: str = handle_colors_cmd(b, app, cmd.arg0);
+        set_status_msg(app, msg, true);
+        return;
+    } else {};
+    if (cmd.kind == core::VCMD_HELP) { set_status_msg(app, ":q :o :r :b :f :z :c :skin :wt :col :set :y", true); return; } else {};
     set_status_msg(app, "Unknown command: :" + cmd.arg0, true);
     return;
 };

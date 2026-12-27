@@ -138,6 +138,20 @@ pro[exp] build_sandbox_spec(
         ro_binds.push({ src = p, dst = p, writable = false, optional = true });
         si = si + 1;
     };
+    if (.len(home_dir) > 0) {
+        var pal_caches: vec[str] = { ".cache/lule", ".cache/wal", ".cache/matugen" };
+        var[mut] pci: int = 0;
+        loop (pci < .len(pal_caches)) {
+            var rel: str = pal_caches[pci];
+            ro_binds.push({
+                src = std::path::join(home_dir, rel),
+                dst = std::path::join("/home/surf", rel),
+                writable = false,
+                optional = true,
+            });
+            pci = pci + 1;
+        };
+    } else {};
     var scfg_ro: vec[str] = scfg.ro_binds;
     var[mut] ri: int = 0;
     loop (ri < .len(scfg_ro)) {

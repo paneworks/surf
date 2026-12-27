@@ -212,6 +212,7 @@ pro handle_load_changed(
         var inst_id: str = c.instance_id;
         set_client(app, idx, c);
         set_uri_parameters(b, wl, app, idx, ev_uri, core::LOAD_COMMITTED);
+        apply_web_theme_to_client(b, [bor]app, idx, false);
         app.dbus.emit_uri_changed(inst_id, ev_uri);
     } else if (ev.code == bridge::LOAD_FINISHED) {
         var[mut] c: ClientState = get_client([bor]app, idx);
@@ -220,6 +221,7 @@ pro handle_load_changed(
         set_client(app, idx, c);
         set_uri_parameters(b, wl, app, idx, ev_uri, core::LOAD_FINISHED);
         run_script(b, [bor]app, idx);
+        apply_web_theme_to_client(b, [bor]app, idx, false);
         if (app.cfg.params[core::P_EPHEMERAL].ival == 0) {
             core::record_surf_history(app.history_path, hist_title, ev_uri);
             app.surf_history = core::load_surf_history(app.history_path, 500);
@@ -477,6 +479,10 @@ pro[exp] handle_rpc_events(
             app.rpc.reply(req.client_fd, "ok " + core::skin_name(app.theme_cfg.skin));
         } else if (req.cmd == "vim") {
             app.rpc.reply(req.client_fd, handle_rpc_vim(b, wl, app, req.id, req.arg));
+        } else if (req.cmd == "webtheme") {
+            app.rpc.reply(req.client_fd, "ok " + handle_webtheme_cmd(b, app, req.id));
+        } else if (req.cmd == "colors") {
+            app.rpc.reply(req.client_fd, "ok " + handle_colors_cmd(b, app, req.id));
         } else {
             app.rpc.reply(req.client_fd, "err unknown command: " + req.cmd);
         };

@@ -11,6 +11,9 @@ typ[exp] LuaPatchOut: rec = {
     sandbox_cfg: core::SandboxConfig,
     containers: vec[core::ContainerDef],
     vim_mode: bol,
+    colors_patch: config::LuaColorsPatch,
+    web_theme: core::WebThemeConfig,
+    watches: vec[config::LuaWatchPatch],
 };
 
 // Map an option or parameter key name to its ParamName index, or -1 if not a ParamName.
@@ -414,6 +417,9 @@ fun[exp] apply_lua_patch(
         sandbox_cfg = convert_lua_sandbox([bor]patch.sandbox),
         containers = ensure_default_container(convert_lua_containers([bor]patch.containers)),
         vim_mode = vim_mode,
+        colors_patch = patch.colors,
+        web_theme = web_theme_from_lua_patch([bor]patch.web_theme),
+        watches = patch.watches,
     };
 };
 

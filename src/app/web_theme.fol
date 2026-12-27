@@ -1,0 +1,375 @@
+// Live ANSI 0-255 palette loading, inotify file watchers, and zero-reload dynamic web theming.
+
+typ[exp] ColorWatchEntry: rec = {
+    fd: int,
+    dir: str,
+    file_name: str,
+    full_path: str,
+    is_lua_watch: bol,
+};
+
+fun wt_is_dark_rgb(rgb: int): bol = {
+    var r: int = .bit_and(.shr(rgb, 16), 255);
+    var g: int = .bit_and(.shr(rgb, 8), 255);
+    var b: int = .bit_and(rgb, 255);
+    return (((299 * r) + (587 * g) + (114 * b)) / 1000) < 150;
+};
+
+// Build an AnsiPalette from a LuaColorsPatch by loading any source file and overlaying explicit slots.
+pro[exp] palette_from_lua_patch(p[bor]: config::LuaColorsPatch, home_dir: str): core::AnsiPalette = {
+    var[mut] pal: core::AnsiPalette = core::empty_ansi_palette();
+    if (.len(p.source) > 0) {
+        var expanded: str = core::expand_tilde(p.source, home_dir);
+        pal = core::load_palette_file(expanded);
+    } else {};
+
+    var[mut] cols: vec[int] = pal.colors;
+    var[mut] i: int = 0;
+    loop (i < .len(p.slots)) {
+        var sl: config::LuaPaletteSlot = p.slots[i];
+        var rgb: int = core::parse_hex_rgb(sl.hex);
+        if (rgb >= 0 and sl.idx >= 0 and sl.idx < .len(cols)) {
+            cols[sl.idx] = rgb;
+        } else {};
+        i = i + 1;
+    };
+    pal.colors = cols;
+
+    var[mut] bg_overridden: bol = false;
+    if (.len(p.bg) > 0) {
+        var bg_rgb: int = core::parse_hex_rgb(p.bg);
+        if (bg_rgb >= 0) { pal.bg = bg_rgb; bg_overridden = true; } else {};
+    } else {};
+    if (.len(p.fg) > 0) {
+        var fg_rgb: int = core::parse_hex_rgb(p.fg);
+        if (fg_rgb >= 0) { pal.fg = fg_rgb; } else {};
+    } else {};
+    if (.len(p.cursor) > 0) {
+        var cur_rgb: int = core::parse_hex_rgb(p.cursor);
+        if (cur_rgb >= 0) { pal.cursor = cur_rgb; } else {};
+    } else {};
+
+    if (pal.bg < 0 and .len(pal.colors) > 0) { pal.bg = pal.colors[0]; } else {};
+    if (pal.fg < 0 and .len(pal.colors) > 15) {
+        if (pal.colors[15] >= 0) { pal.fg = pal.colors[15]; } else { pal.fg = pal.colors[7]; };
+    } else {};
+    if (pal.cursor < 0 and .len(pal.colors) > 4) {
+        if (pal.colors[1] >= 0) { pal.cursor = pal.colors[1]; } else { pal.cursor = pal.colors[4]; };
+    } else {};
+
+    var tm: str = std::strn::to_lower(std::strn::trim(p.theme_mode));
+    if (tm == "light") {
+        pal.is_light = true;
+    } else if (tm == "dark") {
+        pal.is_light = false;
+    } else if ((not pal.loaded or bg_overridden) and pal.bg >= 0) {
+        pal.is_light = not wt_is_dark_rgb(pal.bg);
+    } else {};
+
+    if (pal.bg >= 0 and pal.fg >= 0) { pal.loaded = true; } else {};
+    return pal;
+};
+
+// Map LuaWebThemePatch fields onto default WebThemeConfig.
+fun[exp] web_theme_from_lua_patch(p[bor]: config::LuaWebThemePatch): core::WebThemeConfig = {
+    var[mut] out: core::WebThemeConfig = core::default_web_theme_config();
+    if (p.has_enabled) { out.enabled = p.enabled; } else {};
+    if (.len(p.mode) > 0) { out.mode = core::parse_web_theme_mode(p.mode, out.mode); } else {};
+    if (p.has_harmonize) { out.harmonize_accents = p.harmonize; } else {};
+    if (p.has_preserve_media) { out.preserve_media = p.preserve_media; } else {};
+    if (p.has_strength) { out.strength = p.strength; } else {};
+    if (.len(p.exclude) > 0) { out.exclude = p.exclude; } else {};
+    return out;
+};
+
+// Resolve active UI palette from live AnsiPalette when loaded, else built-in theme config.
+fun[exp] resolve_active_ui_palette(app[bor]: App): core::UiPalette = {
+    if (app.ansi_palette.loaded) {
+        return core::palette_to_ui_palette([bor]app.ansi_palette, [bor]app.theme_cfg);
+    } else {};
+    return core::resolve_palette([bor]app.theme_cfg, app.prefer_light);
+};
+
+// Close all active inotify descriptors for palette and Lua file watchers.
+pro[exp] close_color_watchers(app[mut, bor]: App): non = {
+    var ws: vec[ColorWatchEntry] = app.color_watchers;
+    var[mut] i: int = 0;
+    loop (i < .len(ws)) {
+        if (ws[i].fd >= 0) { var _cl: int = std::unix::close(ws[i].fd); } else {};
+        i = i + 1;
+    };
+    app.color_watchers = {};
+    return;
+};
+
+pro wt_add_watch_target(
+    out[mut, bor]: vec[ColorWatchEntry],
+    raw_path: str,
+    home_dir: str,
+    is_lua_watch: bol,
+): non = {
+    var t: str = std::strn::trim(raw_path);
+    if (.len(t) == 0) { return; } else {};
+    var full: str = core::normalize_path_str(core::expand_tilde(t, home_dir));
+    var dir: str = std::path::parent(full);
+    var fname: str = core::path_basename(full);
+    if (.len(dir) == 0 or .len(fname) == 0 or not .is_dir(dir)) { return; } else {};
+
+    var[mut] i: int = 0;
+    loop (i < .len(out)) {
+        if (out[i].dir == dir and out[i].file_name == fname) {
+            if (is_lua_watch and not out[i].is_lua_watch) {
+                var[mut] e: ColorWatchEntry = out[i];
+                e.is_lua_watch = true;
+                out[i] = e;
+            } else {};
+            return;
+        } else {};
+        i = i + 1;
+    };
+
+    var ino: int = std::fs::inotify_open();
+    if (ino < 0) { return; } else {};
+    var _nb: int = std::unix::set_nonblock(ino, true);
+    var mask: int = std::fs::IN_CLOSE_WRITE + std::fs::IN_MOVED_TO + std::fs::IN_CREATE;
+    var wd: int = std::fs::inotify_watch(ino, dir, mask);
+    if (wd < 0) {
+        var _cl: int = std::unix::close(ino);
+        return;
+    } else {};
+    out.push({ fd = ino, dir = dir, file_name = fname, full_path = full, is_lua_watch = is_lua_watch });
+    return;
+};
+
+// Open non-blocking inotify watchers for color_source_path and all registered Lua watch targets.
+pro[exp] open_color_watchers(app[mut, bor]: App): non = {
+    close_color_watchers(app);
+    var[mut] out: vec[ColorWatchEntry] = {};
+    if (app.color_auto_watch and .len(app.color_source_path) > 0) {
+        wt_add_watch_target([mut, bor]out, app.color_source_path, app.home_dir, false);
+    } else {};
+    var[mut] i: int = 0;
+    loop (i < .len(app.lua_watches)) {
+        wt_add_watch_target([mut, bor]out, app.lua_watches[i].path, app.home_dir, true);
+        i = i + 1;
+    };
+    app.color_watchers = out;
+    return;
+};
+
+// Apply colors, web_theme, and watch list from a Lua config patch and refresh watchers.
+pro[exp] sync_app_colors_from_patch(
+    app[mut, bor]: App,
+    cp[bor]: config::LuaColorsPatch,
+    wt: core::WebThemeConfig,
+    ws: vec[config::LuaWatchPatch],
+): non = {
+    app.ansi_palette = palette_from_lua_patch(cp, app.home_dir);
+    app.web_theme = wt;
+    app.color_source_path = cp.source;
+    app.color_auto_watch = (cp.auto_watch != 1);
+    app.lua_watches = ws;
+    open_color_watchers(app);
+    return;
+};
+
+// Inject or remove web-theme CSS and dynamic JS runtime on a single client view.
+pro[exp] apply_web_theme_to_client(
+    b[bor]: bridge::Bridge,
+    app[bor]: App,
+    idx: int,
+    live_update: bol,
+): non = {
+    if (idx < 0 or idx >= .len(app.clients)) { return; } else {};
+    var cid: int = app.clients[idx].cid;
+    var uri: str = get_client_uri(b, app, idx);
+    var active: bol = app.web_theme.enabled
+        and app.web_theme.mode != core::WEB_THEME_OFF
+        and app.ansi_palette.loaded
+        and not core::web_theme_excluded([bor]app.web_theme, uri);
+
+    apply_client_styles(b, app, idx);
+
+    if (active) {
+        var css: str = core::build_web_theme_css([bor]app.ansi_palette, [bor]app.web_theme);
+        if (.len(css) > 0) { bridge::view_add_style(b, cid, css); } else {};
+        if (app.web_theme.mode == core::WEB_THEME_DYNAMIC) {
+            var js: str = core::build_web_theme_js([bor]app.ansi_palette, [bor]app.web_theme);
+            if (.len(js) > 0) { bridge::view_eval_js(b, cid, js, true); } else {};
+        } else if (live_update) {
+            bridge::view_eval_js(b, cid, core::build_web_theme_disable_js(), true);
+        } else {};
+    } else if (live_update) {
+        bridge::view_eval_js(b, cid, core::build_web_theme_disable_js(), true);
+    } else {};
+    return;
+};
+
+// Sync dark-mode preference and re-apply web theming across all open client views.
+pro[exp] apply_web_theme_all(b[bor]: bridge::Bridge, app[mut, bor]: App, live_update: bol): non = {
+    if (app.ansi_palette.loaded) {
+        app.prefer_light = app.ansi_palette.is_light;
+        if (app.web_theme.enabled) {
+            bridge::set_dark_mode(b, not app.ansi_palette.is_light);
+        } else {};
+    } else {};
+    var n: int = .len(app.clients);
+    var[mut] i: int = 0;
+    loop (i < n) {
+        apply_web_theme_to_client(b, [bor]app, i, live_update);
+        i = i + 1;
+    };
+    app.dirty_overlay = true;
+    app.dirty_present = true;
+    return;
+};
+
+fun wt_is_lua_watch_path(app[bor]: App, full_path: str): bol = {
+    var[mut] i: int = 0;
+    loop (i < .len(app.lua_watches)) {
+        var wp: str = core::normalize_path_str(core::expand_tilde(app.lua_watches[i].path, app.home_dir));
+        if (wp == full_path) { return true; } else {};
+        i = i + 1;
+    };
+    return false;
+};
+
+pro wt_load_palette_path(app[mut, bor]: App, full_path: str, is_lua_watch: bol): core::AnsiPalette = {
+    if (is_lua_watch and app.lua_session.active and .file_exists(full_path) and not .is_dir(full_path)) {
+        var raw: str = std::fs::read_file(full_path);
+        var cp: config::LuaColorsPatch = config::fire_lua_watch([mut, bor]app.lua_session, full_path, raw);
+        var[mut] lp: core::AnsiPalette = palette_from_lua_patch([bor]cp, app.home_dir);
+        if (lp.loaded) {
+            if (.len(lp.source_path) == 0) { lp.source_path = full_path; } else {};
+            return lp;
+        } else {};
+    } else {};
+    return core::load_palette_file(full_path);
+};
+
+// Load or reload the active palette file (updating source and watchers when override_path is given).
+pro[exp] reload_palette_now(b[bor]: bridge::Bridge, app[mut, bor]: App, override_path: str): bol = {
+    var trimmed: str = std::strn::trim(override_path);
+    if (.len(trimmed) > 0) {
+        app.color_source_path = trimmed;
+        open_color_watchers(app);
+    } else {};
+    var[mut] raw_path: str = app.color_source_path;
+    if (.len(raw_path) == 0 and .len(app.lua_watches) > 0) {
+        raw_path = app.lua_watches[0].path;
+    } else {};
+    if (.len(raw_path) == 0) { return false; } else {};
+    var expanded: str = core::normalize_path_str(core::expand_tilde(raw_path, app.home_dir));
+    var is_lw: bol = wt_is_lua_watch_path([bor]app, expanded);
+    var pal: core::AnsiPalette = wt_load_palette_path(app, expanded, is_lw);
+    if (not pal.loaded) { return false; } else {};
+    app.ansi_palette = pal;
+    apply_web_theme_all(b, app, true);
+    if (app.theme_cfg.show_status_pill) { set_status_msg(app, "Palette loaded", true); } else {};
+    return true;
+};
+
+// Poll inotify palette watchers and hot-swap UI and web themes when a watched file changes.
+pro[exp] poll_color_watchers(b[bor]: bridge::Bridge, app[mut, bor]: App): non = {
+    var ws: vec[ColorWatchEntry] = app.color_watchers;
+    var[mut] i: int = 0;
+    loop (i < .len(ws)) {
+        var w: ColorWatchEntry = ws[i];
+        if (w.fd >= 0) {
+            var changed: vec[str] = std::fs::inotify_read(w.fd);
+            var[mut] matched: bol = false;
+            var[mut] ci: int = 0;
+            loop (ci < .len(changed)) {
+                var nm: str = std::strn::trim(changed[ci]);
+                if (nm == w.file_name or (w.file_name == "colors.json" and std::strn::ends_with(nm, ".json"))) {
+                    matched = true;
+                    break;
+                } else {};
+                ci = ci + 1;
+            };
+            if (matched) {
+                var next_pal: core::AnsiPalette = wt_load_palette_path(app, w.full_path, w.is_lua_watch);
+                if (next_pal.loaded) {
+                    app.ansi_palette = next_pal;
+                    apply_web_theme_all(b, app, true);
+                    if (app.theme_cfg.show_status_pill) { set_status_msg(app, "Palette updated", true); } else {};
+                } else {};
+            } else {};
+        } else {};
+        i = i + 1;
+    };
+    return;
+};
+
+fun wt_status_str(app[bor]: App): str = {
+    if (not app.web_theme.enabled or app.web_theme.mode == core::WEB_THEME_OFF) {
+        return "webtheme: off";
+    } else {};
+    var m: str = core::web_theme_mode_name(app.web_theme.mode);
+    if (not app.ansi_palette.loaded) { return "webtheme: " + m + " (no palette)"; } else {};
+    return "webtheme: " + m;
+};
+
+// Toggle dynamic web theming across all open views and display a status indicator.
+pro[exp] toggle_web_theme(b[bor]: bridge::Bridge, app[mut, bor]: App): non = {
+    var[mut] wt: core::WebThemeConfig = app.web_theme;
+    wt.enabled = not wt.enabled;
+    if (wt.enabled and wt.mode == core::WEB_THEME_OFF) {
+        wt.mode = core::WEB_THEME_DYNAMIC;
+    } else {};
+    app.web_theme = wt;
+    apply_web_theme_all(b, app, true);
+    if (app.theme_cfg.show_status_pill) {
+        var smsg: str = wt_status_str([bor]app);
+        set_status_msg(app, smsg, true);
+    } else {};
+    return;
+};
+
+// Handle :webtheme / RPC webtheme subcommands (on, off, toggle, dynamic, css, filter, status).
+pro[exp] handle_webtheme_cmd(b[bor]: bridge::Bridge, app[mut, bor]: App, arg: str): str = {
+    var a: str = std::strn::to_lower(std::strn::trim(arg));
+    if (a == "status") { return wt_status_str([bor]app); } else {};
+    var[mut] wt: core::WebThemeConfig = app.web_theme;
+    if (.len(a) == 0 or a == "toggle") {
+        wt.enabled = not wt.enabled;
+        if (wt.enabled and wt.mode == core::WEB_THEME_OFF) { wt.mode = core::WEB_THEME_DYNAMIC; } else {};
+    } else if (a == "on") {
+        wt.enabled = true;
+        if (wt.mode == core::WEB_THEME_OFF) { wt.mode = core::WEB_THEME_DYNAMIC; } else {};
+    } else if (a == "off" or a == "none") {
+        wt.enabled = false;
+    } else if (a == "dynamic" or a == "css" or a == "filter") {
+        wt.enabled = true;
+        wt.mode = core::parse_web_theme_mode(a, core::WEB_THEME_DYNAMIC);
+    } else {
+        return "unknown webtheme mode: " + a;
+    };
+    app.web_theme = wt;
+    apply_web_theme_all(b, app, true);
+    return wt_status_str([bor]app);
+};
+
+// Handle :colors / RPC colors subcommands (reload, status, or a palette file path).
+pro[exp] handle_colors_cmd(b[bor]: bridge::Bridge, app[mut, bor]: App, arg: str): str = {
+    var t: str = std::strn::trim(arg);
+    var low: str = std::strn::to_lower(t);
+    if (.len(t) == 0 or low == "status") {
+        if (not app.ansi_palette.loaded) { return "colors: none"; } else {};
+        var[mut] src: str = app.ansi_palette.source_path;
+        if (.len(src) == 0) { src = "inline"; } else {};
+        var[mut] mode_s: str = "dark";
+        if (app.ansi_palette.is_light) { mode_s = "light"; } else {};
+        return "colors: " + src + " (" + mode_s + " bg=" + core::rgb_to_hex(app.ansi_palette.bg) + " fg=" + core::rgb_to_hex(app.ansi_palette.fg) + ")";
+    } else {};
+    if (low == "reload") {
+        if (reload_palette_now(b, app, "")) {
+            return "colors: reloaded " + app.ansi_palette.source_path;
+        } else {};
+        return "colors: reload failed";
+    } else {};
+    if (reload_palette_now(b, app, t)) {
+        return "colors: loaded " + app.ansi_palette.source_path;
+    } else {};
+    return "colors: failed to load " + t;
+};

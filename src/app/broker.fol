@@ -37,6 +37,28 @@ fun ctn_join_nl(items[bor]: vec[str]): str = {
     return out;
 };
 
+pro ctn_push_palette_bind(rbs[mut, bor]: vec[sandbox::BindMount], raw_path: str, home_dir: str, map_home: bol): non = {
+    var t: str = std::strn::trim(raw_path);
+    if (.len(t) == 0) { return; } else {};
+    var pdir: str = std::path::parent(core::normalize_path_str(core::expand_tilde(t, home_dir)));
+    if (.len(pdir) <= 1 or not .is_dir(pdir)) { return; } else {};
+    var[mut] dst: str = pdir;
+    if (map_home and .len(home_dir) > 0) {
+        var hnorm: str = core::normalize_path_str(home_dir);
+        if (pdir == hnorm) { return; } else {};
+        if (std::strn::starts_with(pdir, hnorm + "/")) {
+            dst = std::path::join("/home/surf", std::strn::sub(pdir, .len(hnorm) + 1, .len(pdir) - .len(hnorm) - 1));
+        } else {};
+    } else {};
+    var[mut] i: int = 0;
+    loop (i < .len(rbs)) {
+        if (rbs[i].src == pdir and rbs[i].dst == dst) { return; } else {};
+        i = i + 1;
+    };
+    rbs.push({ src = pdir, dst = dst, writable = false, optional = true });
+    return;
+};
+
 // Ensure the host broker daemon is running and responding to ping on broker.sock.
 pro[exp] ensure_broker_running(cfg_path: str, clean: bol): str = {
     var bsock: str = ipc::broker_default_sock_path();
@@ -108,6 +130,18 @@ pro[exp] spawn_jailed_container(
     if (not cli_res.clean and .len(cfg_path) > 0 and .file_exists(cfg_path)) {
         var[mut] rbs: vec[sandbox::BindMount] = spec.ro_binds;
         rbs.push({ src = cfg_path, dst = "/home/surf/.config/surf/init.lua", writable = false, optional = false });
+        var lcfg: config::LuaConfigResult = config::load_lua_config(cfg_path);
+        if (lcfg.ok and lcfg.found) {
+            if (.len(lcfg.colors.source) > 0) {
+                var src_t: str = std::strn::trim(lcfg.colors.source);
+                ctn_push_palette_bind([mut, bor]rbs, src_t, home_dir, std::strn::starts_with(src_t, "~/"));
+            } else {};
+            var[mut] wi: int = 0;
+            loop (wi < .len(lcfg.watches)) {
+                ctn_push_palette_bind([mut, bor]rbs, lcfg.watches[wi].path, home_dir, true);
+                wi = wi + 1;
+            };
+        } else {};
         spec.ro_binds = rbs;
     } else {};
 

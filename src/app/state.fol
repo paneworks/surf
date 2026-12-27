@@ -76,6 +76,12 @@ typ[exp] App: rec = {
     active_container: core::ContainerDef,
     in_container: bol,
     vim: core::VimState,
+    ansi_palette: core::AnsiPalette,
+    web_theme: core::WebThemeConfig,
+    color_source_path: str,
+    color_auto_watch: bol,
+    lua_watches: vec[config::LuaWatchPatch],
+    color_watchers: vec[ColorWatchEntry],
 };
 
 // Read the current process PID from /proc/self/status.

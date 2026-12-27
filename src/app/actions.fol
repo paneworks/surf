@@ -422,6 +422,7 @@ pro[exp] dispatch_action(
     if (act == core::ACT_CMD_OPEN) { open_command_bar(app, idx); return; } else {};
     if (act == core::ACT_CONTAINER_PICK) { open_container_picker(app, idx); return; } else {};
     if (act == core::ACT_CYCLE_UI_THEME) { cycle_ui_theme(app, idx); return; } else {};
+    if (act == core::ACT_TOGGLE_WEB_THEME) { toggle_web_theme(b, app); return; } else {};
     if (act == core::ACT_SCROLL_TOP) { scroll_edge(b, [bor]app, idx, false); return; } else {};
     if (act == core::ACT_SCROLL_BOTTOM) { scroll_edge(b, [bor]app, idx, true); return; } else {};
     if (act == core::ACT_NEW_WINDOW) {

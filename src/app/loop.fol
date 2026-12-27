@@ -39,6 +39,11 @@ pro collect_poll_fds(wl[bor]: wayland::WlClient, app[bor]: App): vec[int] = {
         push_raw_fd([mut, bor]fds, rfds[i]);
         i = i + 1;
     };
+    var[mut] wi: int = 0;
+    loop (wi < .len(app.color_watchers)) {
+        push_raw_fd([mut, bor]fds, app.color_watchers[wi].fd);
+        wi = wi + 1;
+    };
     return fds;
 };
 
@@ -88,6 +93,9 @@ pro reload_lua_config(
     var[mut] next_scfg: core::SandboxConfig = core::default_sandbox_config();
     var[mut] next_ctns: vec[core::ContainerDef] = default_containers();
     var[mut] next_vim_en: bol = app.vim.enabled;
+    var[mut] next_colors: config::LuaColorsPatch = config::empty_lua_colors_patch();
+    var[mut] next_wt: core::WebThemeConfig = core::default_web_theme_config();
+    var[mut] next_watches: vec[config::LuaWatchPatch] = {};
     if (lsr.cfg.found) {
         var patched: LuaPatchOut = apply_lua_patch(next_cfg, next_keys, [bor]lsr.cfg);
         next_cfg = patched.cfg;
@@ -100,6 +108,9 @@ pro reload_lua_config(
         next_scfg = patched.sandbox_cfg;
         next_ctns = patched.containers;
         next_vim_en = patched.vim_mode;
+        next_colors = patched.colors_patch;
+        next_wt = patched.web_theme;
+        next_watches = patched.watches;
     } else {};
     if (.len(app.cli_res.sandbox_engine) > 0) { next_scfg.engine = app.cli_res.sandbox_engine; } else {};
     next_cfg = apply_cli_overrides(next_cfg, [bor]app.cli_res);
@@ -139,6 +150,7 @@ pro reload_lua_config(
     next_vim.enabled = next_vim_en;
     app.vim = next_vim;
     app.lua_session = [mov]lsr.session;
+    sync_app_colors_from_patch(app, [bor]next_colors, next_wt, next_watches);
     apply_ui_theme(app);
 
     var n: int = .len(app.clients);
@@ -153,6 +165,7 @@ pro reload_lua_config(
         update_title(wl, app, i);
         i = i + 1;
     };
+    apply_web_theme_all(b, app, true);
     return;
 };
 
@@ -179,6 +192,9 @@ pro[exp] run_browser(cli_res: cli::CliResult): int = {
     var[mut] sandbox_cfg: core::SandboxConfig = core::default_sandbox_config();
     var[mut] containers: vec[core::ContainerDef] = default_containers();
     var[mut] vim_enabled: bol = true;
+    var[mut] colors_patch: config::LuaColorsPatch = config::empty_lua_colors_patch();
+    var[mut] web_theme: core::WebThemeConfig = core::default_web_theme_config();
+    var[mut] lua_watches: vec[config::LuaWatchPatch] = {};
     var[mut] lua_sess: config::LuaSession = config::empty_lua_session();
 
     if (not cli_res.clean and .len(cfg_path) > 0) {
@@ -196,6 +212,9 @@ pro[exp] run_browser(cli_res: cli::CliResult): int = {
             sandbox_cfg = patched.sandbox_cfg;
             containers = patched.containers;
             vim_enabled = patched.vim_mode;
+            colors_patch = patched.colors_patch;
+            web_theme = patched.web_theme;
+            lua_watches = patched.watches;
             lua_sess = [mov]lsr.session;
         } else {};
     } else {};
@@ -292,6 +311,9 @@ pro[exp] run_browser(cli_res: cli::CliResult): int = {
         ino_fd = config::open_config_watcher(cfg_path);
     } else {};
 
+    var ansi_palette: core::AnsiPalette = palette_from_lua_patch([bor]colors_patch, home_dir);
+    if (ansi_palette.loaded) { prefer_light = ansi_palette.is_light; } else {};
+
     var[mut] app: App = {
         cfg = base_cfg,
         cfg_path = cfg_path,
@@ -345,14 +367,22 @@ pro[exp] run_browser(cli_res: cli::CliResult): int = {
         active_container = active_ctn,
         in_container = in_container,
         vim = core::default_vim_state(vim_enabled),
+        ansi_palette = ansi_palette,
+        web_theme = web_theme,
+        color_source_path = colors_patch.source,
+        color_auto_watch = (colors_patch.auto_watch != 1),
+        lua_watches = lua_watches,
+        color_watchers = {},
     };
 
     rebind_presenter_buffers([mut, bor]wl, [mut, bor]comp, [mut, bor]app);
+    open_color_watchers([mut, bor]app);
 
     var ephem: bol = app.cfg.params[core::P_EPHEMERAL].ival != 0;
     var cid0: int = bridge::view_create([bor]b, ephem, app.cfg.cachedir, app.cfg.cookiefile, wl.logical_w, wl.logical_h, wl.scale_flt());
     if (cid0 <= 0) {
         std::io::write_err("surf: failed to create initial web view" + nl);
+        close_color_watchers([mut, bor]app);
         app.rpc.close();
         app.dbus.close();
         if (app.sig_fd >= 0) { var _cs0: int = std::unix::close(app.sig_fd); } else {};
@@ -377,6 +407,7 @@ pro[exp] run_browser(cli_res: cli::CliResult): int = {
     bridge::set_itp([bor]b, cid0, true);
     apply_all_initial_settings([bor]b, [mut, bor]app, idx0);
     show_client_view([bor]b, [mut, bor]wl, [mut, bor]app, idx0);
+    apply_web_theme_all([bor]b, [mut, bor]app, false);
 
     var[mut] init_uri: str = "about:blank";
     if (.len(app.cli_res.uri) > 0) { init_uri = app.cli_res.uri; } else {};
@@ -422,6 +453,7 @@ pro[exp] run_browser(cli_res: cli::CliResult): int = {
         if (app.ino_fd >= 0 and config::poll_config_watcher(app.ino_fd)) {
             reload_lua_config([bor]b, [mut, bor]wl, [mut, bor]app);
         } else {};
+        poll_color_watchers([bor]b, [mut, bor]app);
 
         reap_children([mut, bor]app);
 
@@ -441,6 +473,7 @@ pro[exp] run_browser(cli_res: cli::CliResult): int = {
     app.dbus.close();
     if (app.sig_fd >= 0) { var _cs: int = std::unix::close(app.sig_fd); app.sig_fd = 0 - 1; } else {};
     if (app.ino_fd >= 0) { var _ci: int = std::unix::close(app.ino_fd); app.ino_fd = 0 - 1; } else {};
+    close_color_watchers([mut, bor]app);
     bridge::close([mut, bor]b);
     comp.close();
     wl.close();
