@@ -44,7 +44,7 @@ fun[exp] build_web_theme_css(pal[bor]: AnsiPalette, wt[bor]: WebThemeConfig): st
     if (t.is_light) { scheme = "light"; } else {};
 
     var[mut] css: str = ":root " + open_blk;
-    css = css + wt_css_var("color-scheme", scheme);
+    css = css + wt_css_imp("color-scheme", scheme);
     css = css + wt_css_var("--surf-sunken", rgb_to_hex(t.sunken));
     css = css + wt_css_var("--surf-bg", rgb_to_hex(t.bg));
     css = css + wt_css_var("--surf-s1", rgb_to_hex(t.s1));
@@ -84,10 +84,13 @@ fun[exp] build_web_theme_css(pal[bor]: AnsiPalette, wt[bor]: WebThemeConfig): st
         return css;
     } else {};
 
-    css = css + "html, body " + open_blk;
-    css = css + wt_css_var("background-color", "var(--surf-bg)");
-    css = css + wt_css_var("color", "var(--surf-fg)");
-    css = css + close_blk;
+    css = css + "iframe " + open_blk + wt_css_imp("color-scheme", scheme) + close_blk;
+    if (wt.mode != WEB_THEME_DYNAMIC) {
+        css = css + "html, body " + open_blk;
+        css = css + wt_css_var("background-color", "var(--surf-bg)");
+        css = css + wt_css_var("color", "var(--surf-fg)");
+        css = css + close_blk;
+    } else {};
 
     css = css + "::selection " + open_blk;
     css = css + wt_css_imp("background-color", "var(--surf-sel-bg)");

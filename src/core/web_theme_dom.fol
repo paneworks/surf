@@ -28,7 +28,7 @@ fun wt_js_dom_sheets(): str = {
     js = js + "el.style.setProperty(k,v,'important');}" + nl;
     js = js + "st.ovOrig.set(el,rec);el.setAttribute('data-swt-ov','1');}" + nl;
     js = js + "function buildCssText(){" + nl;
-    js = js + "var sch=(st.cfg&&st.cfg.isLight)?'light':'dark',css=':root,:host{color-scheme:'+sch+';}\\n';" + nl;
+    js = js + "var sch=(st.cfg&&st.cfg.isLight)?'light':'dark',css=':root,:host,iframe{color-scheme:'+sch+' !important;}\\n';" + nl;
     js = js + "if(window===window.top)css+='html,body{background-color:var(--surf-bg);color:var(--surf-fg);}\\n';" + nl;
     js = js + "css+='::selection{background-color:var(--surf-sel-bg) !important;color:var(--surf-fg) !important;}\\n';" + nl;
     js = js + "css+='::placeholder,::-webkit-input-placeholder{color:var(--surf-fg2) !important;opacity:0.68 !important;}\\n';" + nl;
@@ -81,7 +81,7 @@ fun wt_js_dom_sheets(): str = {
     js = js + "var pre=document.getElementById(PRE_ID);" + nl;
     js = js + "if(!pre){pre=document.createElement('style');pre.id=PRE_ID;(document.head||root).appendChild(pre);}" + nl;
     js = js + "var sch=(st.cfg&&st.cfg.isLight)?'light':'dark';" + nl;
-    js = js + "var txt=':root{color-scheme:'+sch+';}';" + nl;
+    js = js + "var txt=':root,iframe{color-scheme:'+sch+' !important;}';" + nl;
     js = js + "if(window===window.top)txt+='html,body{background-color:var(--surf-bg) !important;color:var(--surf-fg) !important;}';" + nl;
     js = js + "pre.textContent=txt;pre.disabled=false;}" + nl;
     js = js + "function removePrePaint(){var pre=document.getElementById(PRE_ID);if(pre)pre.remove();}" + nl;
