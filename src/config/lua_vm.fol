@@ -124,6 +124,7 @@ pro init_surf_vm(): lheap::Vm = {
     var _n7: int = lheap::register_native([mut, bor]v, mod_tid, "container", NK_SURF, SURF_CONTAINER);
     var _n8: int = lheap::register_native([mut, bor]v, on_tid, "route", NK_SURF, SURF_ON_ROUTE);
     register_color_watch_api([mut, bor]v, mod_tid);
+    register_extras_api([mut, bor]v, mod_tid);
 
     var reg: int = v.registry_table;
     lheap::set_field_str([mut, bor]v, reg, "_SURF_MOD", lval::Value::Table(mod_tid));
@@ -172,7 +173,8 @@ pro (SurfExtractCtx[mut, bor])extract_all(v[mut, bor]: lheap::Vm): non = {
     var top_keys: vec[str] = {
         "options", "paths", "commands", "keys", "uri_rules", "styles", "certs",
         "sandbox", "containers", "container", "on",
-        "colors", "web_theme", "color", "watch", "exec", "read_file", "file_exists", "env",
+        "colors", "web_theme", "color", "watch", "adblock", "marks_file",
+        "exec", "read_file", "file_exists", "env",
     };
     self.check_known_keys([bor]v, mod_tid, "surf", [bor]top_keys);
 
@@ -255,6 +257,7 @@ pro (SurfExtractCtx[mut, bor])extract_all(v[mut, bor]: lheap::Vm): non = {
 
     self.extract_route_hooks([bor]v);
     self.extract_colors_and_watches(v, mod_tid);
+    self.extract_lua_extras([bor]v, mod_tid);
     return;
 };
 
@@ -296,6 +299,7 @@ pro eval_surf_lua_session_bytes(src[bor]: vec[u8], label: str, found: bol): LuaS
         route_hooks = {},
         colors = empty_lua_colors_patch(), web_theme = empty_lua_web_theme_patch(),
         watches = {}, watch_hooks = {},
+        extras = empty_lua_extras_patch(),
     };
     ctx.extract_all([mut, bor]vm);
     var cfg: LuaConfigResult = {
@@ -313,6 +317,7 @@ pro eval_surf_lua_session_bytes(src[bor]: vec[u8], label: str, found: bol): LuaS
         sandbox = ctx.sandbox,
         containers = ctx.containers,
         colors = ctx.colors, web_theme = ctx.web_theme, watches = ctx.watches,
+        extras = ctx.extras,
     };
     var sess: LuaSession = {
         active = ctx.ok,

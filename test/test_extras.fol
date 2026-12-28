@@ -1,0 +1,133 @@
+// Tests for adblock, quick marks, link hints, dark fast path, Vim extras, and Lua adblock/engine config.
+
+pro test_adblock_and_marks(): int = {
+    var[mut] bad: int = 0;
+    var defs: vec[str] = core::adblock_default_domains();
+    bad = bad + expect_true("adblock default list populated", .len(defs) >= 50);
+
+    var nl: str = .byte_to_str(10);
+    var txt: str = "# comment" + nl + "0.0.0.0 tracker.example.com" + nl + "||ads.foo.net^" + nl + "metrics.bar.org" + nl + "@@||good.com^" + nl;
+    var parsed: vec[str] = core::parse_adblock_list_text(txt);
+    bad = bad + expect_true("adblock parses hosts/easylist/plain", .len(parsed) == 3);
+
+    var allows: vec[str] = { "example.org" };
+    var js: str = core::build_adblock_rules_json([bor]parsed, [bor]allows);
+    bad = bad + expect_true("adblock json has third-party block, cosmetic, and allowlist",
+        std::strn::starts_with(js, "[")
+        and std::strn::contains(js, "third-party")
+        and std::strn::contains(js, "css-display-none")
+        and std::strn::contains(js, "ignore-previous-rules")
+        and std::strn::contains(js, "*example.org")
+    );
+
+    var mk_p: str = "/tmp/surf-test-marks-v2.tsv";
+    var _r0: int = wt_t_rm(mk_p);
+    var mks: vec[core::QuickMark] = core::set_mark(mk_p, "g", "https://github.com/trending");
+    bad = bad + expect_true("quickmark set, lookup, and disk reload",
+        core::lookup_mark([bor]mks, "g") == "https://github.com/trending"
+        and core::lookup_mark([bor]core::load_marks(mk_p), "g") == "https://github.com/trending"
+    );
+    var _c0: int = wt_t_rm(mk_p);
+    return bad;
+};
+
+pro test_hints_and_dark_fast_path(): int = {
+    var[mut] bad: int = 0;
+    var hjs: str = core::build_hints_start_js(false);
+    bad = bad + expect_true("hints js scans shadowRoot and mounts lule badges",
+        std::strn::contains(hjs, "__surf-hints")
+        and std::strn::contains(hjs, "shadowRoot")
+        and std::strn::contains(hjs, "--surf-accent")
+    );
+    bad = bad + expect_true("hints key/backspace/cancel/focus/rel js builders",
+        std::strn::contains(core::build_hints_key_js("a"), "key('a')")
+        and std::strn::contains(core::build_hints_backspace_js(), "backspace")
+        and std::strn::contains(core::build_hints_cancel_js(), "cancel")
+        and std::strn::contains(core::build_focus_first_input_js(), "focus()")
+        and std::strn::contains(core::build_follow_rel_js(true), "rel='next'")
+        and std::strn::contains(core::build_follow_rel_js(false), "rel='prev'")
+    );
+    bad = bad + expect_true("url_up_path ascends segment and jumps to origin",
+        core::url_up_path("https://example.com/a/b/c?x=1", false) == "https://example.com/a/b"
+        and core::url_up_path("https://example.com/a/b/c", true) == "https://example.com/"
+    );
+
+    var pal: core::AnsiPalette = core::parse_lule_wal_json(wt_t_lule_json());
+    var[mut] wt: core::WebThemeConfig = core::default_web_theme_config();
+    wt.enabled = true; wt.mode = core::WEB_THEME_DYNAMIC;
+    var wt_js: str = core::build_web_theme_js([bor]pal, [bor]wt);
+    bad = bad + expect_true("web_theme emits dark-site fast path token remaps",
+        std::strn::contains(wt_js, "fastDark") and std::strn::contains(wt_js, "--yt-spec-base-background")
+    );
+    return bad;
+};
+
+pro test_vim_power_and_lua_extras(): int = {
+    var[mut] bad: int = 0;
+    var st0: core::VimState = core::default_vim_state(true);
+    var tr_f: core::VimTransition = core::vim_transition([bor]st0, 0, core::GDK_KEY_f, "f");
+    var tr_h1: core::VimTransition = core::vim_transition([bor]tr_f.state, 0, core::GDK_KEY_a, "a");
+    var tr_bs: core::VimTransition = core::vim_transition([bor]tr_h1.state, 0, core::GDK_KEY_BackSpace, "");
+    var tr_h1b: core::VimTransition = core::vim_transition([bor]tr_bs.state, 0, core::GDK_KEY_s, "s");
+    var tr_h2: core::VimTransition = core::vim_transition([bor]tr_h1b.state, 0, core::GDK_KEY_d, "d");
+    bad = bad + expect_true("vim hints mode f -> char -> bs -> 2 chars -> NORMAL",
+        tr_f.state.mode == core::VIM_MODE_HINTS and core::vim_mode_label(tr_f.state.mode) == "HNT"
+        and tr_h1.state.mode == core::VIM_MODE_HINTS
+        and tr_bs.state.mode == core::VIM_MODE_HINTS and tr_bs.step.arg_i == 1
+        and tr_h2.state.mode == core::VIM_MODE_NORMAL and tr_h2.step.arg_s == "d"
+    );
+
+    var tr_g: core::VimTransition = core::vim_transition([bor]st0, 0, core::GDK_KEY_g, "g");
+    var tr_gi: core::VimTransition = core::vim_transition([bor]tr_g.state, 0, core::GDK_KEY_i, "i");
+    var tr_gu: core::VimTransition = core::vim_transition([bor]tr_g.state, 0, core::GDK_KEY_u, "u");
+    var tr_g_root: core::VimTransition = core::vim_transition([bor]tr_g.state, core::MOD_SHIFT, core::GDK_KEY_u, "U");
+    var tr_y: core::VimTransition = core::vim_transition([bor]st0, 0, core::GDK_KEY_y, "y");
+    var tr_yt: core::VimTransition = core::vim_transition([bor]tr_y.state, 0, core::GDK_KEY_t, "t");
+    var tr_lb: core::VimTransition = core::vim_transition([bor]st0, 0, core::GDK_KEY_bracketleft, "[");
+    var tr_prev: core::VimTransition = core::vim_transition([bor]tr_lb.state, 0, core::GDK_KEY_bracketleft, "[");
+    var tr_rb: core::VimTransition = core::vim_transition([bor]st0, 0, core::GDK_KEY_bracketright, "]");
+    var tr_next: core::VimTransition = core::vim_transition([bor]tr_rb.state, 0, core::GDK_KEY_bracketright, "]");
+    var tr_m: core::VimTransition = core::vim_transition([bor]st0, 0, core::GDK_KEY_m, "m");
+    var tr_ma: core::VimTransition = core::vim_transition([bor]tr_m.state, 0, core::GDK_KEY_a, "a");
+    var tr_q: core::VimTransition = core::vim_transition([bor]st0, 0, 39, "'");
+    var tr_qa: core::VimTransition = core::vim_transition([bor]tr_q.state, 0, core::GDK_KEY_a, "a");
+    var tr_p_new: core::VimTransition = core::vim_transition([bor]st0, core::MOD_SHIFT, core::GDK_KEY_p, "P");
+    bad = bad + expect_true("vim power chords gi/gu/gU/yt/[[/]]/ma/'a/P and :adblock/:marks",
+        tr_gi.state.mode == core::VIM_MODE_INSERT and tr_gi.step.action == core::ACT_FOCUS_INPUT
+        and tr_gu.step.action == core::ACT_URL_UP and tr_gu.step.arg_i == 0
+        and tr_g_root.step.action == core::ACT_URL_UP and tr_g_root.step.arg_i == 1
+        and tr_yt.step.action == core::ACT_YANK_TITLE
+        and tr_prev.step.action == core::ACT_FOLLOW_REL and tr_prev.step.arg_i == 0 - 1
+        and tr_next.step.action == core::ACT_FOLLOW_REL and tr_next.step.arg_i == 1
+        and tr_ma.step.action == core::ACT_MARK_SET and tr_ma.step.arg_s == "a"
+        and tr_qa.step.action == core::ACT_MARK_JUMP and tr_qa.step.arg_s == "a"
+        and tr_p_new.step.action == core::ACT_PASTE_NEW_WIN
+        and core::parse_vim_command(":adblock off").kind == core::VCMD_ADBLOCK
+        and core::parse_vim_command(":marks").kind == core::VCMD_MARKS
+    );
+
+    var nl: str = .byte_to_str(10);
+    var src: str = "local surf = require('surf')" + nl
+        + "surf.adblock.enabled = true" + nl
+        + "surf.adblock.block = { 'ads.test.local' }" + nl
+        + "surf.adblock.allow = { 'good.test.local' }" + nl
+        + "surf.marks_file = '/tmp/mk.tsv'" + nl
+        + "surf.container('media', { engine = 'cef', badge = 'MED' })" + nl;
+    var res: config::LuaConfigResult = config::eval_lua_config_str(src, "extras.lua");
+    bad = bad + expect_true("lua extracts surf.adblock, marks_file, and container engine=cef",
+        res.ok and .len(res.diags) == 0
+        and res.extras.adblock.has_enabled and res.extras.adblock.enabled
+        and .len(res.extras.adblock.block) == 1 and .len(res.extras.adblock.allow) == 1
+        and res.extras.marks_file == "/tmp/mk.tsv"
+        and .len(res.containers) == 1 and res.containers[0].engine == "cef"
+    );
+    return bad;
+};
+
+pro[exp] run_extras_tests(): int = {
+    var[mut] bad: int = 0;
+    bad = bad + test_adblock_and_marks();
+    bad = bad + test_hints_and_dark_fast_path();
+    bad = bad + test_vim_power_and_lua_extras();
+    return bad;
+};

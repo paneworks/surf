@@ -1,0 +1,166 @@
+// Native content-filter adblock, link hints, quick marks, and Vim power actions.
+
+fun extras_expand_or_default(raw: str, home_dir: str, fallback: str): str = {
+    var t: str = std::strn::trim(raw);
+    if (.len(t) > 0) { return core::expand_tilde(t, home_dir); } else {};
+    return fallback;
+};
+
+// Sync adblock rules and persistent quick marks from Lua config extras.
+pro[exp] sync_app_extras_from_patch(app[mut, bor]: App, ep[bor]: config::LuaExtrasPatch): non = {
+    var[mut] ab: core::AdblockConfig = core::default_adblock_config();
+    if (ep.adblock.has_enabled) { ab.enabled = ep.adblock.enabled; } else {};
+    ab.block_domains = ep.adblock.block;
+    ab.allow_hosts = ep.adblock.allow;
+    ab.list_files = ep.adblock.lists;
+    app.adblock_cfg = ab;
+
+    var doms: vec[str] = core::load_adblock_domains([bor]ab, app.home_dir);
+    app.adblock_count = .len(doms);
+    app.adblock_json = core::build_adblock_rules_json([bor]doms, [bor]ab.allow_hosts);
+
+    var[mut] base_dir: str = "";
+    if (.len(app.home_dir) > 0) { base_dir = std::path::join(app.home_dir, ".surf"); } else {};
+    var[mut] store_dir: str = "";
+    if (.len(app.cfg.cachedir) > 0) {
+        var pipe_pos: int = std::strn::find(app.cfg.cachedir, "|");
+        var[mut] croot: str = app.cfg.cachedir;
+        if (pipe_pos > 0) { croot = std::strn::sub(app.cfg.cachedir, 0, pipe_pos); } else {};
+        store_dir = std::path::join(croot, "content-filters");
+    } else if (.len(base_dir) > 0) {
+        store_dir = std::path::join(base_dir, "content-filters");
+    } else {
+        store_dir = "/tmp/surf-content-filters";
+    };
+    var _mk: bol = core::mkdir_p(store_dir, 448);
+    app.adblock_store_dir = store_dir;
+
+    var[mut] def_mk: str = "";
+    if (.len(base_dir) > 0) { def_mk = std::path::join(base_dir, "marks.tsv"); } else {};
+    app.marks_path = extras_expand_or_default(ep.marks_file, app.home_dir, def_mk);
+    app.marks = core::load_marks(app.marks_path);
+    return;
+};
+
+// Apply or clear the compiled content filter on a single client view.
+pro[exp] apply_adblock_to_client(b[bor]: bridge::Bridge, app[bor]: App, idx: int): non = {
+    if (idx < 0 or idx >= .len(app.clients)) { return; } else {};
+    var cid: int = app.clients[idx].cid;
+    if (app.adblock_cfg.enabled and .len(app.adblock_json) > 0 and .len(app.adblock_store_dir) > 0) {
+        bridge::view_set_content_filter(b, cid, app.adblock_store_dir, "surf-adblock", app.adblock_json);
+    } else {
+        bridge::view_clear_content_filters(b, cid);
+    };
+    return;
+};
+
+pro[exp] apply_adblock_all(b[bor]: bridge::Bridge, app[bor]: App): non = {
+    var[mut] i: int = 0;
+    loop (i < .len(app.clients)) {
+        apply_adblock_to_client(b, app, i);
+        i = i + 1;
+    };
+    return;
+};
+
+pro[exp] handle_adblock_cmd(b[bor]: bridge::Bridge, app[mut, bor]: App, mode: str): str = {
+    var m: str = std::strn::to_lower(std::strn::trim(mode));
+    var[mut] ab: core::AdblockConfig = app.adblock_cfg;
+    if (m == "on" or m == "enable" or m == "1") {
+        ab.enabled = true;
+        app.adblock_cfg = ab;
+        apply_adblock_all(b, [bor]app);
+    } else if (m == "off" or m == "disable" or m == "0") {
+        ab.enabled = false;
+        app.adblock_cfg = ab;
+        apply_adblock_all(b, [bor]app);
+    } else if (m == "toggle" or .len(m) == 0) {
+        ab.enabled = not ab.enabled;
+        app.adblock_cfg = ab;
+        apply_adblock_all(b, [bor]app);
+    } else {};
+    var[mut] st: str = "off";
+    if (app.adblock_cfg.enabled) { st = "on"; } else {};
+    return "adblock: " + st + " (" + std::fmt::int_to_str(app.adblock_count) + " domains)";
+};
+
+// Dispatch hints, adblock, marks, focus-input, URL ascent, pagination, yank-title, and paste-new-win.
+pro[exp] handle_extras_action(
+    b[bor]: bridge::Bridge,
+    wl[mut, bor]: wayland::WlClient,
+    app[mut, bor]: App,
+    idx: int,
+    act: int,
+    arg_i: int,
+    arg_s: str,
+): bol = {
+    if (idx < 0 or idx >= .len(app.clients)) { return false; } else {};
+    var cid: int = app.clients[idx].cid;
+    if (act == core::ACT_HINTS_START) {
+        bridge::view_eval_js(b, cid, core::build_hints_start_js(arg_i != 0), false);
+        return true;
+    } else if (act == core::ACT_HINTS_KEY) {
+        if (arg_i == 0) {
+            var js: str = core::build_hints_key_js(arg_s);
+            if (.len(js) > 0) { bridge::view_eval_js(b, cid, js, false); } else {};
+        } else if (arg_i == 1) {
+            bridge::view_eval_js(b, cid, core::build_hints_backspace_js(), false);
+        } else {
+            bridge::view_eval_js(b, cid, core::build_hints_cancel_js(), false);
+        };
+        return true;
+    } else if (act == core::ACT_ADBLOCK_TOGGLE) {
+        var _msg: str = handle_adblock_cmd(b, app, "toggle");
+        return true;
+    } else if (act == core::ACT_FOCUS_INPUT) {
+        bridge::view_eval_js(b, cid, core::build_focus_first_input_js(), false);
+        return true;
+    } else if (act == core::ACT_URL_UP) {
+        var cur: str = get_client_uri(b, [bor]app, idx);
+        var up: str = core::url_up_path(cur, arg_i != 0);
+        if (.len(up) > 0 and up != cur) { load_uri(b, wl, app, idx, up); } else {};
+        return true;
+    } else if (act == core::ACT_FOLLOW_REL) {
+        bridge::view_eval_js(b, cid, core::build_follow_rel_js(arg_i > 0), false);
+        return true;
+    } else if (act == core::ACT_YANK_TITLE) {
+        var t: str = app.clients[idx].title;
+        if (.len(t) > 0) {
+            wl.set_clipboard(t, true);
+            wl.set_clipboard(t, false);
+        } else {};
+        return true;
+    } else if (act == core::ACT_MARK_SET) {
+        var cur: str = get_client_uri(b, [bor]app, idx);
+        app.marks = core::set_mark(app.marks_path, arg_s, cur);
+        return true;
+    } else if (act == core::ACT_MARK_JUMP) {
+        var u: str = core::lookup_mark([bor]app.marks, arg_s);
+        if (.len(u) > 0) { load_uri(b, wl, app, idx, u); } else {};
+        return true;
+    } else if (act == core::ACT_PASTE_NEW_WIN) {
+        var[mut] txt: str = std::strn::trim(wl.request_clipboard(false));
+        if (.len(txt) == 0) { txt = std::strn::trim(wl.request_clipboard(true)); } else {};
+        if (.len(txt) > 0) {
+            var u: str = core::normalize_uri(txt, app.home_dir);
+            spawn_new_window(app, idx, u);
+        } else {};
+        return true;
+    } else {};
+    return false;
+};
+
+// Dispatch :adblock and :marks Ex commands.
+pro[exp] handle_extras_vim_cmd(
+    b[bor]: bridge::Bridge,
+    app[mut, bor]: App,
+    cmd[bor]: core::VimCommand,
+): bol = {
+    if (cmd.kind == core::VCMD_ADBLOCK) {
+        var _msg: str = handle_adblock_cmd(b, app, cmd.arg0);
+        return true;
+    } else if (cmd.kind == core::VCMD_MARKS) {
+        return true;
+    } else {};
+    return false;
+};

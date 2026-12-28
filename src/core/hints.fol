@@ -1,0 +1,194 @@
+// Mouseless Vim browsing helpers: link-hint overlay JS, input focus, rel navigation, and URL ascent.
+
+fun hints_u8_i(b: u8): int = {
+    var v: int = .widen(b);
+    return v;
+};
+
+// Build JS that mounts the #__surf-hints overlay and exposes window.__surfHints.
+fun[exp] build_hints_start_js(new_window: bol): str = {
+    var nl: str = .byte_to_str(10);
+    var[mut] nw: str = "false";
+    if (new_window) { nw = "true"; } else {};
+    var[mut] js: str = "(function(){" + nl;
+    js = js + "if(window.__surfHints)window.__surfHints.cancel();" + nl;
+    js = js + "var NW=" + nw + ",HR='asdfghjkl',EX='qwerui',ABC=HR+EX,codes=[];" + nl;
+    js = js + "for(var i=0;i<HR.length;i++)for(var j=0;j<HR.length;j++)codes.push(HR[i]+HR[j]);" + nl;
+    js = js + "for(var i=0;i<ABC.length;i++)for(var j=0;j<ABC.length;j++){if(HR.indexOf(ABC[i])!==-1&&HR.indexOf(ABC[j])!==-1)continue;codes.push(ABC[i]+ABC[j]);}" + nl;
+    js = js + "var SEL='a[href],button,input:not([type=hidden]),textarea,select,summary,label[for],[onclick],[role=button],[role=link],[role=tab],[role=menuitem],[role=checkbox],[role=radio],[role=switch],[role=option],[tabindex]:not([tabindex=\"-1\"]),[contenteditable=\"\"],[contenteditable=\"true\"]';" + nl;
+    js = js + "var vw=window.innerWidth||0,vh=window.innerHeight||0,seen=new Set(),els=[];" + nl;
+    js = js + "function isVis(el){" + nl;
+    js = js + "if(!el||el.disabled||el.getAttribute('aria-disabled')==='true')return false;" + nl;
+    js = js + "var r=el.getBoundingClientRect();" + nl;
+    js = js + "if(r.width<=0||r.height<=0||r.bottom<0||r.top>vh||r.right<0||r.left>vw)return false;" + nl;
+    js = js + "var cs=getComputedStyle(el);" + nl;
+    js = js + "if(cs.display==='none'||cs.visibility==='hidden'||parseFloat(cs.opacity||'1')<=0.02)return false;" + nl;
+    js = js + "return true;}" + nl;
+    js = js + "function walk(root){" + nl;
+    js = js + "if(!root||els.length>=200)return;" + nl;
+    js = js + "var list=root.querySelectorAll(SEL);" + nl;
+    js = js + "for(var k=0;k<list.length&&els.length<200;k++){var el=list[k];if(!seen.has(el)&&isVis(el)){seen.add(el);els.push(el);}}" + nl;
+    js = js + "var all=root.querySelectorAll('*');" + nl;
+    js = js + "for(var m=0;m<all.length&&els.length<200;m++){var sr=all[m].shadowRoot;if(sr&&sr.mode==='open')walk(sr);}}" + nl;
+    js = js + "walk(document);" + nl;
+    js = js + "if(els.length===0)return;" + nl;
+    js = js + "var ov=document.createElement('div');ov.id='__surf-hints';" + nl;
+    js = js + "ov.style.cssText='position:fixed;inset:0;pointer-events:none;z-index:2147483647;';" + nl;
+    js = js + "var items=[],typed='';" + nl;
+    js = js + "for(var n=0;n<els.length&&n<codes.length;n++){" + nl;
+    js = js + "var el=els[n],code=codes[n],r=el.getBoundingClientRect();" + nl;
+    js = js + "var b=document.createElement('span');b.textContent=code.toUpperCase();" + nl;
+    js = js + "var top=Math.max(0,Math.min(vh-18,r.top)),left=Math.max(0,Math.min(vw-28,r.left));" + nl;
+    js = js + "b.style.cssText='position:fixed;top:'+top+'px;left:'+left+'px;padding:1px 4px;border-radius:3px;font:700 11px/1.2 monospace;letter-spacing:0.5px;background:var(--surf-accent,#7aa2f7);color:var(--surf-on-accent,#11131a);box-shadow:0 1px 4px rgba(0,0,0,0.45);';" + nl;
+    js = js + "ov.appendChild(b);items.push({code:code,el:el,badge:b});}" + nl;
+    js = js + "(document.documentElement||document.body).appendChild(ov);" + nl;
+    js = js + "function cancel(){var x=document.getElementById('__surf-hints');if(x)x.remove();delete window.__surfHints;}" + nl;
+    js = js + "function activate(el){" + nl;
+    js = js + "if(NW){var a=(el.tagName==='A'&&el.href)?el:(el.closest?el.closest('a[href]'):null);if(a&&a.href){window.open(a.href,'_blank');return;}}" + nl;
+    js = js + "var tg=el.tagName;" + nl;
+    js = js + "if(tg==='INPUT'||tg==='TEXTAREA'||tg==='SELECT'||el.isContentEditable){el.focus();return;}" + nl;
+    js = js + "el.click();}" + nl;
+    js = js + "function render(){" + nl;
+    js = js + "var any=false;" + nl;
+    js = js + "for(var k=0;k<items.length;k++){var it=items[k],ok=it.code.indexOf(typed)===0;it.badge.style.display=ok?'':'none';if(ok){any=true;it.badge.textContent=it.code.slice(typed.length).toUpperCase();}}" + nl;
+    js = js + "if(!any)cancel();}" + nl;
+    js = js + "window.__surfHints={" + nl;
+    js = js + "key:function(ch){typed+=String(ch||'').toLowerCase();" + nl;
+    js = js + "for(var k=0;k<items.length;k++){if(items[k].code===typed){var t=items[k].el;cancel();activate(t);return;}}" + nl;
+    js = js + "render();}," + nl;
+    js = js + "backspace:function(){if(typed.length>0){typed=typed.slice(0,-1);render();}else cancel();}," + nl;
+    js = js + "cancel:cancel};" + nl;
+    js = js + "})();" + nl;
+    return js;
+};
+
+fun[exp] build_hints_key_js(ch: str): str = {
+    var s: str = std::strn::to_lower(std::strn::trim(ch));
+    if (.len(s) != 1) { return ""; } else {};
+    var b: int = std::strn::byte_at(s, 0);
+    if (b < 97 or b > 122) { return ""; } else {};
+    return "(function(){if(window.__surfHints)window.__surfHints.key('" + s + "');})();";
+};
+
+fun[exp] build_hints_backspace_js(): str = {
+    return "(function(){if(window.__surfHints)window.__surfHints.backspace();})();";
+};
+
+fun[exp] build_hints_cancel_js(): str = {
+    return "(function(){if(window.__surfHints)window.__surfHints.cancel();})();";
+};
+
+// Build JS that focuses the first visible enabled text input across document and open shadow roots.
+fun[exp] build_focus_first_input_js(): str = {
+    var nl: str = .byte_to_str(10);
+    var[mut] js: str = "(function(){" + nl;
+    js = js + "var OK={'':1,text:1,search:1,email:1,url:1,password:1,tel:1,number:1};" + nl;
+    js = js + "function isVis(el){" + nl;
+    js = js + "if(!el||el.disabled||el.readOnly)return false;" + nl;
+    js = js + "var r=el.getBoundingClientRect();if(r.width<=0||r.height<=0)return false;" + nl;
+    js = js + "var cs=getComputedStyle(el);return cs.display!=='none'&&cs.visibility!=='hidden';}" + nl;
+    js = js + "function findIn(root){" + nl;
+    js = js + "if(!root)return null;" + nl;
+    js = js + "var list=root.querySelectorAll('input,textarea,[contenteditable=\"\"],[contenteditable=\"true\"]');" + nl;
+    js = js + "for(var i=0;i<list.length;i++){var el=list[i];" + nl;
+    js = js + "if(el.tagName==='INPUT'&&!OK[(el.type||'').toLowerCase()])continue;" + nl;
+    js = js + "if(isVis(el))return el;}" + nl;
+    js = js + "var all=root.querySelectorAll('*');" + nl;
+    js = js + "for(var j=0;j<all.length;j++){var sr=all[j].shadowRoot;if(sr&&sr.mode==='open'){var hit=findIn(sr);if(hit)return hit;}}" + nl;
+    js = js + "return null;}" + nl;
+    js = js + "var el=findIn(document);if(!el)return;" + nl;
+    js = js + "try{el.scrollIntoView({block:'center',inline:'nearest'});}catch(e){}" + nl;
+    js = js + "el.focus();" + nl;
+    js = js + "try{if(typeof el.setSelectionRange==='function'&&typeof el.value==='string'){var n=el.value.length;el.setSelectionRange(n,n);}}catch(e){}" + nl;
+    js = js + "})();" + nl;
+    return js;
+};
+
+// Build JS that follows pagination next (is_next=true) or previous (is_next=false) links.
+fun[exp] build_follow_rel_js(is_next: bol): str = {
+    var nl: str = .byte_to_str(10);
+    var[mut] rel: str = "prev";
+    var[mut] pats: str = "['prev','previous','prev page','newer','<','<<','\\u2039','\\u00ab','\\u2190']";
+    if (is_next) {
+        rel = "next";
+        pats = "['next','next page','older','more','>','>>','\\u203a','\\u00bb','\\u2192']";
+    } else {};
+    var[mut] js: str = "(function(){" + nl;
+    js = js + "var rel='" + rel + "',pats=" + pats + ";" + nl;
+    js = js + "var lnk=document.querySelector('link[rel~=\"'+rel+'\"][href]');" + nl;
+    js = js + "if(!lnk&&rel==='prev')lnk=document.querySelector('link[rel~=\"previous\"][href]');" + nl;
+    js = js + "if(lnk&&lnk.href){location.href=lnk.href;return;}" + nl;
+    js = js + "var a=document.querySelector('a[rel~=\"'+rel+'\"][href]');" + nl;
+    js = js + "if(!a&&rel==='prev')a=document.querySelector('a[rel~=\"previous\"][href]');" + nl;
+    js = js + "if(a){a.click();return;}" + nl;
+    js = js + "function match(el){" + nl;
+    js = js + "var r=el.getBoundingClientRect();if(r.width<=0||r.height<=0)return false;" + nl;
+    js = js + "var t=((el.textContent||'')+' '+(el.getAttribute('aria-label')||'')).trim().toLowerCase().replace(/\\s+/g,' ');" + nl;
+    js = js + "for(var i=0;i<pats.length;i++){if(t===pats[i])return true;}" + nl;
+    js = js + "return false;}" + nl;
+    js = js + "function scan(root){" + nl;
+    js = js + "if(!root)return null;" + nl;
+    js = js + "var list=root.querySelectorAll('a[href],button,[role=button]');" + nl;
+    js = js + "for(var i=0;i<list.length;i++){if(match(list[i]))return list[i];}" + nl;
+    js = js + "var all=root.querySelectorAll('*');" + nl;
+    js = js + "for(var j=0;j<all.length;j++){var sr=all[j].shadowRoot;if(sr&&sr.mode==='open'){var h=scan(sr);if(h)return h;}}" + nl;
+    js = js + "return null;}" + nl;
+    js = js + "var hit=scan(document);if(hit)hit.click();" + nl;
+    js = js + "})();" + nl;
+    return js;
+};
+
+// Navigate one URL path segment upward (to_root=false) or to the origin root (to_root=true).
+fun[exp] url_up_path(url: str, to_root: bol): str = {
+    var sep: int = std::strn::find(url, "://");
+    if (sep < 0) { return url; } else {};
+    var bs: vec[u8] = .str_bytes(url);
+    var n: int = .len(bs);
+    var auth_start: int = sep + 3;
+    var[mut] path_start: int = n;
+    var[mut] i: int = auth_start;
+    loop (i < n) {
+        var b: int = hints_u8_i(bs[i]);
+        if (b == 47 or b == 63 or b == 35) {
+            path_start = i;
+            break;
+        } else {};
+        i = i + 1;
+    };
+    var origin: str = std::strn::sub(url, 0, path_start);
+    var slash: str = std::strn::from_byte(47);
+    if (to_root or path_start >= n or hints_u8_i(bs[path_start]) != 47) {
+        return origin + slash;
+    } else {};
+
+    var[mut] path_end: int = n;
+    var[mut] j: int = path_start;
+    loop (j < n) {
+        var b: int = hints_u8_i(bs[j]);
+        if (b == 63 or b == 35) {
+            path_end = j;
+            break;
+        } else {};
+        j = j + 1;
+    };
+    loop (path_end > path_start + 1 and hints_u8_i(bs[path_end - 1]) == 47) {
+        path_end = path_end - 1;
+    };
+    if (path_end <= path_start + 1) {
+        return origin + slash;
+    } else {};
+
+    var[mut] last_sl: int = path_start;
+    var[mut] k: int = path_end - 1;
+    loop (k > path_start) {
+        if (hints_u8_i(bs[k]) == 47) {
+            last_sl = k;
+            break;
+        } else {};
+        k = k - 1;
+    };
+    if (last_sl <= path_start) {
+        return origin + slash;
+    } else {};
+    return std::strn::sub(url, 0, last_sl);
+};

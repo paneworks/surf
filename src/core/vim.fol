@@ -2,6 +2,7 @@
 
 con[exp] VIM_MODE_NORMAL: int = 0;
 con[exp] VIM_MODE_INSERT: int = 1;
+con[exp] VIM_MODE_HINTS: int = 2;
 
 con[exp] VIM_STEP_PASS: int = 0;
 con[exp] VIM_STEP_CONSUMED: int = 1;
@@ -25,6 +26,8 @@ con[exp] VCMD_HELP: int = 13;
 con[exp] VCMD_UNKNOWN: int = 14;
 con[exp] VCMD_WEBTHEME: int = 15;
 con[exp] VCMD_COLORS: int = 16;
+con[exp] VCMD_ADBLOCK: int = 17;
+con[exp] VCMD_MARKS: int = 18;
 
 typ[exp] VimState: rec = {
     enabled: bol,
@@ -111,22 +114,52 @@ fun[exp] default_vim_state(enabled: bol): VimState = {
 
 fun[exp] vim_mode_label(mode: int): str = {
     if (mode == VIM_MODE_INSERT) { return "INS"; } else {};
+    if (mode == VIM_MODE_HINTS) { return "HNT"; } else {};
     return "NRM";
+};
+
+fun vim_is_hint_byte(b: int): bol = {
+    return b == 97 or b == 115 or b == 100 or b == 102 or b == 103
+    or b == 104 or b == 106 or b == 107 or b == 108
+    or b == 113 or b == 119 or b == 101 or b == 114 or b == 117 or b == 105;
+};
+
+fun vim_is_mark_byte(b: int): bol = {
+    return (b >= 97 and b <= 122) or (b >= 48 and b <= 57);
 };
 
 // Resolve second key of a two-key NORMAL mode chord.
 fun vim_handle_pending(pending: int, ch: int): VimTransition = {
     var ns: VimState = vim_norm_state();
-    if (pending == 103 and ch == 103) {
-        return vim_tr(ns, VIM_STEP_ACTION, ACT_SCROLL_TOP, 0, "", "");
+    if (pending == 103) {
+        if (ch == 103) { return vim_tr(ns, VIM_STEP_ACTION, ACT_SCROLL_TOP, 0, "", ""); } else {};
+        if (ch == 105) {
+            var ins_st: VimState = { enabled = true, mode = VIM_MODE_INSERT, pending = 0 };
+            return vim_tr(ins_st, VIM_STEP_ACTION, ACT_FOCUS_INPUT, 0, "", "-- INSERT --");
+        } else {};
+        if (ch == 117) { return vim_tr(ns, VIM_STEP_ACTION, ACT_URL_UP, 0, "", ""); } else {};
+        if (ch == 85) { return vim_tr(ns, VIM_STEP_ACTION, ACT_URL_UP, 1, "", ""); } else {};
     } else {};
-    if (pending == 121 and ch == 121) {
-        return vim_tr(ns, VIM_STEP_ACTION, ACT_CLIPBOARD, 0, "", "");
+    if (pending == 121) {
+        if (ch == 121) { return vim_tr(ns, VIM_STEP_ACTION, ACT_CLIPBOARD, 0, "", ""); } else {};
+        if (ch == 116) { return vim_tr(ns, VIM_STEP_ACTION, ACT_YANK_TITLE, 0, "", ""); } else {};
     } else {};
     if (pending == 122) {
         if (ch == 105) { return vim_tr(ns, VIM_STEP_ACTION, ACT_ZOOM, 1, "", ""); } else {};
         if (ch == 111) { return vim_tr(ns, VIM_STEP_ACTION, ACT_ZOOM, 0 - 1, "", ""); } else {};
         if (ch == 122 or ch == 48) { return vim_tr(ns, VIM_STEP_ACTION, ACT_ZOOM, 0, "", ""); } else {};
+    } else {};
+    if (pending == 91 and ch == 91) {
+        return vim_tr(ns, VIM_STEP_ACTION, ACT_FOLLOW_REL, 0 - 1, "", "");
+    } else {};
+    if (pending == 93 and ch == 93) {
+        return vim_tr(ns, VIM_STEP_ACTION, ACT_FOLLOW_REL, 1, "", "");
+    } else {};
+    if (pending == 109 and vim_is_mark_byte(ch)) {
+        return vim_tr(ns, VIM_STEP_ACTION, ACT_MARK_SET, 0, std::strn::from_byte(ch), "");
+    } else {};
+    if (pending == 39 and vim_is_mark_byte(ch)) {
+        return vim_tr(ns, VIM_STEP_ACTION, ACT_MARK_JUMP, 0, std::strn::from_byte(ch), "");
     } else {};
     return vim_tr(ns, VIM_STEP_CONSUMED, ACT_NONE, 0, "", "");
 };
@@ -152,6 +185,30 @@ fun[exp] vim_transition(st[bor]: VimState, mods: int, keyval: int, text: str): V
     } else {};
 
     var ns: VimState = vim_norm_state();
+    if (st.mode == VIM_MODE_HINTS) {
+        if (keyval == GDK_KEY_Escape or vim_has_mod(mods)) {
+            return vim_tr(ns, VIM_STEP_ACTION, ACT_HINTS_KEY, 2, "", "");
+        } else {};
+        if (keyval == GDK_KEY_BackSpace) {
+            if (st.pending > 0) {
+                var hst0: VimState = { enabled = true, mode = VIM_MODE_HINTS, pending = 0 };
+                return vim_tr(hst0, VIM_STEP_ACTION, ACT_HINTS_KEY, 1, "", "-- HINTS --");
+            } else {};
+            return vim_tr(ns, VIM_STEP_ACTION, ACT_HINTS_KEY, 2, "", "");
+        } else {};
+        var[mut] hch: int = vim_effective_byte(mods, keyval, text);
+        if (hch >= 65 and hch <= 90) { hch = hch + 32; } else {};
+        if (vim_is_hint_byte(hch)) {
+            var hcs: str = std::strn::from_byte(hch);
+            if (st.pending == 0) {
+                var hst1: VimState = { enabled = true, mode = VIM_MODE_HINTS, pending = 1 };
+                return vim_tr(hst1, VIM_STEP_ACTION, ACT_HINTS_KEY, 0, hcs, "-- HINTS " + hcs + " --");
+            } else {};
+            return vim_tr(ns, VIM_STEP_ACTION, ACT_HINTS_KEY, 0, hcs, "");
+        } else {};
+        return vim_tr(ns, VIM_STEP_ACTION, ACT_HINTS_KEY, 2, "", "");
+    } else {};
+
     if (vim_has_mod(mods)) {
         return vim_tr(ns, VIM_STEP_PASS, ACT_NONE, 0, "", "");
     } else {};
@@ -185,7 +242,16 @@ fun[exp] vim_transition(st[bor]: VimState, mods: int, keyval: int, text: str): V
     if (ch == 45) { return vim_tr(ns, VIM_STEP_ACTION, ACT_ZOOM, 0 - 1, "", ""); } else {};
     if (ch == 61) { return vim_tr(ns, VIM_STEP_ACTION, ACT_ZOOM, 0, "", ""); } else {};
     if (ch == 112) { return vim_tr(ns, VIM_STEP_ACTION, ACT_CLIPBOARD, 1, "", ""); } else {};
-    if (ch == 103 or ch == 121 or ch == 122) {
+    if (ch == 80) { return vim_tr(ns, VIM_STEP_ACTION, ACT_PASTE_NEW_WIN, 0, "", ""); } else {};
+    if (ch == 102) {
+        var hst_cur: VimState = { enabled = true, mode = VIM_MODE_HINTS, pending = 0 };
+        return vim_tr(hst_cur, VIM_STEP_ACTION, ACT_HINTS_START, 0, "", "-- HINTS --");
+    } else {};
+    if (ch == 70) {
+        var hst_new: VimState = { enabled = true, mode = VIM_MODE_HINTS, pending = 0 };
+        return vim_tr(hst_new, VIM_STEP_ACTION, ACT_HINTS_START, 1, "", "-- HINTS (NEW) --");
+    } else {};
+    if (ch == 103 or ch == 121 or ch == 122 or ch == 91 or ch == 93 or ch == 109 or ch == 39) {
         var pend: VimState = { enabled = true, mode = VIM_MODE_NORMAL, pending = ch };
         return vim_tr(pend, VIM_STEP_CONSUMED, ACT_NONE, 0, "", std::strn::from_byte(ch));
     } else {};
@@ -295,6 +361,14 @@ fun[exp] parse_vim_command(raw: str): VimCommand = {
         var low: str = std::strn::to_lower(arg);
         if (low == "reload" or low == "status") { arg = low; } else {};
         return vim_cmd(VCMD_COLORS, bang, arg, "", "");
+    } else {};
+    if (verb == "adblock" or verb == "ab") {
+        var[mut] abm: str = std::strn::to_lower(a0);
+        if (.len(abm) == 0) { abm = "toggle"; } else {};
+        return vim_cmd(VCMD_ADBLOCK, bang, abm, a1, "");
+    } else {};
+    if (verb == "marks") {
+        return vim_cmd(VCMD_MARKS, bang, a0, a1, "");
     } else {};
     if (vim_is_ch(verb, 99) or verb == "container" or verb == "ctn") {
         return vim_cmd(VCMD_CONTAINER, bang, a0, a1, "");

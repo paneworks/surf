@@ -9,6 +9,7 @@ typ[exp] LuaPatchOut: rec = {
     colors_patch: config::LuaColorsPatch,
     web_theme: core::WebThemeConfig,
     watches: vec[config::LuaWatchPatch],
+    extras: config::LuaExtrasPatch,
 };
 
 // Map an option or parameter key name to its ParamName index, or -1 if not a ParamName.
@@ -329,6 +330,7 @@ fun[exp] apply_lua_patch(
         colors_patch = patch.colors,
         web_theme = web_theme_from_lua_patch([bor]patch.web_theme),
         watches = patch.watches,
+        extras = patch.extras,
     };
 };
 

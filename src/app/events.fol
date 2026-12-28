@@ -67,11 +67,12 @@ pro[exp] handle_wayland_events(
         } else if (k == wayland::WL_EV_KEY_PRESS) {
             var aidx: int = active_client_idx([bor]app);
             if (aidx >= 0) {
-                var vim_ins_esc: bol = app.vim.enabled
-                    and app.vim.mode == core::VIM_MODE_INSERT
-                    and ev.keyval == core::GDK_KEY_Escape
-                    and normalize_mods(ev.mods) == 0;
-                if (vim_ins_esc) {
+                var vim_prio: bol = app.vim.enabled
+                    and ((app.vim.mode == core::VIM_MODE_INSERT
+                        and ev.keyval == core::GDK_KEY_Escape
+                        and normalize_mods(ev.mods) == 0)
+                    or app.vim.mode == core::VIM_MODE_HINTS);
+                if (vim_prio) {
                     var _vh: bol = handle_vim_key_event(b, wl, app, aidx, ev.mods, ev.keyval, ev.text);
                 } else {
                     var bid: int = match_key_bind([bor]app, ev.mods, ev.keyval);
@@ -173,6 +174,10 @@ pro handle_load_changed(
     if (.len(ev_uri) == 0) { ev_uri = get_client_uri(b, [bor]app, idx); } else {};
 
     if (ev.code == bridge::LOAD_STARTED) {
+        if (app.vim.mode == core::VIM_MODE_HINTS) {
+            var[mut] vs: core::VimState = app.vim;
+            vs.mode = core::VIM_MODE_NORMAL; vs.pending = 0; app.vim = vs;
+        } else {};
         var[mut] c: ClientState = get_client([bor]app, idx);
         c.uri = ev_uri;
         c.title = ev_uri;
@@ -232,6 +237,7 @@ pro[exp] handle_bridge_event(
         var nidx: int = push_client(app, c);
         apply_all_initial_settings(b, app, nidx);
         apply_web_theme_to_client(b, [bor]app, nidx, false);
+        apply_adblock_to_client(b, [bor]app, nidx);
         return;
     } else {};
     if (k == bridge::EV_DECIDE_POLICY) { handle_decide_policy(b, app, ev); return; } else {};
@@ -431,7 +437,31 @@ pro[exp] handle_rpc_events(
         } else if (req.cmd == "webtheme") {
             app.rpc.reply(req.client_fd, "ok " + handle_webtheme_cmd(b, app, req.id));
         } else if (req.cmd == "colors") {
-            app.rpc.reply(req.client_fd, "ok " + handle_colors_cmd(b, app, req.id));
+            var rep: str = "ok " + handle_colors_cmd(b, app, req.id);
+            app.rpc.reply(req.client_fd, rep);
+        } else if (req.cmd == "adblock") {
+            var rep: str = "ok " + handle_adblock_cmd(b, app, req.id);
+            app.rpc.reply(req.client_fd, rep);
+        } else if (req.cmd == "hints") {
+            var idx: int = resolve_rpc_client_idx([bor]app, "active");
+            if (idx < 0) {
+                app.rpc.reply(req.client_fd, "err no active instance");
+            } else if (req.id == "cancel") {
+                var[mut] vs: core::VimState = app.vim;
+                vs.mode = core::VIM_MODE_NORMAL; vs.pending = 0; app.vim = vs;
+                var _h: bol = handle_extras_action(b, wl, app, idx, core::ACT_HINTS_KEY, 2, "");
+                app.rpc.reply(req.client_fd, "ok");
+            } else if (req.id == "key" and .len(req.arg) > 0) {
+                var _h: bol = handle_extras_action(b, wl, app, idx, core::ACT_HINTS_KEY, 0, req.arg);
+                app.rpc.reply(req.client_fd, "ok");
+            } else {
+                var[mut] vs: core::VimState = app.vim;
+                vs.mode = core::VIM_MODE_HINTS; vs.pending = 0; app.vim = vs;
+                var[mut] nw: int = 0;
+                if (req.id == "new") { nw = 1; } else {};
+                var _h: bol = handle_extras_action(b, wl, app, idx, core::ACT_HINTS_START, nw, "");
+                app.rpc.reply(req.client_fd, "ok");
+            };
         } else {
             app.rpc.reply(req.client_fd, "err unknown command: " + req.cmd);
         };

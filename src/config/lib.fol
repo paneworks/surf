@@ -119,6 +119,7 @@ typ[exp] LuaContainerPatch: rec = {
     timezone: str,
     locale: str,
     user_agent: str,
+    engine: str,
     match_hosts: vec[str],
     match_regex: vec[str],
     option_ints: vec[LuaIntSetting],
@@ -199,6 +200,7 @@ typ[exp] LuaConfigResult: rec = {
     colors: LuaColorsPatch,
     web_theme: LuaWebThemePatch,
     watches: vec[LuaWatchPatch],
+    extras: LuaExtrasPatch,
 };
 
 typ[exp] LuaSessionResult: rec = {
@@ -264,6 +266,7 @@ fun[exp] empty_lua_config_result(path: str, found: bol): LuaConfigResult = {
         colors = empty_lua_colors_patch(),
         web_theme = empty_lua_web_theme_patch(),
         watches = {},
+        extras = empty_lua_extras_patch(),
     };
 };
 

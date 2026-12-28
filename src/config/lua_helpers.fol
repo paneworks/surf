@@ -31,6 +31,7 @@ typ SurfExtractCtx: rec = {
     web_theme: LuaWebThemePatch,
     watches: vec[LuaWatchPatch],
     watch_hooks: vec[LuaWatchHook],
+    extras: LuaExtrasPatch,
 };
 
 fun empty_next_pair(): lheap::NextPair = {

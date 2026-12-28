@@ -1,0 +1,110 @@
+// Persistent single-key quick-mark bookmarks stored as TSV.
+
+typ[exp] QuickMark: rec = {
+    key: str,
+    url: str,
+};
+
+fun mark_sanitize_url(raw: str): str = {
+    var bs: vec[u8] = .str_bytes(std::strn::trim(raw));
+    var n: int = .len(bs);
+    var[mut] out: vec[u8] = {};
+    var[mut] i: int = 0;
+    loop (i < n) {
+        var b: int = .widen(bs[i]);
+        if (b != 9 and b != 10 and b != 13) {
+            out.push(bs[i]);
+        } else {};
+        i = i + 1;
+    };
+    return .str_from_bytes(out);
+};
+
+fun mark_upsert(marks: vec[QuickMark], key: str, url: str): vec[QuickMark] = {
+    var[mut] out: vec[QuickMark] = {};
+    var n: int = .len(marks);
+    var[mut] replaced: bol = false;
+    var[mut] i: int = 0;
+    loop (i < n) {
+        var m: QuickMark = marks[i];
+        if (m.key == key) {
+            if (.len(url) > 0 and not replaced) {
+                out.push({ key = key, url = url });
+                replaced = true;
+            } else {};
+        } else {
+            out.push(m);
+        };
+        i = i + 1;
+    };
+    if (not replaced and .len(url) > 0) {
+        out.push({ key = key, url = url });
+    } else {};
+    return out;
+};
+
+// Load quick marks from a TSV file ("<key>\t<url>\n").
+pro[exp] load_marks(path: str): vec[QuickMark] = {
+    if (.len(path) == 0 or not .file_exists(path) or .is_dir(path)) {
+        return {};
+    } else {};
+    var tab: str = .byte_to_str(9);
+    var lines: vec[str] = std::strn::lines(std::fs::read_file(path));
+    var n: int = .len(lines);
+    var[mut] out: vec[QuickMark] = {};
+    var[mut] i: int = 0;
+    loop (i < n) {
+        var ln: str = lines[i];
+        var ti: int = std::strn::find(ln, tab);
+        if (ti > 0 and ti + 1 < .len(ln)) {
+            var k: str = std::strn::trim(std::strn::sub(ln, 0, ti));
+            var u: str = mark_sanitize_url(std::strn::sub(ln, ti + 1, .len(ln) - ti - 1));
+            if (.len(k) == 1 and .len(u) > 0) {
+                out = mark_upsert(out, k, u);
+            } else {};
+        } else {};
+        i = i + 1;
+    };
+    return out;
+};
+
+// Update or insert a quick mark and atomically persist the TSV file.
+pro[exp] set_mark(path: str, key: str, url: str): vec[QuickMark] = {
+    var k: str = std::strn::trim(key);
+    var u: str = mark_sanitize_url(url);
+    var[mut] marks: vec[QuickMark] = load_marks(path);
+    if (.len(k) != 1) { return marks; } else {};
+    marks = mark_upsert(marks, k, u);
+    if (.len(path) == 0) { return marks; } else {};
+    var parent: str = std::path::parent(path);
+    if (.len(parent) > 0) {
+        var _mk: bol = mkdir_p(parent, 448);
+    } else {};
+    var tab: str = .byte_to_str(9);
+    var nl: str = .byte_to_str(10);
+    var[mut] body: str = "";
+    var n: int = .len(marks);
+    var[mut] i: int = 0;
+    loop (i < n) {
+        var m: QuickMark = marks[i];
+        body = body + m.key + tab + m.url + nl;
+        i = i + 1;
+    };
+    var tmp: str = path + ".tmp";
+    var _wf: int = std::fs::write_file(tmp, body);
+    var _rn: int = .rename_file(tmp, path);
+    return marks;
+};
+
+// Look up the URL bound to a single-character quick mark key.
+fun[exp] lookup_mark(marks[bor]: vec[QuickMark], key: str): str = {
+    var k: str = std::strn::trim(key);
+    if (.len(k) == 0) { return ""; } else {};
+    var n: int = .len(marks);
+    var[mut] i: int = 0;
+    loop (i < n) {
+        if (marks[i].key == k) { return marks[i].url; } else {};
+        i = i + 1;
+    };
+    return "";
+};

@@ -1,0 +1,65 @@
+// Lua config patch types and extractors for surf.adblock and surf.marks_file.
+
+typ[exp] LuaAdblockPatch: rec = {
+    has_enabled: bol,
+    enabled: bol,
+    block: vec[str],
+    allow: vec[str],
+    lists: vec[str],
+};
+
+typ[exp] LuaExtrasPatch: rec = {
+    adblock: LuaAdblockPatch,
+    marks_file: str,
+};
+
+fun[exp] empty_lua_adblock_patch(): LuaAdblockPatch = {
+    return {
+        has_enabled = false,
+        enabled = true,
+        block = {},
+        allow = {},
+        lists = {},
+    };
+};
+
+fun[exp] empty_lua_extras_patch(): LuaExtrasPatch = {
+    return {
+        adblock = empty_lua_adblock_patch(),
+        marks_file = "",
+    };
+};
+
+// Pre-register the surf.adblock subtable on the surf module table.
+pro register_extras_api(v[mut, bor]: lheap::Vm, mod_tid: int): non = {
+    var _ab: int = set_sub_table(v, mod_tid, "adblock", 0, 8);
+    return;
+};
+
+// Extract surf.adblock.{enabled, block, allow, lists} and surf.marks_file.
+pro (SurfExtractCtx[mut, bor])extract_lua_extras(v[bor]: lheap::Vm, mod_tid: int): non = {
+    var[mut] ab: LuaAdblockPatch = empty_lua_adblock_patch();
+    var ab_v: lval::Value = tbl_get(v, mod_tid, "adblock");
+    when ([bor]ab_v) {
+        is (lval::Value::Table(tid)) {
+            var allowed: vec[str] = { "enabled", "block", "allow", "lists" };
+            self.check_known_keys(v, tid, "surf.adblock", [bor]allowed);
+            var en: int = self.opt_bool_field(v, tid, "enabled", "surf.adblock");
+            if (en >= 0) {
+                ab.has_enabled = true;
+                ab.enabled = (en != 0);
+            } else {};
+            ab.block = self.opt_str_array_field(v, tid, "block", "surf.adblock");
+            ab.allow = self.opt_str_array_field(v, tid, "allow", "surf.adblock");
+            ab.lists = self.opt_str_array_field(v, tid, "lists", "surf.adblock");
+        }
+        * {
+            if (not lval::is_nil([bor]ab_v)) {
+                self.err("surf.adblock must be a table");
+            } else {};
+        }
+    };
+    var mf: str = self.opt_str_field(v, mod_tid, "marks_file", "surf");
+    self.extras = { adblock = ab, marks_file = mf };
+    return;
+};

@@ -97,6 +97,7 @@ pro[exp] exec_vim_command(
     if (cmd.kind == core::VCMD_SET) { vim_apply_set(b, wl, app, idx, cmd.arg0, cmd.arg1); return; } else {};
     if (cmd.kind == core::VCMD_WEBTHEME) { var _m: str = handle_webtheme_cmd(b, app, cmd.arg0); return; } else {};
     if (cmd.kind == core::VCMD_COLORS) { var _m: str = handle_colors_cmd(b, app, cmd.arg0); return; } else {};
+    var _eh: bol = handle_extras_vim_cmd(b, app, [bor]cmd);
     return;
 };
 

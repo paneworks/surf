@@ -417,6 +417,7 @@ pro[exp] dispatch_action(
         return;
     } else {};
     if (act == core::ACT_CLOSE_WINDOW) { app.want_quit = true; return; } else {};
+    var _ex: bol = handle_extras_action(b, wl, app, idx, act, arg_i, arg_s);
     return;
 };
 

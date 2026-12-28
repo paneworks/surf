@@ -117,6 +117,16 @@ con[exp] ACT_SCROLL_BOTTOM: int = 23;
 con[exp] ACT_NEW_WINDOW: int = 24;
 con[exp] ACT_CLOSE_WINDOW: int = 25;
 con[exp] ACT_TOGGLE_WEB_THEME: int = 26;
+con[exp] ACT_HINTS_START: int = 27;
+con[exp] ACT_HINTS_KEY: int = 28;
+con[exp] ACT_ADBLOCK_TOGGLE: int = 29;
+con[exp] ACT_FOCUS_INPUT: int = 30;
+con[exp] ACT_URL_UP: int = 31;
+con[exp] ACT_FOLLOW_REL: int = 32;
+con[exp] ACT_YANK_TITLE: int = 33;
+con[exp] ACT_MARK_SET: int = 34;
+con[exp] ACT_MARK_JUMP: int = 35;
+con[exp] ACT_PASTE_NEW_WIN: int = 36;
 
 typ[exp] KeyBind: rec = {
     mod: int,
@@ -400,5 +410,13 @@ fun[exp] action_from_name(name: str): vec[int] = {
     if (k == "clone_window" or k == "duplicate_window") { return { ACT_NEW_WINDOW, 1 }; } else {};
     if (k == "close_window" or k == "close" or k == "quit") { return { ACT_CLOSE_WINDOW, 0 }; } else {};
     if (k == "web_theme" or k == "toggle_web_theme" or k == "dark_reader") { return { ACT_TOGGLE_WEB_THEME, 0 }; } else {};
+    if (k == "hints" or k == "follow") { return { ACT_HINTS_START, 0 }; } else {};
+    if (k == "hints_new" or k == "follow_new") { return { ACT_HINTS_START, 1 }; } else {};
+    if (k == "adblock" or k == "toggle_adblock") { return { ACT_ADBLOCK_TOGGLE, 0 }; } else {};
+    if (k == "focus_input") { return { ACT_FOCUS_INPUT, 0 }; } else {};
+    if (k == "url_up") { return { ACT_URL_UP, 0 }; } else {};
+    if (k == "url_root") { return { ACT_URL_UP, 1 }; } else {};
+    if (k == "yank_title") { return { ACT_YANK_TITLE, 0 }; } else {};
+    if (k == "paste_new_window") { return { ACT_PASTE_NEW_WIN, 0 }; } else {};
     return { ACT_NONE, 0 };
 };

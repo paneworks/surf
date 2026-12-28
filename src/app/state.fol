@@ -62,6 +62,12 @@ typ[exp] App: rec = {
     color_auto_watch: bol,
     lua_watches: vec[config::LuaWatchPatch],
     color_watchers: vec[ColorWatchEntry],
+    adblock_cfg: core::AdblockConfig,
+    adblock_json: str,
+    adblock_count: int,
+    adblock_store_dir: str,
+    marks_path: str,
+    marks: vec[core::QuickMark],
 };
 
 // Read the current process PID from /proc/self/status.

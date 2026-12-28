@@ -91,6 +91,7 @@ pro reload_lua_config(
     var[mut] next_colors: config::LuaColorsPatch = config::empty_lua_colors_patch();
     var[mut] next_wt: core::WebThemeConfig = core::default_web_theme_config();
     var[mut] next_watches: vec[config::LuaWatchPatch] = {};
+    var[mut] next_extras: config::LuaExtrasPatch = config::empty_lua_extras_patch();
     if (lsr.cfg.found) {
         var patched: LuaPatchOut = apply_lua_patch(next_cfg, next_keys, [bor]lsr.cfg);
         next_cfg = patched.cfg;
@@ -101,6 +102,7 @@ pro reload_lua_config(
         next_colors = patched.colors_patch;
         next_wt = patched.web_theme;
         next_watches = patched.watches;
+        next_extras = patched.extras;
     } else {};
     if (.len(app.cli_res.sandbox_engine) > 0) { next_scfg.engine = app.cli_res.sandbox_engine; } else {};
     next_cfg = apply_cli_overrides(next_cfg, [bor]app.cli_res);
@@ -129,6 +131,7 @@ pro reload_lua_config(
     app.vim = next_vim;
     app.lua_session = [mov]lsr.session;
     sync_app_colors_from_patch(app, [bor]next_colors, next_wt, next_watches);
+    sync_app_extras_from_patch(app, [bor]next_extras);
 
     var n: int = .len(app.clients);
     var[mut] i: int = 0;
@@ -143,6 +146,7 @@ pro reload_lua_config(
         i = i + 1;
     };
     apply_web_theme_all(b, app, true);
+    apply_adblock_all(b, [bor]app);
     return;
 };
 
@@ -166,7 +170,7 @@ pro[exp] present_frame(
                 rel_vid = avid;
                 rel_fid = fr.frame_id;
                 if (fr.kind == bridge::FRAME_DMABUF and comp.gpu_ok) {
-                    var _uok: bol = comp.upload_engine_dmabuf(fr.fd, fr.width, fr.height, fr.format, fr.stride, fr.offset, fr.mod_lo, fr.mod_hi);
+                    var _uok: bol = comp.upload_engine_dmabuf(fr.buf_id, fr.fd, fr.width, fr.height, fr.format, fr.stride, fr.offset, fr.mod_lo, fr.mod_hi);
                 } else if (fr.width > 0 and fr.height > 0) {
                     var need: int = .max(fr.stride * fr.height, fr.width * fr.height * 4);
                     ensure_shm_scratch(app, need);
@@ -228,6 +232,7 @@ pro[exp] run_browser(cli_res: cli::CliResult): int = {
     var[mut] colors_patch: config::LuaColorsPatch = config::empty_lua_colors_patch();
     var[mut] web_theme: core::WebThemeConfig = core::default_web_theme_config();
     var[mut] lua_watches: vec[config::LuaWatchPatch] = {};
+    var[mut] extras_patch: config::LuaExtrasPatch = config::empty_lua_extras_patch();
     var[mut] lua_sess: config::LuaSession = config::empty_lua_session();
 
     if (not cli_res.clean and .len(cfg_path) > 0) {
@@ -243,6 +248,7 @@ pro[exp] run_browser(cli_res: cli::CliResult): int = {
             colors_patch = patched.colors_patch;
             web_theme = patched.web_theme;
             lua_watches = patched.watches;
+            extras_patch = patched.extras;
             lua_sess = [mov]lsr.session;
         } else {};
     } else {};
@@ -365,8 +371,15 @@ pro[exp] run_browser(cli_res: cli::CliResult): int = {
         color_auto_watch = (colors_patch.auto_watch != 1),
         lua_watches = lua_watches,
         color_watchers = {},
+        adblock_cfg = core::default_adblock_config(),
+        adblock_json = "",
+        adblock_count = 0,
+        adblock_store_dir = "",
+        marks_path = "",
+        marks = {},
     };
 
+    sync_app_extras_from_patch([mut, bor]app, [bor]extras_patch);
     rebind_presenter_buffers([mut, bor]wl, [mut, bor]comp, [mut, bor]app);
     open_color_watchers([mut, bor]app);
 
@@ -400,6 +413,7 @@ pro[exp] run_browser(cli_res: cli::CliResult): int = {
     apply_all_initial_settings([bor]b, [mut, bor]app, idx0);
     show_client_view([bor]b, [mut, bor]wl, [mut, bor]app, idx0);
     apply_web_theme_all([bor]b, [mut, bor]app, false);
+    apply_adblock_to_client([bor]b, [bor]app, idx0);
 
     var[mut] init_uri: str = "about:blank";
     if (.len(app.cli_res.uri) > 0) { init_uri = app.cli_res.uri; } else {};
