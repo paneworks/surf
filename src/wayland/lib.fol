@@ -32,6 +32,7 @@ typ[exp] WlEvent: rec = {
     keyval: int,
     button: int,
     pressed: bol,
+    precise: bol,
     x: flt,
     y: flt,
     dx: flt,
@@ -123,6 +124,7 @@ typ[exp] WlClient: rec = {
     scroll_dy: flt,
     scroll_time: int,
     scroll_pending: bol,
+    scroll_precise: bol,
     mods: int,
     last_serial: int,
     pointer_enter_serial: int,
@@ -137,7 +139,7 @@ typ[exp] WlClient: rec = {
 fun wl_empty_event(kind: int): WlEvent = {
     return {
         kind = kind, time_ms = 0, mods = 0, keycode = 0, keyval = 0, button = 0,
-        pressed = false, x = 0.0, y = 0.0, dx = 0.0, dy = 0.0,
+        pressed = false, precise = false, x = 0.0, y = 0.0, dx = 0.0, dy = 0.0,
         width = 0, height = 0, text = "",
     };
 };
@@ -342,7 +344,7 @@ pro[exp] wl_open(app_id: str, title: str, init_w: int, init_h: int): WlClient = 
         applied_vp_w = 0, applied_vp_h = 0, applied_buf_scale = 1,
         focused = false, configured = false, closed = true, fullscreen = false,
         pointer_entered = false, pointer_x = 0.0, pointer_y = 0.0,
-        scroll_dx = 0.0, scroll_dy = 0.0, scroll_time = 0, scroll_pending = false,
+        scroll_dx = 0.0, scroll_dy = 0.0, scroll_time = 0, scroll_pending = false, scroll_precise = false,
         mods = 0, last_serial = 0, pointer_enter_serial = 0,
         rx = {}, rx_fds = {}, xkb = xkb_open(), events = {},
         clip_owned = "", prim_owned = "",

@@ -342,11 +342,17 @@ pro (WlClient[mut, bor])handle_pointer_event(opcode: int, body_off: int, body_le
         };
         return;
     } else {};
+    if (opcode == 6 and body_len >= 4) {
+        var src: int = wl_read_u32([bor]self.rx, body_off);
+        self.scroll_precise = (src == 1 or src == 2);
+        return;
+    } else {};
     if (opcode == 5) {
         if (self.scroll_pending) {
             var[mut] ev: WlEvent = wl_empty_event(WL_EV_POINTER_SCROLL);
             ev.time_ms = self.scroll_time;
             ev.mods = self.mods;
+            ev.precise = self.scroll_precise;
             ev.x = self.pointer_x;
             ev.y = self.pointer_y;
             ev.dx = self.scroll_dx;
@@ -355,6 +361,7 @@ pro (WlClient[mut, bor])handle_pointer_event(opcode: int, body_off: int, body_le
             self.scroll_dx = 0.0;
             self.scroll_dy = 0.0;
             self.scroll_pending = false;
+            self.scroll_precise = false;
         } else {};
         return;
     } else {};

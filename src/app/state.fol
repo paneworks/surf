@@ -46,6 +46,8 @@ typ[exp] App: rec = {
     dirty_overlay: bol,
     dirty_present: bol,
     engine_frame_pending: bol,
+    pending_rel_vid: int,
+    pending_rel_fid: int,
     shm_scratch: vec[u8],
     theme_cfg: core::ThemeConfig,
     prefer_light: bol,

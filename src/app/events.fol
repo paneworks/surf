@@ -37,6 +37,11 @@ pro[exp] handle_wayland_events(
         app.want_quit = true;
         return;
     } else {};
+    if (not wl.frame_pending and app.pending_rel_vid > 0) {
+        bridge::frame_release(b, app.pending_rel_vid, app.pending_rel_fid);
+        app.pending_rel_vid = 0;
+        app.pending_rel_fid = 0;
+    } else {};
     var evs: vec[wayland::WlEvent] = wl.take_events();
     var[mut] i: int = 0;
     loop (i < .len(evs)) {
@@ -102,7 +107,8 @@ pro[exp] handle_wayland_events(
         } else if (k == wayland::WL_EV_POINTER_MOTION) {
             app.pointer_x = ev.x;
             app.pointer_y = ev.y;
-            if (not app.omni_open) {
+            var more_motion: bol = (i + 1 < .len(evs)) and (evs[i + 1].kind == wayland::WL_EV_POINTER_MOTION);
+            if (not more_motion and not app.omni_open) {
                 var aidx: int = active_client_idx([bor]app);
                 if (aidx >= 0) {
                     bridge::input_pointer_move(b, app.clients[aidx].cid, ev.time_ms, ev.mods, ev.x, ev.y);
@@ -152,7 +158,7 @@ pro[exp] handle_wayland_events(
             if (not app.omni_open) {
                 var aidx: int = active_client_idx([bor]app);
                 if (aidx >= 0) {
-                    bridge::input_scroll(b, app.clients[aidx].cid, ev.time_ms, ev.mods, ev.dx, ev.dy, false, app.pointer_x, app.pointer_y);
+                    bridge::input_scroll(b, app.clients[aidx].cid, ev.time_ms, ev.mods, ev.dx, ev.dy, ev.precise, app.pointer_x, app.pointer_y);
                 } else {};
             } else {};
         } else {};
@@ -167,6 +173,7 @@ pro destroy_client_at(b[bor]: bridge::Bridge, app[mut, bor]: App, idx: int): non
     if (app.omni_cid == cid) {
         handle_omnibar_cancel(app);
     } else {};
+    if (app.pending_rel_vid == cid) { app.pending_rel_vid = 0; app.pending_rel_fid = 0; } else {};
     bridge::view_destroy(b, cid);
     remove_client_at(app, idx);
     return;

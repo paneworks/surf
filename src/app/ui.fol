@@ -475,7 +475,17 @@ pro[exp] sync_overlay_and_present(
             } else {};
         };
         if (rel_vid > 0) {
-            bridge::frame_release(b, rel_vid, rel_fid);
+            if (app.pending_rel_vid > 0) {
+                bridge::frame_release(b, app.pending_rel_vid, app.pending_rel_fid);
+                app.pending_rel_vid = 0;
+                app.pending_rel_fid = 0;
+            } else {};
+            if (wl.frame_pending) {
+                app.pending_rel_vid = rel_vid;
+                app.pending_rel_fid = rel_fid;
+            } else {
+                bridge::frame_release(b, rel_vid, rel_fid);
+            };
         } else {};
         app.dirty_present = false;
     } else {};
