@@ -139,6 +139,7 @@ impl_engine_view_create(EngineRuntime *rt, uint32_t ephemeral,
         return 0;
 
     settings = webkit_settings_new();
+    webkit_settings_set_enable_2d_canvas_acceleration(settings, TRUE);
     ucm = webkit_user_content_manager_new();
     ctx = webkit_web_context_new();
 

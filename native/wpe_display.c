@@ -184,6 +184,49 @@ embed_display_get_egl_display(WPEDisplay *display, GError **error)
     return NULL;
 }
 
+static gboolean
+is_single_plane_modifier(uint64_t mod)
+{
+    uint64_t vendor = mod >> 56;
+    if (mod == DRM_FORMAT_MOD_LINEAR || mod == DRM_FORMAT_MOD_INVALID)
+        return TRUE;
+    if (vendor == 0x01) {
+        uint64_t code = mod & 0xFFu;
+        return (code == 1 || code == 2 || code == 3 || code == 9);
+    }
+    return FALSE;
+}
+
+static void
+append_egl_format_modifiers(WPEBufferFormatsBuilder *builder, EGLDisplay dpy, uint32_t fmt)
+{
+    EGLint count = 0;
+    uint64_t *mods = NULL;
+    EGLBoolean *ext_only = NULL;
+    EGLint i;
+
+    if (dpy != EGL_NO_DISPLAY &&
+        epoxy_has_egl_extension(dpy, "EGL_EXT_image_dma_buf_import_modifiers")) {
+        if (eglQueryDmaBufModifiersEXT(dpy, (EGLint)fmt, 0, NULL, NULL, &count) && count > 0) {
+            if (count > 64)
+                count = 64;
+            mods = g_new0(uint64_t, (gsize)count);
+            ext_only = g_new0(EGLBoolean, (gsize)count);
+            if (eglQueryDmaBufModifiersEXT(dpy, (EGLint)fmt, count, mods, ext_only, &count)) {
+                for (i = 0; i < count; ++i) {
+                    if (!ext_only[i] && is_single_plane_modifier(mods[i]) &&
+                        mods[i] != DRM_FORMAT_MOD_LINEAR) {
+                        wpe_buffer_formats_builder_append_format(builder, fmt, mods[i]);
+                    }
+                }
+            }
+            g_free(mods);
+            g_free(ext_only);
+        }
+    }
+    wpe_buffer_formats_builder_append_format(builder, fmt, DRM_FORMAT_MOD_LINEAR);
+}
+
 static WPEBufferFormats *
 embed_display_get_preferred_buffer_formats(WPEDisplay *display)
 {
@@ -193,13 +236,14 @@ embed_display_get_preferred_buffer_formats(WPEDisplay *display)
     if (!self->drm_device)
         return NULL;
 
+    if (self->egl_dpy != EGL_NO_DISPLAY)
+        eglInitialize(self->egl_dpy, NULL, NULL);
+
     builder = wpe_buffer_formats_builder_new(self->drm_device);
     wpe_buffer_formats_builder_append_group(builder, NULL,
                                             WPE_BUFFER_FORMAT_USAGE_RENDERING);
-    wpe_buffer_formats_builder_append_format(builder, DRM_FORMAT_XRGB8888,
-                                             DRM_FORMAT_MOD_LINEAR);
-    wpe_buffer_formats_builder_append_format(builder, DRM_FORMAT_ARGB8888,
-                                             DRM_FORMAT_MOD_LINEAR);
+    append_egl_format_modifiers(builder, self->egl_dpy, DRM_FORMAT_XRGB8888);
+    append_egl_format_modifiers(builder, self->egl_dpy, DRM_FORMAT_ARGB8888);
     return wpe_buffer_formats_builder_end(builder);
 }
 

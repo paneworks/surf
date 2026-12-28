@@ -199,7 +199,7 @@ impl_engine_rt_poll_step(EngineRuntime *rt, const int32_t *extra_fds,
         rt->g_fds = g_realloc(rt->g_fds, (size_t)rt->g_fds_cap * sizeof(GPollFD));
     }
 
-    if (ready) {
+    if (ready || rt->ev_count > 0) {
         eff_timeout = 0;
     } else if (glib_timeout < 0) {
         eff_timeout = timeout_ms;

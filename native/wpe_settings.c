@@ -20,7 +20,6 @@ impl_engine_set_bool_setting(EngineRuntime *rt, uint64_t vid,
         webkit_settings_set_enable_caret_browsing(s, b);
         break;
     case ENGINE_SET_DNS_PREFETCH:
-        webkit_settings_set_enable_dns_prefetching(s, b);
         break;
     case ENGINE_SET_FILE_URLS_CROSS_ACCESS:
         webkit_settings_set_allow_file_access_from_file_urls(s, b);
