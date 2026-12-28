@@ -21,9 +21,8 @@ pro ov_draw_progress(
     rgba[mut, bor]: vec[u8], cw: int, ch: int, pal[bor]: core::UiPalette, progress: int,
 ): non = {
     var fill_w: int = .max(3, (cw * r_clamp_i(progress, 0, 100)) / 100);
-    canvas_fill_rect(rgba, cw, ch, 0, 0, cw, 3, pal.line, 100);
+    canvas_fill_rect(rgba, cw, ch, 0, 0, cw, 3, pal.primary, 45);
     canvas_fill_rect(rgba, cw, ch, 0, 0, fill_w, 3, pal.primary, 255);
-    canvas_fill_rect(rgba, cw, ch, .max(0, fill_w - 6), 0, .min(6, fill_w), 3, pal.fg, 120);
     return;
 };
 
