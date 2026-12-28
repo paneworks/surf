@@ -32,7 +32,9 @@ fun wt_js_media_svg(): str = {
     js = js + "if(!SVG_SHAPES[tag])return'';" + nl;
     js = js + "var fv=cs.fill,fa=(el.getAttribute('fill')||'').trim().toLowerCase();" + nl;
     js = js + "if(fv&&fv!=='none'&&fv.indexOf('url(')===-1&&fa!=='currentcolor'){" + nl;
-    js = js + "var fc=parseCol(fv);if(fc&&fc[3]>=0.02){" + nl;
+    js = js + "var fc=parseCol(fv),cc=parseCol(cs.color);" + nl;
+    js = js + "var inhCur=(!fa&&!(el.style&&el.style.fill)&&fc&&cc&&sameRgb(fc,cc)&&contrast(fc,eff.mapped)>=3.2);" + nl;
+    js = js + "if(fc&&fc[3]>=0.02&&!inhCur){" + nl;
     js = js + "var isCut=sameRgb(fc,eff.orig)||(Math.abs(lstar(fc)-lstar(eff.orig))<1.5&&!isFgChromatic(fc)&&!isBgChromatic(eff.orig));" + nl;
     js = js + "if(isCut){decl+='fill:'+fmtCol([eff.mapped[0],eff.mapped[1],eff.mapped[2],fc[3]])+' !important;';}" + nl;
     js = js + "else if(tag==='RECT'||tag==='POLYGON'||tag==='PATH'){var rr=el.getBoundingClientRect();" + nl;

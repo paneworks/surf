@@ -101,7 +101,8 @@ fun wt_js_color_part2(): str = {
     js = js + "var x=rgbToHsl(c[0],c[1],c[2]),h=x[0],s=x[1],l=x[2],a=c.length>3?c[3]:1,nh=h,ns=s,nlv=l;" + nl;
     js = js + "var isBlue=(h>=195&&h<=265);" + nl;
     js = js + "var harmBlue=!!(st.cfg&&st.cfg.harmonize&&isBlue&&(role==='fg'||role==='link'||(role==='bg'&&isInt)));" + nl;
-    js = js + "if(samePol&&!harmBlue)return[c[0],c[1],c[2],a];" + nl;
+    js = js + "var glareBanner=(role==='bg'&&!isSmall&&!(st.cfg&&st.cfg.isLight)&&l>0.75);" + nl;
+    js = js + "if(samePol&&!harmBlue&&!glareBanner)return[c[0],c[1],c[2],a];" + nl;
     js = js + "if(st.cfg&&st.cfg.harmonize){" + nl;
     js = js + "if(harmBlue){" + nl;
     js = js + "var tgt=(role==='bg')?P.accDeepHsl:P.accHsl;" + nl;

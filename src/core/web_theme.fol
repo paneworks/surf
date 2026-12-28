@@ -205,16 +205,21 @@ fun wt_build_tok_obj(pal[bor]: AnsiPalette, wt[bor]: WebThemeConfig): str = {
     + "}}";
 };
 
-// Build MAIN-world DOCUMENT_START hook that notifies the theme engine when open shadow roots attach.
+// Build MAIN-world DOCUMENT_START hook for open shadow roots and CSS-in-JS insertRule.
 fun[exp] build_web_theme_shadow_hook_js(): str = {
     var nl: str = .byte_to_str(10);
     var[mut] js: str = "(function(){" + nl;
     js = js + "if(window.__surfShadowHooked)return;window.__surfShadowHooked=1;" + nl;
-    js = js + "var orig=Element.prototype.attachShadow;if(!orig)return;" + nl;
-    js = js + "Element.prototype.attachShadow=function(init){" + nl;
-    js = js + "var sr=orig.call(this,init);" + nl;
-    js = js + "if(init&&init.mode==='open'){try{this.dispatchEvent(new CustomEvent('__surf_shadow',{bubbles:true,composed:true}));}catch(e){}}" + nl;
-    js = js + "return sr;};" + nl;
+    js = js + "var orig=Element.prototype.attachShadow;" + nl;
+    js = js + "if(orig){Element.prototype.attachShadow=function(init){" + nl;
+    js = js + "var sr=orig.call(this,init),el=this;" + nl;
+    js = js + "if(init&&init.mode==='open'){queueMicrotask(function(){try{el.dispatchEvent(new CustomEvent('__surf_shadow',{bubbles:true,composed:true}));}catch(e){}});}" + nl;
+    js = js + "return sr;};}" + nl;
+    js = js + "var oir=CSSStyleSheet&&CSSStyleSheet.prototype&&CSSStyleSheet.prototype.insertRule,cp=0;" + nl;
+    js = js + "if(oir){CSSStyleSheet.prototype.insertRule=function(){" + nl;
+    js = js + "var r=oir.apply(this,arguments);" + nl;
+    js = js + "if(!this.__swt&&!cp){cp=1;queueMicrotask(function(){cp=0;try{window.dispatchEvent(new Event('__surf_css'));}catch(e){}});}" + nl;
+    js = js + "return r;};}" + nl;
     js = js + "})();" + nl;
     return js;
 };
@@ -226,7 +231,7 @@ fun[exp] build_web_theme_js(pal[bor]: AnsiPalette, wt[bor]: WebThemeConfig): str
     var tok_obj: str = wt_build_tok_obj(pal, wt);
     var[mut] js: str = "(function(){" + nl;
     js = js + "if(!window.__surfTheme){" + nl;
-    js = js + "var P=null,st={cfg:null,P:null,roots:new Map(),tmr:0,running:false,baseRgb:[255,255,255,1],baseL:100,ovOrig:new Map(),listeners:false};" + nl;
+    js = js + "var P=null,st={cfg:null,P:null,roots:new Map(),tmr:0,ptmr:0,chunkTmr:0,dirty:false,lastFull:0,pending:new Set(),elEff:new WeakMap(),running:false,baseRgb:[255,255,255,1],baseL:100,ovOrig:new Map(),listeners:false};" + nl;
     js = js + wt_js_color_module();
     js = js + wt_js_media_module();
     js = js + wt_js_dom_module();

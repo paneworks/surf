@@ -222,12 +222,12 @@ fun[exp] derive_oklch_tokens(pal[bor]: AnsiPalette): WebTokens = {
     var border_strong: int = mix_oklab(s1, accent, 0.36);
 
     var[mut] fg2: int = mix_oklab(fg, bg, 0.22);
-    var[mut] muted: int = mix_oklab(fg, bg, 0.42);
+    var[mut] muted: int = mix_oklab(fg, bg, 0.38);
     if (lule) {
         var c8: int = pal_slot(pal, 8, 0 - 1);
         if (c8 >= 0 and wcag_contrast(c8, s1) >= 4.5) { fg2 = c8; } else {};
         var c7: int = pal_slot(pal, 7, 0 - 1);
-        if (c7 >= 0 and wcag_contrast(c7, s1) >= 3.2) { muted = c7; } else {};
+        if (c7 >= 0 and wcag_contrast(c7, s2) >= 3.5) { muted = c7; } else {};
     } else {};
 
     var[mut] accent_deep: int = oklch_to_rgb(ok_clamp(acc_ok.l - 0.14, 0.38, 0.62), ok_clamp(c_acc * 1.05, 0.08, 0.20), h_acc);
