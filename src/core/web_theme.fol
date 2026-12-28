@@ -231,7 +231,7 @@ fun[exp] build_web_theme_js(pal[bor]: AnsiPalette, wt[bor]: WebThemeConfig): str
     var tok_obj: str = wt_build_tok_obj(pal, wt);
     var[mut] js: str = "(function(){" + nl;
     js = js + "if(!window.__surfTheme){" + nl;
-    js = js + "var P=null,st={cfg:null,P:null,roots:new Map(),tmr:0,ptmr:0,chunkTmr:0,dirty:false,lastFull:0,pending:new Set(),elEff:new WeakMap(),running:false,baseRgb:[255,255,255,1],baseL:100,ovOrig:new Map(),listeners:false};" + nl;
+    js = js + "var P=null,st={cfg:null,P:null,roots:new Map(),tmr:0,ptmr:0,chunkTmr:0,dirty:false,lastFull:0,added:new Set(),mutated:new Set(),elEff:new WeakMap(),running:false,baseRgb:[255,255,255,1],baseL:100,ovOrig:new Map(),listeners:false};" + nl;
     js = js + wt_js_color_module();
     js = js + wt_js_media_module();
     js = js + wt_js_dom_module();
