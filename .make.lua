@@ -54,6 +54,10 @@ local SANDBOX_SRCS   = {
 }
 local SANDBOX_HDRS   = { "native/sandbox.h" }
 local SANDBOX_SO     = "native/libsandbox.so"
+local CEF_SRCS       = { "native/cef_rt.c", "native/cef_handlers.c", "native/cef_view.c" }
+local CEF_HDRS       = { "native/engine.h", "native/engine_vtable.h", "native/cef_internal.h" }
+local CEF_SO         = "native/libengine_cef.so"
+local CEF_HELPER     = "native/surf-cef-helper"
 
 local function run_fol(args, opts)
   local cmd = { FOL_BIN }
@@ -224,7 +228,11 @@ make.recipe{
     local need_wpe = not file_is_fresh(ENGINE_WPE_SO, concat_lists(ENGINE_WPE_SRCS, ENGINE_WPE_HDRS))
     local need_load = not file_is_fresh(ENGINE_SO, concat_lists(ENGINE_LOAD_SRCS, ENGINE_LOAD_HDRS))
     local need_sb = not file_is_fresh(SANDBOX_SO, concat_lists(SANDBOX_SRCS, SANDBOX_HDRS))
-    if not need_wpe and not need_load and not need_sb then return end
+    local cef_dir = os.getenv("SURF_CEF_DIR") or ""
+    local have_cef = cef_dir ~= "" and oslo.fs.stat(cef_dir .. "/Release/libcef.so") ~= nil
+    local need_cef = have_cef and not file_is_fresh(CEF_SO, concat_lists(CEF_SRCS, CEF_HDRS))
+    local need_cef_h = have_cef and not file_is_fresh(CEF_HELPER, { "native/cef_helper.c" })
+    if not need_wpe and not need_load and not need_sb and not need_cef and not need_cef_h then return end
 
     need("cc", "C compiler (cc) is required to build the engine libraries")
 
@@ -282,6 +290,32 @@ make.recipe{
       cmd[#cmd + 1] = "-Wl,--as-needed"
       cmd[#cmd + 1] = "-ldl"
       assert(oslo.run(cmd).ok, "failed to compile " .. SANDBOX_SO)
+    end
+
+    if need_cef then
+      local cmd = {
+        "cc", "-std=c11", "-shared", "-fPIC", "-O2", "-Wall", "-Wextra",
+        "-Wl,-soname,libengine_cef.so", "-I" .. cef_dir,
+      }
+      for _, src in ipairs(CEF_SRCS) do cmd[#cmd + 1] = src end
+      cmd[#cmd + 1] = "-o"; cmd[#cmd + 1] = CEF_SO
+      cmd[#cmd + 1] = "-L" .. cef_dir .. "/Release"
+      cmd[#cmd + 1] = "-Wl,-rpath," .. cef_dir .. "/Release"
+      cmd[#cmd + 1] = "-Wl,--allow-shlib-undefined"
+      cmd[#cmd + 1] = "-lcef"; cmd[#cmd + 1] = "-lpthread"; cmd[#cmd + 1] = "-lm"
+      assert(oslo.run(cmd).ok, "failed to compile " .. CEF_SO)
+    end
+
+    if need_cef_h then
+      local cmd = {
+        "cc", "-std=c11", "-O2", "-Wall", "-Wextra", "-I" .. cef_dir,
+        "native/cef_helper.c", "-o", CEF_HELPER,
+        "-L" .. cef_dir .. "/Release",
+        "-Wl,-rpath," .. cef_dir .. "/Release",
+        "-Wl,--allow-shlib-undefined",
+        "-lcef", "-lpthread", "-lm",
+      }
+      assert(oslo.run(cmd).ok, "failed to compile " .. CEF_HELPER)
     end
   end,
 }
@@ -419,7 +453,7 @@ make.recipe{
   desc = "remove every build output",
   run = function()
     oslo.run{ FOL_BIN, "tool", "clean" }
-    sh.rm("-rf", ".fol", NAME, ENGINE_SO, ENGINE_WPE_SO, SANDBOX_SO)
+    sh.rm("-rf", ".fol", NAME, ENGINE_SO, ENGINE_WPE_SO, SANDBOX_SO, CEF_SO, CEF_HELPER)
   end,
 }
 

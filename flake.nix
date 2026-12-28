@@ -68,6 +68,11 @@
             ./native/wpe_view_ops.c
             ./native/wpe_settings.c
             ./native/wpe_content.c
+            ./native/cef_internal.h
+            ./native/cef_rt.c
+            ./native/cef_handlers.c
+            ./native/cef_view.c
+            ./native/cef_helper.c
             ./native/sandbox.h
             ./native/sandbox_loader.c
             ./native/sandbox_landlock.c
@@ -103,7 +108,7 @@
           gst_all_1.gst-libav
         ];
 
-        buildLibs = runtimeLibs;
+        buildLibs = runtimeLibs ++ [ pkgs.cef-binary pkgs.widevine-cdm ];
 
         gstPluginPath = lib.makeSearchPath "lib/gstreamer-1.0" (map lib.getLib (with pkgs.gst_all_1; [
           gstreamer
@@ -163,6 +168,19 @@
               -o native/libsandbox.so \
               $(pkg-config --libs libseccomp) \
               -Wl,--as-needed -ldl
+            cc -std=c11 -shared -fPIC -O2 -Wall -Wextra \
+              -Wl,-soname,libengine_cef.so \
+              -I"${pkgs.cef-binary}" \
+              native/cef_rt.c \
+              native/cef_handlers.c \
+              native/cef_view.c \
+              -o native/libengine_cef.so \
+              -L"${pkgs.cef-binary}/Release" -Wl,--allow-shlib-undefined -lcef -lpthread -lm
+            cc -std=c11 -O2 -Wall -Wextra \
+              -I"${pkgs.cef-binary}" \
+              native/cef_helper.c \
+              -o native/surf-cef-helper \
+              -L"${pkgs.cef-binary}/Release" -Wl,--allow-shlib-undefined -lcef -lpthread -lm
             cp -r ${luna} "$TMPDIR/luna"
             chmod -R u+w "$TMPDIR/luna"
             awk -v luna_t="$TMPDIR/luna" '
@@ -190,7 +208,16 @@
             install -Dm755 .fol/install/bin/surf "$out/bin/.surf-unwrapped"
             install -Dm755 native/libengine.so "$out/lib/surf/libengine.so"
             install -Dm755 native/libengine_wpe.so "$out/lib/surf/libengine_wpe.so"
+            install -Dm755 native/libengine_cef.so "$out/lib/surf/libengine_cef.so"
+            install -Dm755 native/surf-cef-helper "$out/lib/surf/cef/surf-cef-helper"
             install -Dm755 native/libsandbox.so "$out/lib/surf/libsandbox.so"
+            for f in "${pkgs.cef-binary}/Release/"* "${pkgs.cef-binary}/Resources/"*; do
+              ln -sfn "$f" "$out/lib/surf/cef/$(basename "$f")"
+            done
+            ln -sfn "${pkgs.widevine-cdm}/share/google/chrome/WidevineCdm" "$out/lib/surf/cef/WidevineCdm"
+            ln -sfn "${pkgs.cef-binary}/Resources/icudtl.dat" "$out/bin/icudtl.dat"
+            ln -sfn "${pkgs.cef-binary}/Release/v8_context_snapshot.bin" "$out/bin/v8_context_snapshot.bin"
+            ln -sfn "${pkgs.widevine-cdm}/share/google/chrome/WidevineCdm" "$out/bin/WidevineCdm"
             if [ -f init.lua ]; then
               install -Dm644 init.lua "$out/share/surf/init.lua"
             fi
@@ -201,7 +228,9 @@
               --prefix GST_PLUGIN_SYSTEM_PATH_1_0 : "${gstPluginPath}" \
               --prefix LD_LIBRARY_PATH : "$out/lib/surf:${lib.makeLibraryPath runtimeLibs}:/run/opengl-driver/lib" \
               --set-default SURF_ENGINE_DIR "$out/lib/surf" \
-              --set-default SURF_SANDBOX_DIR "$out/lib/surf"
+              --set-default SURF_SANDBOX_DIR "$out/lib/surf" \
+              --set-default SURF_CEF_DIR "${pkgs.cef-binary}" \
+              --set-default SURF_WIDEVINE_DIR "${pkgs.widevine-cdm}/share/google/chrome/WidevineCdm"
             runHook postInstall
           '';
 
@@ -212,6 +241,10 @@
             patchelf --set-rpath "$out/lib/surf:${lib.makeLibraryPath [ pkgs.libseccomp pkgs.glibc ]}" "$out/lib/surf/libsandbox.so"
             wpe_rpath="$(patchelf --print-rpath "$out/lib/surf/libengine_wpe.so")"
             patchelf --set-rpath "/run/opengl-driver/lib:$wpe_rpath:${lib.makeLibraryPath (runtimeLibs ++ [ pkgs.glibc pkgs.stdenv.cc.cc.lib ])}" "$out/lib/surf/libengine_wpe.so"
+            cef_rpath="$out/lib/surf:$out/lib/surf/cef:${pkgs.cef-binary}/Release:/run/opengl-driver/lib:${lib.makeLibraryPath (runtimeLibs ++ [ pkgs.glibc pkgs.stdenv.cc.cc.lib ])}"
+            patchelf --set-rpath "$cef_rpath" "$out/lib/surf/libengine_cef.so"
+            patchelf --set-interpreter "$(cat "$NIX_CC/nix-support/dynamic-linker")" "$out/lib/surf/cef/surf-cef-helper"
+            patchelf --set-rpath "$cef_rpath" "$out/lib/surf/cef/surf-cef-helper"
             remove-references-to -t "${folPkg}" "$out/bin/.surf-unwrapped"
           '';
 
@@ -307,6 +340,8 @@
 
           GIO_EXTRA_MODULES = gioModulesPath;
           GST_PLUGIN_SYSTEM_PATH_1_0 = gstPluginPath;
+          SURF_CEF_DIR = "${pkgs.cef-binary}";
+          SURF_WIDEVINE_DIR = "${pkgs.widevine-cdm}/share/google/chrome/WidevineCdm";
           LD_LIBRARY_PATH = lib.makeLibraryPath runtimeLibs;
         };
       }

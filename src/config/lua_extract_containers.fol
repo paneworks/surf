@@ -213,7 +213,7 @@ pro (SurfExtractCtx[mut, bor])extract_container_entry(
 ): non = {
     var allowed: vec[str] = {
         "badge", "color", "isolation", "ephemeral", "strict", "fallback",
-        "net", "proxy", "timezone", "locale", "user_agent", "match", "options", "sandbox",
+        "net", "proxy", "timezone", "locale", "user_agent", "engine", "match", "options", "sandbox",
     };
     self.check_known_keys(v, etid, label, [bor]allowed);
 
@@ -235,6 +235,7 @@ pro (SurfExtractCtx[mut, bor])extract_container_entry(
     var tz: str = self.opt_str_field(v, etid, "timezone", label);
     var loc: str = self.opt_str_field(v, etid, "locale", label);
     var ua: str = self.opt_str_field(v, etid, "user_agent", label);
+    var eng: str = self.opt_str_field(v, etid, "engine", label);
 
     var[mut] match_hosts: vec[str] = {};
     var[mut] match_regex: vec[str] = {};
@@ -291,6 +292,7 @@ pro (SurfExtractCtx[mut, bor])extract_container_entry(
         timezone = tz,
         locale = loc,
         user_agent = ua,
+        engine = eng,
         match_hosts = match_hosts,
         match_regex = match_regex,
         option_ints = oints,

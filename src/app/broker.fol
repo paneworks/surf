@@ -101,7 +101,13 @@ pro[exp] spawn_jailed_container(
     if (cdef.ephemeral) { child_argv.push("--ephemeral"); } else {};
     if (cli_res.clean) { child_argv.push("--clean"); } else {};
     if (cli_res.noplugin) { child_argv.push("--noplugin"); } else {};
-    if (.len(cli_res.engine_name) > 0) { child_argv.push("--engine"); child_argv.push(cli_res.engine_name); } else {};
+    if (.len(cli_res.engine_name) > 0) {
+        child_argv.push("--engine");
+        child_argv.push(cli_res.engine_name);
+    } else if (.len(cdef.engine) > 0) {
+        child_argv.push("--engine");
+        child_argv.push(cdef.engine);
+    } else {};
     if (not cli_res.clean and .len(cfg_path) > 0 and .file_exists(cfg_path)) {
         child_argv.push("--config");
         if (direct_fs) { child_argv.push(cfg_path); } else { child_argv.push("/home/surf/.config/surf/init.lua"); };

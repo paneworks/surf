@@ -68,6 +68,7 @@ fun[exp] convert_lua_containers(ps[bor]: vec[config::LuaContainerPatch]): vec[co
         c.timezone = lp.timezone;
         c.locale = lp.locale;
         c.user_agent = lp.user_agent;
+        c.engine = lp.engine;
         c.match_hosts = lp.match_hosts;
         c.match_regex = lp.match_regex;
 
@@ -125,6 +126,7 @@ fun[exp] apply_container_overrides(
     } else {};
 
     if (.len(cdef.user_agent) > 0) { out_cfg.full_useragent = cdef.user_agent; } else {};
+    if (.len(cdef.engine) > 0) { out_cfg.engine_name = std::strn::to_lower(std::strn::trim(cdef.engine)); } else {};
 
     var[mut] ii: int = 0;
     loop (ii < .len(cdef.option_ints)) {
@@ -156,6 +158,9 @@ fun[exp] apply_container_overrides(
             };
         } else if (os.key == "useragent") {
             out_cfg.full_useragent = os.val;
+        } else if (os.key == "engine") {
+            var en: str = std::strn::to_lower(std::strn::trim(os.val));
+            if (.len(en) > 0) { out_cfg.engine_name = en; } else {};
         } else {
             var spidx: int = param_idx_from_key(os.key);
             if (spidx >= 0) { ps = core::param_set_str(ps, spidx, os.val, core::PRIO_DEFAULT); } else {};
