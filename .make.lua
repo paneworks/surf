@@ -308,7 +308,7 @@ make.recipe{
 
     if need_cef_h then
       local cmd = {
-        "cc", "-std=c11", "-O2", "-Wall", "-Wextra", "-I" .. cef_dir,
+        "cc", "-std=c11", "-O2", "-fno-stack-protector", "-Wall", "-Wextra", "-I" .. cef_dir,
         "native/cef_helper.c", "-o", CEF_HELPER,
         "-L" .. cef_dir .. "/Release",
         "-Wl,-rpath," .. cef_dir .. "/Release",

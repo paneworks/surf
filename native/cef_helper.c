@@ -1,5 +1,6 @@
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "include/cef_api_hash.h"
 #include "include/capi/cef_app_capi.h"
@@ -52,6 +53,10 @@ static void CEF_CALLBACK h_before_cmdline(cef_app_t *self, const cef_string_t *p
         add_sw(cmd, "autoplay-policy", "no-user-gesture-required");
         add_sw(cmd, "ozone-platform", "headless");
         add_sw(cmd, "disable-dev-shm-usage", NULL);
+        add_sw(cmd, "password-store", "basic");
+        add_sw(cmd, "use-mock-keychain", NULL);
+        add_sw(cmd, "change-stack-guard-on-fork", "disable");
+        add_sw(cmd, "disable-features", "OptimizationGuideOnDeviceModel,OnDeviceModelService");
         cmd->base.release(&cmd->base);
     }
 }
@@ -70,5 +75,5 @@ int main(int argc, char **argv) {
     app->cef.base.has_at_least_one_ref = h_any;
     app->cef.on_before_command_line_processing = h_before_cmdline;
     app->refs = 1;
-    return cef_execute_process(&args, &app->cef, NULL);
+    _exit(cef_execute_process(&args, &app->cef, NULL));
 }

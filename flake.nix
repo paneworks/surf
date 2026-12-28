@@ -176,7 +176,7 @@
               native/cef_view.c \
               -o native/libengine_cef.so \
               -L"${pkgs.cef-binary}/Release" -Wl,--allow-shlib-undefined -lcef -lpthread -lm
-            cc -std=c11 -O2 -Wall -Wextra \
+            cc -std=c11 -O2 -fno-stack-protector -Wall -Wextra \
               -I"${pkgs.cef-binary}" \
               native/cef_helper.c \
               -o native/surf-cef-helper \
