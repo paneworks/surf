@@ -33,6 +33,7 @@ con GL_ONE: u32 = 1;
 con GL_SRC_ALPHA: u32 = 0x0302;
 con GL_ONE_MINUS_SRC_ALPHA: u32 = 0x0303;
 con GL_BLEND: u32 = 0x0BE2;
+con GL_SCISSOR_TEST: u32 = 0x0C11;
 con GL_UNPACK_ALIGNMENT: u32 = 0x0CF5;
 con GL_TEXTURE_2D: u32 = 0x0DE1;
 con GL_UNSIGNED_BYTE: u32 = 0x1401;
@@ -136,6 +137,9 @@ typ[exp] Compositor: rec = {
     ov_y: int,
     ov_w: int,
     ov_h: int,
+    prog_visible: bol,
+    prog_pct: int,
+    prog_rgb: int,
     font: FontRenderer,
     font_bold: FontRenderer,
     font_sm: FontRenderer,
@@ -363,6 +367,7 @@ pro[exp] comp_open(w: int, h: int, font_family: str, font_size: int): Compositor
         overlay_tex = 0, overlay_tex_w = 0, overlay_tex_h = 0,
         overlay_rgba = {}, overlay_visible = false, overlay_dim = false,
         ov_x = 0, ov_y = 0, ov_w = 0, ov_h = 0,
+        prog_visible = false, prog_pct = 0, prog_rgb = 0,
         font = font_open_weighted(font_family, base_sz, "medium"),
         font_bold = font_open_weighted(font_family, base_sz, "bold"),
         font_sm = font_open_weighted(font_family, sm_sz, "regular"),

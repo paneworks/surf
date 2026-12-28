@@ -18,20 +18,13 @@ pro gl_set_tex_clamp(tex: u32, filt: i32): non = {
 };
 
 fun egl_dmabuf_attribs(
-    w: int, h: int, fmt: int, fd: int, offset: int, stride: int,
-    mod_lo: int, mod_hi: int, mod_valid: bol,
+    w: int, h: int, fmt: int, fd: int, offset: int, stride: int, mod_lo: int, mod_hi: int, mod_valid: bol,
 ): vec[int] = {
     var[mut] attribs: vec[int] = {
         EGL_WIDTH, w, EGL_HEIGHT, h, EGL_LINUX_DRM_FOURCC_EXT, fmt,
-        EGL_DMA_BUF_PLANE0_FD_EXT, fd, EGL_DMA_BUF_PLANE0_OFFSET_EXT, .max(0, offset),
-        EGL_DMA_BUF_PLANE0_PITCH_EXT, stride,
+        EGL_DMA_BUF_PLANE0_FD_EXT, fd, EGL_DMA_BUF_PLANE0_OFFSET_EXT, .max(0, offset), EGL_DMA_BUF_PLANE0_PITCH_EXT, stride,
     };
-    if (mod_valid) {
-        attribs.push(EGL_DMA_BUF_PLANE0_MODIFIER_LO_EXT);
-        attribs.push(mod_lo);
-        attribs.push(EGL_DMA_BUF_PLANE0_MODIFIER_HI_EXT);
-        attribs.push(mod_hi);
-    } else {};
+    if (mod_valid) { attribs.push(EGL_DMA_BUF_PLANE0_MODIFIER_LO_EXT); attribs.push(mod_lo); attribs.push(EGL_DMA_BUF_PLANE0_MODIFIER_HI_EXT); attribs.push(mod_hi); } else {};
     attribs.push(EGL_NONE);
     return attribs;
 };
@@ -132,7 +125,7 @@ pro egl_import_slot_tex(
 pro alloc_dmabuf_slot(c[mut, bor]: Compositor, slot_idx: int, w: int, h: int): bol = {
     free_dmabuf_slot(c, slot_idx);
     var fmts: vec[int] = { GBM_FORMAT_XRGB8888, GBM_FORMAT_ARGB8888 };
-    var uses: vec[int] = { GBM_BO_USE_RENDERING + GBM_BO_USE_LINEAR, GBM_BO_USE_RENDERING };
+    var uses: vec[int] = { GBM_BO_USE_RENDERING, GBM_BO_USE_RENDERING + GBM_BO_USE_LINEAR };
     var[mut] fi: int = 0;
     loop (fi < 2) {
         var fmt: int = fmts[fi];
@@ -160,7 +153,12 @@ pro alloc_dmabuf_slot(c[mut, bor]: Compositor, slot_idx: int, w: int, h: int): b
                     s.mod_lo = .narrow(m % base32) || 0;
                     s.mod_hi = .narrow(m / base32) || 0;
                     s.mod_valid = not (s.mod_hi == 0x00ffffff and s.mod_lo == 0xffffffff);
-                    if (s.raw_fd >= 0) {
+                    var[mut] single_plane_ok: bol = true;
+                    if (s.mod_valid and (s.mod_hi / 16777216) == 1) {
+                        var mc: int = s.mod_lo % 256;
+                        if (mc != 0 and mc != 1 and mc != 2 and mc != 3 and mc != 9) { single_plane_ok = false; } else {};
+                    } else {};
+                    if (s.raw_fd >= 0 and single_plane_ok) {
                         s.dmabuf_fd = std::unix::adopt_fd(s.raw_fd);
                         s.tex = egl_import_slot_tex(c, slot_idx, w, h, s.format, s.raw_fd, s.stride, s.mod_hi, s.mod_lo, s.mod_valid);
                         if (s.tex != 0) {
@@ -300,7 +298,9 @@ pro[exp] (Compositor[mut, bor])upload_engine_dmabuf(
             egl_destroy_web_img(self);
             if (self.web_tex == 0) { self.web_tex = gl_gen_tex(); } else {};
             gl::glActiveTexture(GL_TEXTURE0);
-            gl_set_tex_clamp(self.web_tex, GL_LINEAR);
+            var[mut] tfilt: i32 = GL_LINEAR;
+            if (w == self.width and h == self.height) { tfilt = GL_NEAREST; } else {};
+            gl_set_tex_clamp(self.web_tex, tfilt);
             egl::glEGLImageTargetTexture2DOES(GL_TEXTURE_2D, [bor]im);
             self.web_img = [mov]im;
             self.web_w = w; self.web_h = h; self.web_stride = stride;
@@ -410,7 +410,16 @@ pro[exp] (Compositor[mut, bor])composite_gpu(slot: int, bg_rgb: int): bol = {
         gl::glDisable(GL_BLEND);
     } else {};
 
-    gl::glFinish();
+    if (self.prog_visible and self.width > 0 and self.height >= 3) {
+        var fill_w: int = .max(3, (self.width * r_clamp_i(self.prog_pct, 0, 100)) / 100);
+        gl::glEnable(GL_SCISSOR_TEST);
+        gl::glScissor(0, 0, r_to_i32(fill_w), 3);
+        gl::glClearColor(r_rgb_ch_f32(self.prog_rgb, 16), r_rgb_ch_f32(self.prog_rgb, 8), r_rgb_ch_f32(self.prog_rgb, 0), r_to_f32(1.0));
+        gl::glClear(GL_COLOR_BUFFER_BIT);
+        gl::glDisable(GL_SCISSOR_TEST);
+    } else {};
+
+    gl::glFlush();
     gl::glBindFramebuffer(GL_FRAMEBUFFER, 0);
     return true;
 };
@@ -469,15 +478,11 @@ pro[exp] (Compositor[mut, bor])composite_shm(dst_map: int, bg_rgb: int): non = {
                     var oa: int = .widen(self.overlay_rgba[soff + 3]);
                     if (dx >= 0 and dx < w and oa > 0) {
                         var doff: int = ((dy * w) + dx) * 4;
-                        var sr: int = .widen(self.overlay_rgba[soff]);
-                        var sg: int = .widen(self.overlay_rgba[soff + 1]);
-                        var sb: int = .widen(self.overlay_rgba[soff + 2]);
+                        var sr: int = .widen(self.overlay_rgba[soff]); var sg: int = .widen(self.overlay_rgba[soff + 1]); var sb: int = .widen(self.overlay_rgba[soff + 2]);
                         var inv: int = 255 - oa;
                         var db: int = .widen(out[doff]); var dg: int = .widen(out[doff + 1]); var dr: int = .widen(out[doff + 2]);
-                        out[doff] = r_to_u8(((sb * oa) + (db * inv) + 127) / 255);
-                        out[doff + 1] = r_to_u8(((sg * oa) + (dg * inv) + 127) / 255);
-                        out[doff + 2] = r_to_u8(((sr * oa) + (dr * inv) + 127) / 255);
-                        out[doff + 3] = ff;
+                        out[doff] = r_to_u8(((sb * oa) + (db * inv) + 127) / 255); out[doff + 1] = r_to_u8(((sg * oa) + (dg * inv) + 127) / 255);
+                        out[doff + 2] = r_to_u8(((sr * oa) + (dr * inv) + 127) / 255); out[doff + 3] = ff;
                     } else {};
                     sx = sx + 1;
                 };

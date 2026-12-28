@@ -346,6 +346,10 @@ pro[exp] (Compositor[mut, bor])update_overlay(
 
     var show_omni: bol = st.omni_open;
     var show_prog: bol = (not show_omni) and st.show_progress_bar and st.progress > 0 and st.progress < 100;
+    self.prog_visible = show_prog;
+    self.prog_pct = st.progress;
+    self.prog_rgb = pal.primary;
+    var raster_prog: bol = show_prog and not self.gpu_ok;
     var[mut] status_str: str = "";
     if (not show_omni) {
         if (st.status_visible and .len(st.status_text) > 0) { status_str = st.status_text; } else {};
@@ -359,7 +363,7 @@ pro[exp] (Compositor[mut, bor])update_overlay(
         } else {};
     } else {};
     var show_status: bol = (not show_omni) and .len(status_str) > 0;
-    if (not show_prog and not show_status and not show_omni) {
+    if (not raster_prog and not show_status and not show_omni) {
         self.overlay_visible = false;
         self.overlay_dim = false;
         self.ov_w = 0;
@@ -393,13 +397,13 @@ pro[exp] (Compositor[mut, bor])update_overlay(
         pill_pw = tw + 24;
         pill_px = 12;
         pill_py = .max(4, ch - pill_ph - 12);
-        if (not show_prog) {
+        if (not raster_prog) {
             ox = .max(0, pill_px - 6);
             oy = .max(0, pill_py - 4);
             ow = .min(cw - ox, pill_pw + 16);
             oh = .min(ch - oy, pill_ph + 14);
         } else {};
-    } else if (show_prog) {
+    } else if (raster_prog) {
         ox = 0; oy = 0; ow = cw; oh = 4;
     } else {};
 
@@ -410,7 +414,7 @@ pro[exp] (Compositor[mut, bor])update_overlay(
         canvas_clear([mut, bor]self.overlay_rgba, ow, oh);
     };
 
-    if (show_prog) {
+    if (raster_prog) {
         ov_draw_progress([mut, bor]self.overlay_rgba, ow, oh, pal, st.progress);
     } else {};
     if (show_status) {
