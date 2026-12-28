@@ -137,6 +137,7 @@ typedef struct EngineFrame {
     uint32_t mod_lo;
     uint32_t mod_hi;
     uint64_t frame_id;
+    uint64_t buf_id;
 } EngineFrame;
 
 /* Runtime lifecycle and event polling */
@@ -206,6 +207,11 @@ void        engine_view_add_user_script(EngineRuntime *rt, uint64_t vid,
                                         uint32_t isolated_world);
 void        engine_view_clear_styles(EngineRuntime *rt, uint64_t vid);
 void        engine_view_add_style(EngineRuntime *rt, uint64_t vid, const char *css);
+void        engine_view_set_content_filter(EngineRuntime *rt, uint64_t vid,
+                                           const char *store_dir,
+                                           const char *filter_id,
+                                           const char *rules_json);
+void        engine_view_clear_content_filters(EngineRuntime *rt, uint64_t vid);
 void        engine_view_find_search(EngineRuntime *rt, uint64_t vid,
                                     const char *text, uint32_t opts);
 void        engine_view_find_next(EngineRuntime *rt, uint64_t vid);

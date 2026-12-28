@@ -91,6 +91,10 @@ struct EngineRuntime {
     int            g_fds_cap;
     struct pollfd *p_fds;
     int            p_fds_cap;
+
+    WebKitUserContentFilterStore *filter_store;
+    char                         *filter_store_dir;
+    GCancellable                 *filter_cancel;
 };
 
 /* Custom WPEPlatform display/view helpers */
@@ -199,6 +203,13 @@ WPE_INTERNAL void        impl_engine_view_add_user_script(EngineRuntime *rt,
 WPE_INTERNAL void        impl_engine_view_clear_styles(EngineRuntime *rt, uint64_t vid);
 WPE_INTERNAL void        impl_engine_view_add_style(EngineRuntime *rt, uint64_t vid,
                                                     const char *css);
+WPE_INTERNAL void        impl_engine_view_set_content_filter(EngineRuntime *rt,
+                                                             uint64_t vid,
+                                                             const char *store_dir,
+                                                             const char *filter_id,
+                                                             const char *rules_json);
+WPE_INTERNAL void        impl_engine_view_clear_content_filters(EngineRuntime *rt,
+                                                                uint64_t vid);
 WPE_INTERNAL void        impl_engine_view_find_search(EngineRuntime *rt, uint64_t vid,
                                                       const char *text, uint32_t opts);
 WPE_INTERNAL void        impl_engine_view_find_next(EngineRuntime *rt, uint64_t vid);

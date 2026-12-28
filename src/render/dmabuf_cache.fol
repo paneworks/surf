@@ -1,0 +1,120 @@
+// 4-slot LRU EGLImage swapchain cache for zero-copy DMABUF web frames.
+
+typ DmabufImgKey: rec = {
+    valid: bol, buf_id: int, w: int, h: int, fourcc: int,
+    stride: int, offset: int, mod_lo: int, mod_hi: int, last_use: int,
+};
+
+fun dmabuf_key_empty(): DmabufImgKey = {
+    return {
+        valid = false, buf_id = 0, w = 0, h = 0, fourcc = 0,
+        stride = 0, offset = 0, mod_lo = 0, mod_hi = 0, last_use = 0,
+    };
+};
+
+fun dmabuf_cache_init(): vec[DmabufImgKey] = {
+    return { dmabuf_key_empty(), dmabuf_key_empty(), dmabuf_key_empty(), dmabuf_key_empty() };
+};
+
+fun dmabuf_key_match(
+    k: DmabufImgKey, buf_id: int, w: int, h: int, fourcc: int,
+    stride: int, offset: int, mod_lo: int, mod_hi: int,
+): bol = {
+    return k.valid and k.buf_id == buf_id and k.w == w and k.h == h
+    and k.fourcc == fourcc and k.stride == stride and k.offset == offset
+    and k.mod_lo == mod_lo and k.mod_hi == mod_hi;
+};
+
+pro dmabuf_destroy_slot_img(c[mut, bor]: Compositor, idx: int): non = {
+    when (c.egl_dpy) {
+        on (dpy) {
+            if (idx == 0) { when (c.web_img0) { on (im) { var _d: u32 = egl::eglDestroyImage([bor]dpy, [bor]im); } * {} }; } else {};
+            if (idx == 1) { when (c.web_img1) { on (im) { var _d: u32 = egl::eglDestroyImage([bor]dpy, [bor]im); } * {} }; } else {};
+            if (idx == 2) { when (c.web_img2) { on (im) { var _d: u32 = egl::eglDestroyImage([bor]dpy, [bor]im); } * {} }; } else {};
+            if (idx == 3) { when (c.web_img3) { on (im) { var _d: u32 = egl::eglDestroyImage([bor]dpy, [bor]im); } * {} }; } else {};
+        }
+        * {}
+    };
+    if (idx == 0) { c.web_img0 = nil; } else {};
+    if (idx == 1) { c.web_img1 = nil; } else {};
+    if (idx == 2) { c.web_img2 = nil; } else {};
+    if (idx == 3) { c.web_img3 = nil; } else {};
+    return;
+};
+
+pro dmabuf_cache_clear(c[mut, bor]: Compositor): non = {
+    var[mut] i: int = 0;
+    loop (i < 4) { dmabuf_destroy_slot_img(c, i); i = i + 1; };
+    c.web_cache = dmabuf_cache_init();
+    c.web_cache_tick = 0;
+    return;
+};
+
+pro dmabuf_bind_slot_tex(c[mut, bor]: Compositor, idx: int, w: int, h: int): bol = {
+    if (c.web_tex == 0) { c.web_tex = gl_gen_tex(); } else {};
+    gl::glActiveTexture(GL_TEXTURE0);
+    var[mut] tfilt: i32 = GL_LINEAR;
+    if (w == c.width and h == c.height) { tfilt = GL_NEAREST; } else {};
+    gl_set_tex_clamp(c.web_tex, tfilt);
+    var[mut] bound: bol = false;
+    if (idx == 0) { when (c.web_img0) { on (im) { egl::glEGLImageTargetTexture2DOES(GL_TEXTURE_2D, [bor]im); bound = true; } * {} }; } else {};
+    if (idx == 1) { when (c.web_img1) { on (im) { egl::glEGLImageTargetTexture2DOES(GL_TEXTURE_2D, [bor]im); bound = true; } * {} }; } else {};
+    if (idx == 2) { when (c.web_img2) { on (im) { egl::glEGLImageTargetTexture2DOES(GL_TEXTURE_2D, [bor]im); bound = true; } * {} }; } else {};
+    if (idx == 3) { when (c.web_img3) { on (im) { egl::glEGLImageTargetTexture2DOES(GL_TEXTURE_2D, [bor]im); bound = true; } * {} }; } else {};
+    return bound;
+};
+
+pro dmabuf_cache_bind(
+    c[mut, bor]: Compositor, buf_id: int, fd: int, w: int, h: int,
+    fourcc: int, stride: int, offset: int, mod_lo: int, mod_hi: int, mod_valid: bol,
+): bol = {
+    if (.len(c.web_cache) < 4) { c.web_cache = dmabuf_cache_init(); } else {};
+    c.web_cache_tick = c.web_cache_tick + 1;
+    var tick: int = c.web_cache_tick;
+    var[mut] hit: int = 0 - 1;
+    var[mut] victim: int = 0;
+    var[mut] min_use: int = tick + 1;
+    var[mut] i: int = 0;
+    loop (i < 4) {
+        var k: DmabufImgKey = c.web_cache[i];
+        if (dmabuf_key_match(k, buf_id, w, h, fourcc, stride, offset, mod_lo, mod_hi)) {
+            hit = i;
+        } else if (not k.valid) {
+            if (min_use >= 0) { victim = i; min_use = 0 - 1; } else {};
+        } else if (k.last_use < min_use) {
+            victim = i;
+            min_use = k.last_use;
+        } else {};
+        i = i + 1;
+    };
+    if (hit >= 0) {
+        if (dmabuf_bind_slot_tex(c, hit, w, h)) {
+            var[mut] keys: vec[DmabufImgKey] = c.web_cache;
+            var[mut] hk: DmabufImgKey = keys[hit];
+            hk.last_use = tick;
+            keys[hit] = hk;
+            c.web_cache = keys;
+            return true;
+        } else {};
+        victim = hit;
+    } else {};
+    var attribs: vec[int] = egl_dmabuf_attribs(w, h, fourcc, fd, offset, stride, mod_lo, mod_hi, mod_valid);
+    var[mut] next_img: opt[egl::EglObj] = nil;
+    when (c.egl_dpy) { on (dpy) { next_img = egl::eglCreateImage([bor]dpy, EGL_LINUX_DMA_BUF_EXT, [bor]attribs); } * {} };
+    var[mut] ok: bol = false;
+    when (next_img) {
+        on (im) {
+            dmabuf_destroy_slot_img(c, victim);
+            if (victim == 0) { c.web_img0 = [mov]im; } else if (victim == 1) { c.web_img1 = [mov]im; } else if (victim == 2) { c.web_img2 = [mov]im; } else { c.web_img3 = [mov]im; };
+            var[mut] keys: vec[DmabufImgKey] = c.web_cache;
+            keys[victim] = {
+                valid = true, buf_id = buf_id, w = w, h = h, fourcc = fourcc,
+                stride = stride, offset = offset, mod_lo = mod_lo, mod_hi = mod_hi, last_use = tick,
+            };
+            c.web_cache = keys;
+            ok = dmabuf_bind_slot_tex(c, victim, w, h);
+        }
+        * {}
+    };
+    return ok;
+};

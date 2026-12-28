@@ -120,6 +120,26 @@ pro[exp] view_add_style(b[bor]: Bridge, vid: int, css: str): non = {
     return;
 };
 
+pro[exp] view_set_content_filter(
+    b[bor]: Bridge, cid: int, store_dir: str, filter_id: str, rules_json: str,
+): non = {
+    when (b.rt) {
+        on (r) {
+            var sd: str = store_dir;
+            var fid: str = filter_id;
+            var rj: str = rules_json;
+            engine::engine_view_set_content_filter([bor]r, to_u64(cid), [bor]sd, [bor]fid, [bor]rj);
+        }
+        * {}
+    };
+    return;
+};
+
+pro[exp] view_clear_content_filters(b[bor]: Bridge, cid: int): non = {
+    when (b.rt) { on (r) { engine::engine_view_clear_content_filters([bor]r, to_u64(cid)); } * {} };
+    return;
+};
+
 pro[exp] view_find_search(b[bor]: Bridge, vid: int, text: str, opts: int): non = {
     when (b.rt) {
         on (r) {

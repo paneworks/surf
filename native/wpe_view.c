@@ -376,6 +376,7 @@ impl_engine_frame_acquire(EngineRuntime *rt, uint64_t vid, EngineFrame *out_fram
     out_frame->height = (uint32_t)wpe_buffer_get_height(buf);
     out_frame->fd = -1;
     out_frame->frame_id = slot->acquired_seq;
+    out_frame->buf_id = (uint64_t)(uintptr_t)buf;
 
     if (WPE_IS_BUFFER_DMA_BUF(buf)) {
         WPEBufferDMABuf *dmabuf = WPE_BUFFER_DMA_BUF(buf);

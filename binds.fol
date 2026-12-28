@@ -37,6 +37,7 @@ pro[] attach(app: Artifact): non = {
                     "engine_view_set_background_color",
                     "engine_view_clear_scripts",
                     "engine_view_clear_styles",
+                    "engine_view_clear_content_filters",
                     "engine_view_find_next",
                     "engine_view_find_prev",
                     "engine_view_find_finish",
@@ -107,6 +108,10 @@ pro[] attach(app: Artifact): non = {
             engine_view_add_style = {
                 handle_borrows = { "rt" },
                 string = { "css" },
+            },
+            engine_view_set_content_filter = {
+                handle_borrows = { "rt" },
+                string = { "store_dir", "filter_id", "rules_json" },
             },
             engine_view_find_search = {
                 handle_borrows = { "rt" },

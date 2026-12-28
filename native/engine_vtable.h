@@ -107,6 +107,11 @@ typedef struct EngineVtable {
                                          uint32_t use_decision);
     void        (*engine_permission_respond)(EngineRuntime *rt, uint64_t perm_id,
                                              uint32_t allow);
+    void        (*engine_view_set_content_filter)(EngineRuntime *rt, uint64_t vid,
+                                                  const char *store_dir,
+                                                  const char *filter_id,
+                                                  const char *rules_json);
+    void        (*engine_view_clear_content_filters)(EngineRuntime *rt, uint64_t vid);
 } EngineVtable;
 
 const EngineVtable *engine_impl_vtable(void);

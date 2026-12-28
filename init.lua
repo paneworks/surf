@@ -18,6 +18,14 @@ surf.web_theme = {
   exclude = {},
 }
 
+-- Native content-filter ad and tracker blocker.
+surf.adblock = {
+  enabled = true,
+  block = {},
+  allow = {},
+  lists = {},
+}
+
 -- Browser options.
 surf.options.javascript = true
 surf.options.load_images = true

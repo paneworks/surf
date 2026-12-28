@@ -107,6 +107,7 @@ typ[exp] FrameInfo: rec = {
     ok: bol, kind: int, width: int, height: int,
     format: int, stride: int, offset: int, n_planes: int,
     fd: int, mod_lo: int, mod_hi: int, frame_id: int,
+    buf_id: int,
 };
 
 typ[exp] TlsInfo: rec = {
@@ -169,6 +170,7 @@ fun[exp] empty_frame(): FrameInfo = {
         ok = false, kind = FRAME_NONE, width = 0, height = 0,
         format = 0, stride = 0, offset = 0, n_planes = 0,
         fd = 0 - 1, mod_lo = 0, mod_hi = 0, frame_id = 0,
+        buf_id = 0,
     };
 };
 
@@ -357,7 +359,7 @@ pro[exp] frame_acquire(b[bor]: Bridge, vid: int): FrameInfo = {
             var f0: engine::EngineFrame = {
                 kind = 0, width = 0, height = 0, format = 0,
                 stride = 0, offset = 0, n_planes = 0, fd = to_i32(0 - 1),
-                mod_lo = 0, mod_hi = 0, frame_id = 0,
+                mod_lo = 0, mod_hi = 0, frame_id = 0, buf_id = 0,
             };
             var[mut] buf: vec[engine::EngineFrame] = { f0 };
             var got: u32 = engine::engine_frame_acquire([bor]r, to_u64(vid), [mut, bor]buf);
@@ -370,6 +372,7 @@ pro[exp] frame_acquire(b[bor]: Bridge, vid: int): FrameInfo = {
                     offset = u32_to_int(f.offset), n_planes = u32_to_int(f.n_planes),
                     fd = i32_to_int(f.fd), mod_lo = u32_to_int(f.mod_lo),
                     mod_hi = u32_to_int(f.mod_hi), frame_id = u64_to_int(f.frame_id),
+                    buf_id = u64_to_int(f.buf_id),
                 };
             } else {};
         }

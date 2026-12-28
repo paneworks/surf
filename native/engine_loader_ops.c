@@ -127,6 +127,27 @@ engine_view_add_style(EngineRuntime *rt, uint64_t vid, const char *css)
 }
 
 void
+engine_view_set_content_filter(EngineRuntime *rt, uint64_t vid,
+                               const char *store_dir,
+                               const char *filter_id,
+                               const char *rules_json)
+{
+    const EngineVtable *vt = engine_active_vtable();
+    if (vt && vt->engine_view_set_content_filter) {
+        vt->engine_view_set_content_filter(rt, vid, store_dir,
+                                           filter_id, rules_json);
+    }
+}
+
+void
+engine_view_clear_content_filters(EngineRuntime *rt, uint64_t vid)
+{
+    const EngineVtable *vt = engine_active_vtable();
+    if (vt && vt->engine_view_clear_content_filters)
+        vt->engine_view_clear_content_filters(rt, vid);
+}
+
+void
 engine_view_find_search(EngineRuntime *rt, uint64_t vid,
                         const char *text, uint32_t opts)
 {

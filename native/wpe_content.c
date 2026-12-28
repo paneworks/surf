@@ -1,5 +1,7 @@
 #include "wpe_internal.h"
 
+#include <string.h>
+
 #define WPE_FETCH_MAX_BYTES (2u * 1024u * 1024u)
 #define WPE_FETCH_TIMEOUT_S 8u
 #define WPE_CONTENT_WORLD   "surf-internal"
@@ -191,4 +193,100 @@ wpe_content_detach(ViewSlot *slot)
         soup_session_abort(slot->fetch_session);
         g_clear_object(&slot->fetch_session);
     }
+}
+
+/* Content filter compilation and view attachment */
+
+typedef struct FilterSaveCtx {
+    EngineRuntime *rt;
+    uint64_t       vid;
+    char          *filter_id;
+    GCancellable  *cancel;
+} FilterSaveCtx;
+
+static void
+on_filter_saved(GObject *source, GAsyncResult *res, gpointer user_data)
+{
+    FilterSaveCtx *ctx = (FilterSaveCtx *)user_data;
+    GError *err = NULL;
+    WebKitUserContentFilter *filter;
+
+    filter = webkit_user_content_filter_store_save_finish(
+        WEBKIT_USER_CONTENT_FILTER_STORE(source), res, &err);
+    g_clear_error(&err);
+    if (filter) {
+        if (!ctx->cancel || !g_cancellable_is_cancelled(ctx->cancel)) {
+            ViewSlot *slot = rt_find_view(ctx->rt, ctx->vid);
+            if (slot && slot->view) {
+                WebKitUserContentManager *ucm =
+                    webkit_web_view_get_user_content_manager(slot->view);
+                if (ucm) {
+                    webkit_user_content_manager_remove_filter_by_id(
+                        ucm, ctx->filter_id);
+                    webkit_user_content_manager_add_filter(ucm, filter);
+                }
+            }
+        }
+        webkit_user_content_filter_unref(filter);
+    }
+    g_clear_object(&ctx->cancel);
+    g_free(ctx->filter_id);
+    g_free(ctx);
+}
+
+void
+impl_engine_view_set_content_filter(EngineRuntime *rt, uint64_t vid,
+                                    const char *store_dir,
+                                    const char *filter_id,
+                                    const char *rules_json)
+{
+    ViewSlot *slot;
+    GBytes *bytes;
+    FilterSaveCtx *ctx;
+
+    if (!rt || vid == 0 || !store_dir || !store_dir[0] ||
+        !filter_id || !filter_id[0] || !rules_json || !rules_json[0])
+        return;
+
+    slot = rt_find_view(rt, vid);
+    if (!slot || !slot->view)
+        return;
+
+    if (!rt->filter_store || !rt->filter_store_dir ||
+        strcmp(rt->filter_store_dir, store_dir) != 0) {
+        g_mkdir_with_parents(store_dir, 0700);
+        g_clear_object(&rt->filter_store);
+        g_free(rt->filter_store_dir);
+        rt->filter_store_dir = g_strdup(store_dir);
+        rt->filter_store = webkit_user_content_filter_store_new(store_dir);
+    }
+    if (!rt->filter_store)
+        return;
+    if (!rt->filter_cancel)
+        rt->filter_cancel = g_cancellable_new();
+
+    bytes = g_bytes_new(rules_json, strlen(rules_json));
+    ctx = g_new0(FilterSaveCtx, 1);
+    ctx->rt = rt;
+    ctx->vid = vid;
+    ctx->filter_id = g_strdup(filter_id);
+    ctx->cancel = g_object_ref(rt->filter_cancel);
+
+    webkit_user_content_filter_store_save(
+        rt->filter_store, filter_id, bytes,
+        rt->filter_cancel, on_filter_saved, ctx);
+    g_bytes_unref(bytes);
+}
+
+void
+impl_engine_view_clear_content_filters(EngineRuntime *rt, uint64_t vid)
+{
+    ViewSlot *slot = rt_find_view(rt, vid);
+    WebKitUserContentManager *ucm;
+
+    if (!slot || !slot->view)
+        return;
+    ucm = webkit_web_view_get_user_content_manager(slot->view);
+    if (ucm)
+        webkit_user_content_manager_remove_all_filters(ucm);
 }

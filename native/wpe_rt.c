@@ -119,6 +119,13 @@ impl_engine_rt_free(EngineRuntime *rt)
     if (!rt)
         return;
 
+    if (rt->filter_cancel) {
+        g_cancellable_cancel(rt->filter_cancel);
+        g_clear_object(&rt->filter_cancel);
+    }
+    g_clear_object(&rt->filter_store);
+    g_free(rt->filter_store_dir);
+
     while (rt->views->len > 0) {
         ViewSlot *s = (ViewSlot *)g_ptr_array_remove_index_fast(rt->views, 0);
         free_view_slot(s);
@@ -348,6 +355,8 @@ static const EngineVtable k_engine_vtable = {
     .engine_clear_failed_cert        = impl_engine_clear_failed_cert,
     .engine_policy_respond           = impl_engine_policy_respond,
     .engine_permission_respond       = impl_engine_permission_respond,
+    .engine_view_set_content_filter  = impl_engine_view_set_content_filter,
+    .engine_view_clear_content_filters = impl_engine_view_clear_content_filters,
 };
 
 const EngineVtable *

@@ -1,0 +1,317 @@
+// Built-in ad/tracker domain list, filter list parser, and WebKit Content Blocker JSON builder.
+
+typ[exp] AdblockConfig: rec = {
+    enabled: bol,
+    block_domains: vec[str],
+    allow_hosts: vec[str],
+    list_files: vec[str],
+};
+
+fun[exp] default_adblock_config(): AdblockConfig = {
+    return {
+        enabled = true,
+        block_domains = {},
+        allow_hosts = {},
+        list_files = {},
+    };
+};
+
+// Return built-in high-impact ad, tracker, and telemetry domains.
+fun[exp] adblock_default_domains(): vec[str] = {
+    return {
+        "doubleclick.net", "googlesyndication.com", "googleadservices.com",
+        "google-analytics.com", "googletagmanager.com", "googletagservices.com",
+        "pagead2.googlesyndication.com", "adservice.google.com", "fundingchoicesmessages.google.com",
+        "adnxs.com", "amazon-adsystem.com", "outbrain.com",
+        "taboola.com", "criteo.com", "criteo.net",
+        "pubmatic.com", "rubiconproject.com", "openx.net",
+        "casalemedia.com", "indexww.com", "adsrvr.org",
+        "adform.net", "smartadserver.com", "bidswitch.net",
+        "sharethrough.com", "triplelift.com", "33across.com",
+        "yieldmo.com", "media.net", "mgid.com",
+        "revcontent.com", "zedo.com", "quantserve.com",
+        "scorecardresearch.com", "moatads.com", "doubleverify.com",
+        "adsafeprotected.com", "hotjar.com", "hotjar.io",
+        "fullstory.com", "mouseflow.com", "crazyegg.com",
+        "clarity.ms", "mixpanel.com", "segment.io",
+        "segment.com", "amplitude.com", "heapanalytics.com",
+        "chartbeat.com", "chartbeat.net", "newrelic.com",
+        "nr-data.net", "sentry.io", "bugsnag.com",
+        "datadoghq.com", "browser-intake-datadoghq.com", "events.redditmedia.com",
+        "ads.reddit.com", "alb.reddit.com", "ads-twitter.com",
+        "analytics.twitter.com", "ads.linkedin.com", "px.ads.linkedin.com",
+        "ads.pinterest.com", "analytics.tiktok.com", "ads.tiktok.com",
+        "bat.bing.com", "connect.facebook.net", "an.facebook.com",
+        "pixel.facebook.com", "adroll.com", "rlcdn.com",
+        "demdex.net", "omtrdc.net", "2o7.net",
+        "bluekai.com", "krxd.net", "exelator.com",
+        "branch.io", "app.link", "onesignal.com",
+        "optimizely.com", "cdn.cookielaw.org",
+    };
+};
+
+fun ab_u8_i(b: u8): int = {
+    var v: int = .widen(b);
+    return v;
+};
+
+fun ab_is_valid_domain(s: str): bol = {
+    var bs: vec[u8] = .str_bytes(s);
+    var n: int = .len(bs);
+    if (n < 3 or n > 253) { return false; } else {};
+    var b0: int = ab_u8_i(bs[0]);
+    var bn: int = ab_u8_i(bs[n - 1]);
+    if (b0 == 46 or b0 == 45 or bn == 46 or bn == 45) { return false; } else {};
+    var[mut] has_dot: bol = false;
+    var[mut] prev_dot: bol = false;
+    var[mut] i: int = 0;
+    loop (i < n) {
+        var b: int = ab_u8_i(bs[i]);
+        var ok: bol = (b >= 97 and b <= 122) or (b >= 48 and b <= 57) or b == 45 or b == 46;
+        if (not ok) { return false; } else {};
+        if (b == 46) {
+            if (prev_dot) { return false; } else {};
+            has_dot = true;
+            prev_dot = true;
+        } else {
+            prev_dot = false;
+        };
+        i = i + 1;
+    };
+    if (not has_dot) { return false; } else {};
+    if (s == "localhost.localdomain" or s == "0.0.0.0" or s == "127.0.0.1") { return false; } else {};
+    return true;
+};
+
+fun ab_strip_comment(line: str): str = {
+    var hash: int = std::strn::find(line, std::strn::from_byte(35));
+    if (hash >= 0) {
+        return std::strn::trim(std::strn::sub(line, 0, hash));
+    } else {};
+    return std::strn::trim(line);
+};
+
+fun ab_split_ws(s: str): vec[str] = {
+    var bs: vec[u8] = .str_bytes(s);
+    var n: int = .len(bs);
+    var[mut] out: vec[str] = {};
+    var[mut] i: int = 0;
+    loop (i < n) {
+        loop (i < n) {
+            var b: int = ab_u8_i(bs[i]);
+            if (b != 32 and b != 9 and b != 13) { break; } else {};
+            i = i + 1;
+        };
+        var start: int = i;
+        loop (i < n) {
+            var b: int = ab_u8_i(bs[i]);
+            if (b == 32 or b == 9 or b == 13) { break; } else {};
+            i = i + 1;
+        };
+        if (i > start) {
+            out.push(std::strn::sub(s, start, i - start));
+        } else {};
+    };
+    return out;
+};
+
+fun ab_parse_easylist_domain(line: str): str = {
+    if (not std::strn::starts_with(line, "||")) { return ""; } else {};
+    var rest: str = std::strn::sub(line, 2, .len(line) - 2);
+    var bs: vec[u8] = .str_bytes(rest);
+    var n: int = .len(bs);
+    var[mut] end: int = n;
+    var[mut] i: int = 0;
+    loop (i < n) {
+        var b: int = ab_u8_i(bs[i]);
+        if (b == 94 or b == 36) {
+            end = i;
+            break;
+        } else {};
+        if (b == 47 or b == 42 or b == 63 or b == 58) {
+            return "";
+        } else {};
+        i = i + 1;
+    };
+    if (end <= 0) { return ""; } else {};
+    var cand: str = std::strn::to_lower(std::strn::sub(rest, 0, end));
+    if (ab_is_valid_domain(cand)) { return cand; } else {};
+    return "";
+};
+
+fun ab_normalize_domain(raw: str): str = {
+    var[mut] s: str = std::strn::to_lower(std::strn::trim(raw));
+    if (std::strn::starts_with(s, "*.")) {
+        s = std::strn::sub(s, 2, .len(s) - 2);
+    } else if (std::strn::starts_with(s, ".")) {
+        s = std::strn::sub(s, 1, .len(s) - 1);
+    } else {};
+    if (ab_is_valid_domain(s)) { return s; } else {};
+    return "";
+};
+
+// Parse plain domains, /etc/hosts entries, and EasyList ||domain^ rules from raw text.
+fun[exp] parse_adblock_list_text(raw: str): vec[str] = {
+    var lines: vec[str] = std::strn::lines(raw);
+    var n: int = .len(lines);
+    var[mut] out: vec[str] = {};
+    var[mut] i: int = 0;
+    loop (i < n) {
+        var trimmed: str = std::strn::trim(lines[i]);
+        if (.len(trimmed) > 0) {
+            var b0: int = std::strn::byte_at(trimmed, 0);
+            if (b0 != 35 and b0 != 33 and not std::strn::starts_with(trimmed, "@@")) {
+                if (std::strn::starts_with(trimmed, "||")) {
+                    var ed: str = ab_parse_easylist_domain(trimmed);
+                    if (.len(ed) > 0) { out.push(ed); } else {};
+                } else {
+                    var clean: str = ab_strip_comment(trimmed);
+                    if (.len(clean) > 0) {
+                        var toks: vec[str] = ab_split_ws(clean);
+                        var tn: int = .len(toks);
+                        if (tn == 1) {
+                            var pd: str = ab_normalize_domain(toks[0]);
+                            if (.len(pd) > 0) { out.push(pd); } else {};
+                        } else if (tn >= 2 and (toks[0] == "0.0.0.0" or toks[0] == "127.0.0.1")) {
+                            var[mut] ti: int = 1;
+                            loop (ti < tn) {
+                                var hd: str = ab_normalize_domain(toks[ti]);
+                                if (.len(hd) > 0) { out.push(hd); } else {};
+                                ti = ti + 1;
+                            };
+                        } else {};
+                    } else {};
+                };
+            } else {};
+        } else {};
+        i = i + 1;
+    };
+    return out;
+};
+
+pro ab_append_unique(dst[mut, bor]: vec[str], src[bor]: vec[str]): non = {
+    var n: int = .len(src);
+    var[mut] i: int = 0;
+    loop (i < n) {
+        var d: str = ab_normalize_domain(src[i]);
+        if (.len(d) > 0 and not str_in_vec([bor]dst, d)) {
+            dst.push(d);
+        } else {};
+        i = i + 1;
+    };
+    return;
+};
+
+// Combine built-in, configured, and file-loaded adblock domains with deduplication.
+pro[exp] load_adblock_domains(cfg[bor]: AdblockConfig, home_dir: str): vec[str] = {
+    var[mut] out: vec[str] = {};
+    var defs: vec[str] = adblock_default_domains();
+    ab_append_unique([mut, bor]out, [bor]defs);
+    ab_append_unique([mut, bor]out, [bor]cfg.block_domains);
+    var fn: int = .len(cfg.list_files);
+    var[mut] fi: int = 0;
+    loop (fi < fn) {
+        var raw_p: str = std::strn::trim(cfg.list_files[fi]);
+        if (.len(raw_p) > 0) {
+            var full: str = expand_tilde_ex(raw_p, home_dir);
+            if (.len(full) > 0 and .file_exists(full) and not .is_dir(full)) {
+                var content: str = std::fs::read_file(full);
+                var parsed: vec[str] = parse_adblock_list_text(content);
+                ab_append_unique([mut, bor]out, [bor]parsed);
+            } else {};
+        } else {};
+        fi = fi + 1;
+    };
+    return out;
+};
+
+fun ab_regex_escape_domain(d: str): str = {
+    var bs: str = .byte_to_str(92);
+    var esc_dot: str = bs + bs + std::strn::from_byte(46);
+    var raw: vec[u8] = .str_bytes(d);
+    var n: int = .len(raw);
+    var[mut] out: str = "";
+    var[mut] i: int = 0;
+    loop (i < n) {
+        var b: int = ab_u8_i(raw[i]);
+        if (b == 46) {
+            out = out + esc_dot;
+        } else {
+            out = out + .byte_to_str(b);
+        };
+        i = i + 1;
+    };
+    return out;
+};
+
+fun ab_normalize_allow_host(raw: str): str = {
+    var[mut] s: str = std::strn::to_lower(std::strn::trim(raw));
+    if (std::strn::starts_with(s, "*.")) {
+        s = std::strn::sub(s, 2, .len(s) - 2);
+    } else if (std::strn::starts_with(s, "*")) {
+        s = std::strn::sub(s, 1, .len(s) - 1);
+    } else if (std::strn::starts_with(s, ".")) {
+        s = std::strn::sub(s, 1, .len(s) - 1);
+    } else {};
+    if (ab_is_valid_domain(s)) { return "*" + s; } else {};
+    return "";
+};
+
+// Build a WebKit Content Blocker JSON array with chunked block rules, cosmetic hiding, and allowlist.
+fun[exp] build_adblock_rules_json(domains[bor]: vec[str], allow_hosts[bor]: vec[str]): str = {
+    var q: str = .byte_to_str(34);
+    var bs: str = .byte_to_str(92);
+    var esc_dot: str = bs + bs + std::strn::from_byte(46);
+    var[mut] rules: vec[str] = {};
+
+    var dn: int = .len(domains);
+    var[mut] idx: int = 0;
+    loop (idx < dn) {
+        var d: str = ab_normalize_domain(domains[idx]);
+        if (.len(d) > 0) {
+            var filt: str = "^https?://([^/]+" + esc_dot + ")?" + ab_regex_escape_domain(d) + "[:/?]";
+            var rule: str = "{" + q + "trigger" + q + ":{"
+            + q + "url-filter" + q + ":" + q + filt + q + ","
+            + q + "load-type" + q + ":[" + q + "third-party" + q + "]},"
+            + q + "action" + q + ":{" + q + "type" + q + ":" + q + "block" + q + "}}";
+            rules.push(rule);
+        } else {};
+        idx = idx + 1;
+    };
+
+    var cosmetic: str = "{" + q + "trigger" + q + ":{"
+    + q + "url-filter" + q + ":" + q + ".*" + q + "},"
+    + q + "action" + q + ":{"
+    + q + "type" + q + ":" + q + "css-display-none" + q + ","
+    + q + "selector" + q + ":" + q + ".adsbygoogle, ins.adsbygoogle, [data-ad-slot], [data-ad-client], .ad-slot" + q + "}}";
+    rules.push(cosmetic);
+
+    var[mut] allows: str = "";
+    var an: int = .len(allow_hosts);
+    var[mut] ai: int = 0;
+    loop (ai < an) {
+        var ah: str = ab_normalize_allow_host(allow_hosts[ai]);
+        if (.len(ah) > 0) {
+            if (.len(allows) > 0) { allows = allows + ","; } else {};
+            allows = allows + q + ah + q;
+        } else {};
+        ai = ai + 1;
+    };
+    if (.len(allows) > 0) {
+        var allow_rule: str = "{" + q + "trigger" + q + ":{"
+        + q + "url-filter" + q + ":" + q + ".*" + q + ","
+        + q + "if-domain" + q + ":[" + allows + "]},"
+        + q + "action" + q + ":{" + q + "type" + q + ":" + q + "ignore-previous-rules" + q + "}}";
+        rules.push(allow_rule);
+    } else {};
+
+    var[mut] json: str = "[";
+    var rn: int = .len(rules);
+    var[mut] ri: int = 0;
+    loop (ri < rn) {
+        if (ri > 0) { json = json + ","; } else {};
+        json = json + rules[ri];
+        ri = ri + 1;
+    };
+    return json + "]";
+};

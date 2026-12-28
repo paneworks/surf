@@ -247,6 +247,7 @@ pro gl_init_pipeline(c[mut, bor]: Compositor): bol = {
 
 pro comp_close_gpu(c[mut, bor]: Compositor): non = {
     if (c.egl_ok) {
+        dmabuf_cache_clear(c);
         egl_destroy_web_img(c);
         free_dmabuf_slot(c, 0);
         free_dmabuf_slot(c, 1);
@@ -275,10 +276,20 @@ pro comp_close_gpu(c[mut, bor]: Compositor): non = {
 // Web engine frame upload and final GPU / SHM composition.
 
 pro[exp] (Compositor[mut, bor])upload_engine_dmabuf(
-    fd: int, w: int, h: int, fourcc: int, stride: int, offset: int, mod_lo: int, mod_hi: int,
+    buf_id: int, fd: int, w: int, h: int, fourcc: int, stride: int, offset: int, mod_lo: int, mod_hi: int,
 ): bol = {
     if (not self.gpu_ok or fd < 0 or w < 1 or h < 1 or stride < 1) { return false; } else {};
     var mod_valid: bol = mod_hi >= 0 and mod_lo >= 0 and not (mod_hi == 0x00ffffff and mod_lo == 0xffffffff);
+    if (buf_id != 0) {
+        egl_destroy_web_img(self);
+        if (not dmabuf_cache_bind(self, buf_id, fd, w, h, fourcc, stride, offset, mod_lo, mod_hi, mod_valid)) {
+            return false;
+        } else {};
+        self.web_w = w; self.web_h = h; self.web_stride = stride;
+        self.web_is_bgra = false; self.web_flip_y = false; self.web_has_frame = true;
+        return true;
+    } else {};
+    dmabuf_cache_clear(self);
     var attribs: vec[int] = egl_dmabuf_attribs(w, h, fourcc, fd, offset, stride, mod_lo, mod_hi, mod_valid);
     var[mut] next_img: opt[egl::EglObj] = nil;
     when (self.egl_dpy) { on (dpy) { next_img = egl::eglCreateImage([bor]dpy, EGL_LINUX_DMA_BUF_EXT, [bor]attribs); } * {} };
@@ -329,6 +340,7 @@ pro[exp] (Compositor[mut, bor])upload_engine_shm(pixels[bor]: vec[u8], w: int, h
     self.web_is_bgra = true; self.web_flip_y = false; self.web_has_frame = true;
 
     if (self.gpu_ok) {
+        dmabuf_cache_clear(self);
         egl_destroy_web_img(self);
         if (self.web_tex == 0) { self.web_tex = gl_gen_tex(); } else {};
         gl::glActiveTexture(GL_TEXTURE0);

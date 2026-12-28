@@ -83,6 +83,12 @@ typ[exp] Compositor: rec = {
     u_flip_y: i32,
     u_rect: i32,
     web_img: opt[egl::EglObj],
+    web_img0: opt[egl::EglObj],
+    web_img1: opt[egl::EglObj],
+    web_img2: opt[egl::EglObj],
+    web_img3: opt[egl::EglObj],
+    web_cache: vec[DmabufImgKey],
+    web_cache_tick: int,
     web_tex: u32,
     web_w: int,
     web_h: int,
@@ -249,7 +255,9 @@ pro[exp] comp_open(w: int, h: int): Compositor = {
         egl_dpy = nil, egl_ctx = nil,
         quad_prog = 0, quad_vao = 0, quad_vbo = 0,
         u_tex = neg1, u_swap_rb = neg1, u_flip_y = neg1, u_rect = neg1,
-        web_img = nil, web_tex = 0, web_w = 0, web_h = 0, web_stride = 0,
+        web_img = nil, web_img0 = nil, web_img1 = nil, web_img2 = nil, web_img3 = nil,
+        web_cache = dmabuf_cache_init(), web_cache_tick = 0,
+        web_tex = 0, web_w = 0, web_h = 0, web_stride = 0,
         web_is_bgra = false, web_flip_y = false, web_has_frame = false,
         web_shm_bgra = {},
     };
@@ -313,6 +321,7 @@ pro[exp] (Compositor[mut, bor])resize(w: int, h: int): bol = {
     self.width = w;
     self.height = h;
     if (not self.gpu_ok) { return true; } else {};
+    dmabuf_cache_clear(self);
     if (not alloc_dmabuf_slot(self, 0, w, h) or not alloc_dmabuf_slot(self, 1, w, h)) {
         self.gpu_ok = false;
         return false;

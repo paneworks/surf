@@ -30,6 +30,12 @@ fun wt_js_dom_sheets(): str = {
     js = js + "function buildCssText(){" + nl;
     js = js + "var sch=(st.cfg&&st.cfg.isLight)?'light':'dark',css=':root,:host,iframe{color-scheme:'+sch+' !important;}\\n';" + nl;
     js = js + "if(window===window.top)css+='html,body{background-color:var(--surf-bg);color:var(--surf-fg);}\\n';" + nl;
+    js = js + "if(st.fastDark){" + nl;
+    js = js + "css+=':root,html,body,[data-color-mode],[data-dark-theme]{'" + nl;
+    js = js + "+'--yt-spec-base-background:var(--surf-bg) !important;--yt-spec-raised-background:var(--surf-s1) !important;--yt-spec-brand-background-primary:var(--surf-s1) !important;--yt-spec-text-primary:var(--surf-fg) !important;'" + nl;
+    js = js + "+'--bgColor-default:var(--surf-bg) !important;--bgColor-muted:var(--surf-s1) !important;--bgColor-inset:var(--surf-sunken) !important;--fgColor-default:var(--surf-fg) !important;'" + nl;
+    js = js + "+'--color-neutral-background:var(--surf-bg) !important;--color-neutral-background-weak:var(--surf-s1) !important;--color-neutral-content:var(--surf-fg) !important;'" + nl;
+    js = js + "+'--background-primary:var(--surf-bg) !important;--background-secondary:var(--surf-s1) !important;--background-base:var(--surf-bg) !important;--background-elevated-base:var(--surf-s1) !important;}\\n';}" + nl;
     js = js + "css+='::selection{background-color:var(--surf-sel-bg) !important;color:var(--surf-fg) !important;}\\n';" + nl;
     js = js + "css+='::placeholder,::-webkit-input-placeholder{color:var(--surf-fg2) !important;opacity:0.68 !important;}\\n';" + nl;
     js = js + "css+='html{scrollbar-color:var(--surf-border-strong) var(--surf-bg);}\\n';" + nl;
@@ -105,6 +111,14 @@ fun wt_js_dom_plan(): str = {
     js = js + "if(!best&&document.body){var b1=parseCol(getComputedStyle(document.body).backgroundColor);if(b1&&b1[3]>=0.92)best=[b1[0],b1[1],b1[2],1];}" + nl;
     js = js + "if(!best&&document.documentElement){var b2=parseCol(getComputedStyle(document.documentElement).backgroundColor);if(b2&&b2[3]>=0.92)best=[b2[0],b2[1],b2[2],1];}" + nl;
     js = js + "st.baseRgb=best||[255,255,255,1];st.baseL=lstar(st.baseRgb);}" + nl;
+    js = js + "var DARK_TOK_KEYS=['--yt-spec-base-background','--bgColor-default','--color-neutral-background','--background-primary','--background-base'];" + nl;
+    js = js + "function detectFastDark(){" + nl;
+    js = js + "st.fastDark=false;" + nl;
+    js = js + "if(!st.cfg||st.cfg.isLight||st.baseL>=25||!document.documentElement)return false;" + nl;
+    js = js + "var rcs=getComputedStyle(document.documentElement),bcs=document.body?getComputedStyle(document.body):null;" + nl;
+    js = js + "for(var i=0;i<DARK_TOK_KEYS.length;i++){var k=DARK_TOK_KEYS[i];" + nl;
+    js = js + "if((rcs.getPropertyValue(k)||'').trim()||(bcs&&(bcs.getPropertyValue(k)||'').trim())){st.fastDark=true;return true;}}" + nl;
+    js = js + "return false;}" + nl;
     js = js + "function planBorders(cs,eff,baseL){" + nl;
     js = js + "var sides=[['Top','top'],['Right','right'],['Bottom','bottom'],['Left','left']],mapped=[],same=true,first=null,vis=0;" + nl;
     js = js + "for(var i=0;i<4;i++){var u=sides[i][0],l=sides[i][1];" + nl;
@@ -133,6 +147,10 @@ fun wt_js_dom_plan(): str = {
     js = js + "var isInt=(tag==='BUTTON'||tag==='A'||tag==='INPUT'||tag==='SELECT'||tag==='TEXTAREA'||role==='button'||role==='tab'||role==='menuitem'||el.getAttribute('aria-selected')==='true'||!!el.getAttribute('aria-current'));" + nl;
     js = js + "var hasMask=(cs.maskImage&&cs.maskImage!=='none')||(cs.webkitMaskImage&&cs.webkitMaskImage!=='none');" + nl;
     js = js + "var bgc=parseCol(cs.backgroundColor),bgImg=cs.backgroundImage||'none';" + nl;
+    js = js + "var isRootEl=(tag==='HTML'||tag==='BODY');" + nl;
+    js = js + "if(st.fastDark&&!isRootEl&&!isInt&&!hasMask){" + nl;
+    js = js + "var fgc0=parseCol(cs.color),bgChr=!!(bgc&&bgc[3]>=0.01&&isBgChromatic(bgc)),fgChr=!!(fgc0&&fgc0[3]>=0.02&&isFgChromatic(fgc0));" + nl;
+    js = js + "if(!bgChr&&!fgChr){return{decl:'',eff:parentEff,skip:!!el.isContentEditable};}}" + nl;
     js = js + "var hasUrl=bgImg.indexOf('url(')!==-1,hasGrad=bgImg.indexOf('gradient(')!==-1;" + nl;
     js = js + "var needBox=(hasUrl||hasGrad||(bgc&&bgc[3]>=0.01));" + nl;
     js = js + "var ow=needBox?(el.offsetWidth||0):0,oh=needBox?(el.offsetHeight||0):0;" + nl;
@@ -146,7 +164,6 @@ fun wt_js_dom_plan(): str = {
     js = js + "}else{" + nl;
     js = js + "if(bgc&&bgc[3]>=0.01){" + nl;
     js = js + "var small=isInt||(ow*oh<18000);" + nl;
-    js = js + "var isRootEl=(tag==='HTML'||tag==='BODY');" + nl;
     js = js + "var mbg=isTopBar?[P.accent[0],P.accent[1],P.accent[2],bgc[3]]:(isDivider?mapBorder(bgc,parentEff.orig,parentEff.mapped,baseL):mapBg(bgc,parentEff,baseL,small,isInt,isRootEl));" + nl;
     js = js + "if(mbg){decl+='background-color:'+fmtCol(mbg)+' !important;';" + nl;
     js = js + "eff={orig:bgc[3]>=0.95?bgc:over(bgc,parentEff.orig),mapped:mbg[3]>=0.95?mbg:over(mbg,parentEff.mapped),hasImg:hasUrl||parentEff.hasImg};}" + nl;
@@ -164,9 +181,10 @@ fun wt_js_dom_plan(): str = {
     js = js + "var isVis=!!(isLink&&fHsl&&fHsl[0]>=265&&fHsl[0]<=315&&isFgChromatic(fgc));" + nl;
     js = js + "var mfg=mapFg(fgc,eff.orig,eff.mapped,isLink,isVis);if(mfg)decl+='color:'+fmtCol(mfg)+' !important;';}" + nl;
     js = js + "if(tag==='INPUT'||tag==='TEXTAREA'||tag==='SELECT')decl+='caret-color:'+fmtCol(P.accent)+' !important;accent-color:'+fmtCol(P.accent)+' !important;';" + nl;
+    js = js + "if(!st.fastDark||isInt){" + nl;
     js = js + "decl+=planBorders(cs,eff,baseL);" + nl;
     js = js + "if(cs.boxShadow&&cs.boxShadow!=='none'){var mbs=mapShadow(cs.boxShadow,eff.orig,eff.mapped,baseL);if(mbs)decl+='box-shadow:'+mbs+' !important;';}" + nl;
-    js = js + "if(cs.textShadow&&cs.textShadow!=='none'){var mts=mapShadow(cs.textShadow,eff.orig,eff.mapped,baseL);if(mts)decl+='text-shadow:'+mts+' !important;';}" + nl;
+    js = js + "if(cs.textShadow&&cs.textShadow!=='none'){var mts=mapShadow(cs.textShadow,eff.orig,eff.mapped,baseL);if(mts)decl+='text-shadow:'+mts+' !important;';}}" + nl;
     js = js + "var skipCh=!!(el.isContentEditable&&el!==document.body&&el!==document.documentElement);" + nl;
     js = js + "function planPseudo(pcs){" + nl;
     js = js + "if(!pcs||!pcs.content||pcs.content==='none'||pcs.content==='normal')return'';" + nl;
@@ -181,7 +199,7 @@ fun wt_js_dom_plan(): str = {
     js = js + "if(pcs.content.length>2){var pfg=parseCol(pcs.color);if(pfg&&pfg[3]>=0.02){var pmf=mapFg(pfg,eff.orig,eff.mapped,false,false);if(pmf)pd+='color:'+fmtCol(pmf)+' !important;';}}" + nl;
     js = js + "return pd;}" + nl;
     js = js + "var afD='',bfD='';" + nl;
-    js = js + "if(!NO_PSEUDO[tag]){" + nl;
+    js = js + "if(!NO_PSEUDO[tag]&&(!st.fastDark||isInt)){" + nl;
     js = js + "afD=planPseudo(getComputedStyle(el,'::after'));bfD=planPseudo(getComputedStyle(el,'::before'));}" + nl;
     js = js + "return{decl:decl,eff:eff,skip:skipCh,af:afD,bf:bfD};}" + nl;
     return js;
@@ -306,7 +324,7 @@ fun wt_js_dom_lifecycle(): str = {
     js = js + "var gen=(st.gen||0)+1,t0=performance.now();st.gen=gen;" + nl;
     js = js + "st.running=true;document.documentElement.setAttribute('data-swt-nt','1');restoreOverflow();" + nl;
     js = js + "if(st.activeSheet){st.roots.forEach(function(_,rt){try{stripRoot(rt);}catch(e){}});}setSheetsDisabled(true);" + nl;
-    js = js + "dominantBg();bodyToId.clear();idToBody.length=0;afToId.clear();afToBody.length=0;bfToId.clear();bfToBody.length=0;imgProcessed=0;" + nl;
+    js = js + "dominantBg();detectFastDark();bodyToId.clear();idToBody.length=0;afToId.clear();afToBody.length=0;bfToId.clear();bfToBody.length=0;imgProcessed=0;" + nl;
     js = js + "ensureRootCtx(document);observeRoot(document);" + nl;
     js = js + "var queue=[{el:document.documentElement,eff:{orig:st.baseRgb,mapped:P.bg,hasImg:false}}],qh=0,writes=[],cnt=0;" + nl;
     js = js + "while(qh<queue.length&&cnt<SYNC_ELS){" + nl;
@@ -353,7 +371,7 @@ fun wt_js_dom_lifecycle(): str = {
     js = js + "for(var i=0;i<q.length;i++){q[i].removeAttribute('data-swt');q[i].removeAttribute('data-swt-af');q[i].removeAttribute('data-swt-bf');q[i].removeAttribute('data-swt-inv');q[i].removeAttribute('data-swt-nobg');q[i].removeAttribute('data-swt-hide');q[i].removeAttribute('data-swt-nt');q[i].removeAttribute('data-swt-ov');}}" + nl;
     js = js + "function stopDynamic(){" + nl;
     js = js + "if(st.tmr){clearTimeout(st.tmr);st.tmr=0;}if(st.ptmr){clearTimeout(st.ptmr);st.ptmr=0;}if(st.chunkTmr){cancelAnimationFrame(st.chunkTmr);st.chunkTmr=0;}" + nl;
-    js = js + "st.gen=(st.gen||0)+1;st.activeSheet=null;st.layerRule=null;st.added.clear();st.mutated.clear();st.elEff=new WeakMap();unbindListeners();restoreOverflow();removePrePaint();imgQueue.length=0;" + nl;
+    js = js + "st.gen=(st.gen||0)+1;st.fastDark=false;st.activeSheet=null;st.layerRule=null;st.added.clear();st.mutated.clear();st.elEff=new WeakMap();unbindListeners();restoreOverflow();removePrePaint();imgQueue.length=0;" + nl;
     js = js + "st.roots.forEach(function(ctx,rt){" + nl;
     js = js + "if(ctx.obs){ctx.obs.disconnect();ctx.obs=null;}" + nl;
     js = js + "try{rt.adoptedStyleSheets=rt.adoptedStyleSheets.filter(function(s){return !s.__swt;});}catch(e){}" + nl;
