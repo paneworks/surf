@@ -189,29 +189,19 @@ pro[exp] spawn_jailed_container(
 
 // Request host broker (or local host spawn fallback) to open a URL in a target container.
 pro[exp] handoff_open_container(app[mut, bor]: App, target_name: str, url: str): bol = {
-    if (not core::valid_container_name(target_name)) {
-        if (app.theme_cfg.show_status_pill) { set_status_msg(app, "Invalid container: " + target_name, true); } else {};
-        return false;
-    } else {};
+    if (not core::valid_container_name(target_name)) { return false; } else {};
     var bsock: str = ipc::broker_client_sock_path();
     var[mut] req: str = "open " + target_name;
     if (.len(url) > 0) { req = req + " " + url; } else {};
     var rep: str = ipc::broker_send_req(bsock, req);
-    if (std::strn::starts_with(rep, "ok")) {
-        if (app.theme_cfg.show_status_pill) { set_status_msg(app, "Opened in @" + target_name, true); } else {};
-        return true;
-    } else {};
+    if (std::strn::starts_with(rep, "ok")) { return true; } else {};
     if (not app.in_container) {
         var idx: int = core::find_container_idx([bor]app.containers, target_name);
         var[mut] cdef: core::ContainerDef = core::default_container_def(target_name);
         if (idx >= 0) { cdef = app.containers[idx]; } else {};
         var pid: int = spawn_jailed_container([bor]app.sandbox_cfg, [bor]cdef, [bor]app.cli_res, app.cfg_path, app.home_dir, url);
-        if (pid >= 0) {
-            if (app.theme_cfg.show_status_pill) { set_status_msg(app, "Opened in @" + target_name, true); } else {};
-            return true;
-        } else {};
+        if (pid >= 0) { return true; } else {};
     } else {};
-    if (app.theme_cfg.show_status_pill) { set_status_msg(app, "Failed to open @" + target_name, true); } else {};
     return false;
 };
 

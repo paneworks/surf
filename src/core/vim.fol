@@ -1,4 +1,4 @@
-// Modal Vim key state machine, Ex command parser, and command palette completions.
+// Modal Vim key state machine and Ex command parser.
 
 con[exp] VIM_MODE_NORMAL: int = 0;
 con[exp] VIM_MODE_INSERT: int = 1;
@@ -18,14 +18,13 @@ con[exp] VCMD_STOP: int = 6;
 con[exp] VCMD_ZOOM: int = 7;
 con[exp] VCMD_FIND: int = 8;
 con[exp] VCMD_YANK: int = 9;
-con[exp] VCMD_SKIN: int = 10;
-con[exp] VCMD_CONTAINER: int = 11;
-con[exp] VCMD_SET: int = 12;
-con[exp] VCMD_NEW_WIN: int = 13;
-con[exp] VCMD_HELP: int = 14;
-con[exp] VCMD_UNKNOWN: int = 15;
-con[exp] VCMD_WEBTHEME: int = 16;
-con[exp] VCMD_COLORS: int = 17;
+con[exp] VCMD_CONTAINER: int = 10;
+con[exp] VCMD_SET: int = 11;
+con[exp] VCMD_NEW_WIN: int = 12;
+con[exp] VCMD_HELP: int = 13;
+con[exp] VCMD_UNKNOWN: int = 14;
+con[exp] VCMD_WEBTHEME: int = 15;
+con[exp] VCMD_COLORS: int = 16;
 
 typ[exp] VimState: rec = {
     enabled: bol,
@@ -169,10 +168,6 @@ fun[exp] vim_transition(st[bor]: VimState, mods: int, keyval: int, text: str): V
         var ins2: VimState = { enabled = true, mode = VIM_MODE_INSERT, pending = 0 };
         return vim_tr(ins2, VIM_STEP_MODE_CHANGED, ACT_NONE, 0, "", "-- INSERT --");
     } else {};
-    if (ch == 58) { return vim_tr(ns, VIM_STEP_ACTION, ACT_CMD_OPEN, 0, "", ""); } else {};
-    if (ch == 111) { return vim_tr(ns, VIM_STEP_ACTION, ACT_OMNIBAR_OPEN, 0, "empty", ""); } else {};
-    if (ch == 79) { return vim_tr(ns, VIM_STEP_ACTION, ACT_OMNIBAR_OPEN, 0, "current", ""); } else {};
-    if (ch == 47) { return vim_tr(ns, VIM_STEP_ACTION, ACT_FINDBAR_OPEN, 0, "", ""); } else {};
     if (ch == 110) { return vim_tr(ns, VIM_STEP_ACTION, ACT_FIND_STEP, 1, "", ""); } else {};
     if (ch == 78) { return vim_tr(ns, VIM_STEP_ACTION, ACT_FIND_STEP, 0 - 1, "", ""); } else {};
     if (ch == 106) { return vim_tr(ns, VIM_STEP_ACTION, ACT_SCROLL_V, 10, "", ""); } else {};
@@ -190,7 +185,6 @@ fun[exp] vim_transition(st[bor]: VimState, mods: int, keyval: int, text: str): V
     if (ch == 45) { return vim_tr(ns, VIM_STEP_ACTION, ACT_ZOOM, 0 - 1, "", ""); } else {};
     if (ch == 61) { return vim_tr(ns, VIM_STEP_ACTION, ACT_ZOOM, 0, "", ""); } else {};
     if (ch == 112) { return vim_tr(ns, VIM_STEP_ACTION, ACT_CLIPBOARD, 1, "", ""); } else {};
-    if (ch == 99) { return vim_tr(ns, VIM_STEP_ACTION, ACT_CONTAINER_PICK, 0, "", ""); } else {};
     if (ch == 103 or ch == 121 or ch == 122) {
         var pend: VimState = { enabled = true, mode = VIM_MODE_NORMAL, pending = ch };
         return vim_tr(pend, VIM_STEP_CONSUMED, ACT_NONE, 0, "", std::strn::from_byte(ch));
@@ -290,9 +284,6 @@ fun[exp] parse_vim_command(raw: str): VimCommand = {
     if (vim_is_ch(verb, 121) or verb == "yank") {
         return vim_cmd(VCMD_YANK, bang, a0, a1, "");
     } else {};
-    if (verb == "skin" or verb == "theme") {
-        return vim_cmd(VCMD_SKIN, bang, std::strn::to_lower(a0), a1, "");
-    } else {};
     if (verb == "webtheme" or verb == "wt") {
         var[mut] m: str = std::strn::to_lower(a0);
         if (.len(m) == 0) { m = "toggle"; } else {};
@@ -341,113 +332,4 @@ fun[exp] parse_vim_command(raw: str): VimCommand = {
         return vim_cmd(VCMD_HELP, bang, a0, a1, "");
     } else {};
     return vim_cmd(VCMD_UNKNOWN, bang, verb, rest, "Unknown command: :" + verb);
-};
-
-fun vim_cmd_item(title: str, subtitle: str, score: int): SourceItem = {
-    return { title = title, url = title, subtitle = subtitle, tag = "CMD", score = score };
-};
-
-fun vim_cmd_catalog(): vec[SourceItem] = {
-    return {
-        vim_cmd_item(":q", "Quit surf (:quit, :wq, :x)", 0),
-        vim_cmd_item(":open", "Open URL or search (:o <url>, :e <url>)", 0),
-        vim_cmd_item(":reload", "Reload current page (:r)", 0),
-        vim_cmd_item(":reload!", "Hard reload bypassing cache (:r!)", 0),
-        vim_cmd_item(":back", "Navigate back in history (:b)", 0),
-        vim_cmd_item(":forward", "Navigate forward in history (:f, :fwd)", 0),
-        vim_cmd_item(":stop", "Stop loading current page", 0),
-        vim_cmd_item(":zoom", "Zoom in, out, reset, or level (:z <val>)", 0),
-        vim_cmd_item(":find", "Find text on page (:/<text>)", 0),
-        vim_cmd_item(":yank", "Copy current URL to clipboard (:y)", 0),
-        vim_cmd_item(":skin tsugumori", "Switch UI skin to Tsugumori", 0),
-        vim_cmd_item(":skin pixel", "Switch UI skin to Pixel", 0),
-        vim_cmd_item(":skin material", "Switch UI skin to Material", 0),
-        vim_cmd_item(":skin next", "Cycle to the next UI skin", 0),
-        vim_cmd_item(":container", "Open or switch container (:c <name> [url])", 0),
-        vim_cmd_item(":webtheme", "Dynamic web theming (:wt [on|off|toggle|dynamic|css|filter])", 0),
-        vim_cmd_item(":colors", "Live palette colors (:col [reload|status|<path>])", 0),
-        vim_cmd_item(":set", "Configure option (:set <opt> [on|off|toggle|val])", 0),
-        vim_cmd_item(":js", "Toggle JavaScript (:js [on|off])", 0),
-        vim_cmd_item(":dark", "Toggle dark mode (:dark [on|off])", 0),
-        vim_cmd_item(":inspector", "Toggle WebKit inspector (:inspector [on|off])", 0),
-        vim_cmd_item(":vim", "Toggle modal Vim mode (:vim [on|off])", 0),
-        vim_cmd_item(":new", "Open a new browser window (:tabnew [url])", 0),
-        vim_cmd_item(":help", "Show Vim keybindings and commands (:h)", 0),
-    };
-};
-
-fun vim_sort_items(items: vec[SourceItem]): vec[SourceItem] = {
-    var[mut] out: vec[SourceItem] = items;
-    var n: int = .len(out);
-    var[mut] i: int = 1;
-    loop (i < n) {
-        var cur: SourceItem = out[i];
-        var[mut] j: int = i - 1;
-        loop (j >= 0 and out[j].score < cur.score) {
-            out[j + 1] = out[j];
-            j = j - 1;
-        };
-        out[j + 1] = cur;
-        i = i + 1;
-    };
-    return out;
-};
-
-// Return scored omnibar completion items for an Ex command query.
-fun[exp] vim_command_suggestions(query: str): vec[SourceItem] = {
-    var[mut] raw: str = std::strn::trim(query);
-    loop (.len(raw) > 0 and std::strn::byte_at(raw, 0) == 58) {
-        raw = std::strn::trim(std::strn::sub(raw, 1, .len(raw) - 1));
-    };
-    var q: str = std::strn::to_lower(raw);
-    var cat: vec[SourceItem] = vim_cmd_catalog();
-    var cn: int = .len(cat);
-    var[mut] out: vec[SourceItem] = {};
-
-    if (.len(q) == 0) {
-        var[mut] i: int = 0;
-        loop (i < cn) {
-            var it: SourceItem = cat[i];
-            out.push(vim_cmd_item(it.title, it.subtitle, 1000 - i));
-            i = i + 1;
-        };
-        return out;
-    } else {};
-
-    var colon: str = std::strn::from_byte(58);
-    var sp_pos: int = std::strn::find(raw, std::strn::from_byte(32));
-    if (sp_pos > 0) {
-        var parsed: VimCommand = parse_vim_command(raw);
-        if (parsed.kind != VCMD_NONE and parsed.kind != VCMD_UNKNOWN) {
-            out.push(vim_cmd_item(colon + raw, "Execute command", 10500));
-        } else {};
-    } else {};
-
-    var[mut] j: int = 0;
-    loop (j < cn) {
-        var it: SourceItem = cat[j];
-        var name: str = std::strn::to_lower(std::strn::sub(it.title, 1, .len(it.title) - 1));
-        var sub_l: str = std::strn::to_lower(it.subtitle);
-        var[mut] sc: int = 0;
-        if (name == q) {
-            sc = 10000;
-        } else {
-            if (std::strn::starts_with(name, q)) {
-                sc = 9000 - j;
-            } else {
-                if (std::strn::contains(name, q)) {
-                    sc = 7000 - j;
-                } else {
-                    if (std::strn::contains(sub_l, q)) {
-                        sc = 5000 - j;
-                    } else {};
-                };
-            };
-        };
-        if (sc > 0) {
-            out.push(vim_cmd_item(it.title, it.subtitle, sc));
-        } else {};
-        j = j + 1;
-    };
-    return vim_sort_items(out);
 };

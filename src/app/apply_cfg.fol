@@ -3,11 +3,6 @@
 typ[exp] LuaPatchOut: rec = {
     cfg: core::Config,
     keys: vec[core::KeyBind],
-    theme_cfg: core::ThemeConfig,
-    engines: vec[core::SearchEngine],
-    default_engine: str,
-    zen_history_enabled: bol,
-    custom_sources: vec[core::SourceDef],
     sandbox_cfg: core::SandboxConfig,
     containers: vec[core::ContainerDef],
     vim_mode: bol,
@@ -117,7 +112,7 @@ fun remove_key_binding(keys: vec[core::KeyBind], mod: int, keyval: int): vec[cor
     return out;
 };
 
-// Apply all Lua config option, path, command, theme, engine, source, rule, style, cert, and key patches.
+// Apply all Lua config option, path, command, rule, style, cert, and key patches.
 fun[exp] apply_lua_patch(
     base: core::Config,
     keys: vec[core::KeyBind],
@@ -125,9 +120,6 @@ fun[exp] apply_lua_patch(
 ): LuaPatchOut = {
     var[mut] cfg: core::Config = base;
     var[mut] ps: vec[core::ParamEntry] = cfg.params;
-    var[mut] theme_cfg: core::ThemeConfig = core::default_theme_config();
-    var[mut] default_engine: str = "duckduckgo";
-    var[mut] zen_history_enabled: bol = true;
     var[mut] vim_mode: bol = true;
 
     var[mut] ii: int = 0;
@@ -153,9 +145,7 @@ fun[exp] apply_lua_patch(
                         if (item.key == "strict_disable_js") {
                             cfg.strict_disable_js = item.value != 0;
                         } else {
-                            if (item.key == "zen_history") {
-                                zen_history_enabled = item.value != 0;
-                            } else if (item.key == "vim_mode") {
+                            if (item.key == "vim_mode") {
                                 vim_mode = item.value != 0;
                             } else {
                                 var pidx: int = param_idx_from_key(item.key);
@@ -207,19 +197,14 @@ fun[exp] apply_lua_patch(
                                             if (sitem.key == "download") { cfg.download_cmd = sitem.value; } else {
                                                 if (sitem.key == "plumb") { cfg.plumb_cmd = sitem.value; } else {
                                                     if (sitem.key == "videoplay") { cfg.video_cmd = sitem.value; } else {
-                                                        if (sitem.key == "search_engine") {
-                                                            var se: str = std::strn::trim(sitem.value);
-                                                            if (.len(se) > 0) { default_engine = se; } else {};
+                                                        if (sitem.key == "engine") {
+                                                            var en: str = std::strn::to_lower(std::strn::trim(sitem.value));
+                                                            if (.len(en) > 0) { cfg.engine_name = en; } else {};
                                                         } else {
-                                                            if (sitem.key == "engine") {
-                                                                var en: str = std::strn::to_lower(std::strn::trim(sitem.value));
-                                                                if (.len(en) > 0) { cfg.engine_name = en; } else {};
-                                                            } else {
-                                                                var spidx: int = param_idx_from_key(sitem.key);
-                                                                if (spidx >= 0) {
-                                                                    ps = core::param_set_str(ps, spidx, sitem.value, core::PRIO_DEFAULT);
-                                                                } else {};
-                                                            };
+                                                            var spidx: int = param_idx_from_key(sitem.key);
+                                                            if (spidx >= 0) {
+                                                                ps = core::param_set_str(ps, spidx, sitem.value, core::PRIO_DEFAULT);
+                                                            } else {};
                                                         };
                                                     };
                                                 };
@@ -335,85 +320,9 @@ fun[exp] apply_lua_patch(
         ki = ki + 1;
     };
 
-    if (.len(patch.theme_dark) > 0) { theme_cfg.dark_theme = patch.theme_dark; } else {};
-    if (.len(patch.theme_light) > 0) { theme_cfg.light_theme = patch.theme_light; } else {};
-    if (.len(patch.ui_skin) > 0) {
-        theme_cfg.skin = core::parse_skin_name(patch.ui_skin, theme_cfg.skin);
-    } else {};
-    if (.len(patch.ui_accent) > 0) { theme_cfg.accent_hex = patch.ui_accent; } else {};
-    if (.len(patch.ui_font) > 0) { theme_cfg.font_family = patch.ui_font; } else {};
-    if (patch.ui_font_size > 0) { theme_cfg.font_size = patch.ui_font_size; } else {};
-    if (patch.ui_status_pill == 1) {
-        theme_cfg.show_status_pill = false;
-    } else {
-        if (patch.ui_status_pill == 2) { theme_cfg.show_status_pill = true; } else {};
-    };
-    if (patch.ui_progress_bar == 1) {
-        theme_cfg.show_progress_bar = false;
-    } else {
-        if (patch.ui_progress_bar == 2) { theme_cfg.show_progress_bar = true; } else {};
-    };
-
-    var[mut] out_engines: vec[core::SearchEngine] = {};
-    var[mut] pei: int = 0;
-    loop (pei < .len(patch.engines)) {
-        var ep: config::LuaEnginePatch = patch.engines[pei];
-        var[mut] ebang: str = ep.bang;
-        if (.len(ebang) == 0) { ebang = ep.id; } else {};
-        out_engines.push({ id = ep.id, bang = ebang, name = ep.name, url_tpl = ep.url });
-        pei = pei + 1;
-    };
-    var def_engines: vec[core::SearchEngine] = core::default_engines();
-    var[mut] dei: int = 0;
-    loop (dei < .len(def_engines)) {
-        var de: core::SearchEngine = def_engines[dei];
-        var de_id_low: str = std::strn::to_lower(de.id);
-        var[mut] dup: bol = false;
-        var[mut] ci: int = 0;
-        loop (ci < .len(out_engines)) {
-            if (std::strn::to_lower(out_engines[ci].id) == de_id_low) {
-                dup = true;
-                break;
-            } else {};
-            ci = ci + 1;
-        };
-        if (not dup) { out_engines.push(de); } else {};
-        dei = dei + 1;
-    };
-
-    var[mut] custom_sources: vec[core::SourceDef] = {};
-    var[mut] psi: int = 0;
-    loop (psi < .len(patch.sources)) {
-        var sp: config::LuaSourcePatch = patch.sources[psi];
-        var[mut] stag: str = sp.tag;
-        if (.len(stag) == 0) { stag = sp.name; } else {};
-        var[mut] sprio: int = sp.priority;
-        if (sprio <= 0) { sprio = 80; } else {};
-        var[mut] sfmt: str = sp.format;
-        if (.len(sfmt) == 0) { sfmt = "tsv"; } else {};
-        custom_sources.push({
-            name = sp.name,
-            tag = stag,
-            prefix = sp.prefix,
-            priority = sprio,
-            ttl_ms = sp.ttl_ms,
-            format = sfmt,
-            cmd = sp.cmd,
-            is_lua = sp.has_fn,
-            cached_at_ms = 0,
-            cached = {},
-        });
-        psi = psi + 1;
-    };
-
     return {
         cfg = cfg,
         keys = out_keys,
-        theme_cfg = theme_cfg,
-        engines = out_engines,
-        default_engine = default_engine,
-        zen_history_enabled = zen_history_enabled,
-        custom_sources = custom_sources,
         sandbox_cfg = convert_lua_sandbox([bor]patch.sandbox),
         containers = ensure_default_container(convert_lua_containers([bor]patch.containers)),
         vim_mode = vim_mode,

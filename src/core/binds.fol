@@ -112,16 +112,11 @@ con[exp] ACT_CLICK_NAVIGATE: int = 18;
 con[exp] ACT_CLICK_NEW_WINDOW: int = 19;
 con[exp] ACT_CLICK_EXTERN_PLAYER: int = 20;
 con[exp] ACT_SPAWN: int = 21;
-con[exp] ACT_OMNIBAR_OPEN: int = 22;
-con[exp] ACT_FINDBAR_OPEN: int = 23;
-con[exp] ACT_CYCLE_UI_THEME: int = 24;
-con[exp] ACT_SCROLL_TOP: int = 25;
-con[exp] ACT_SCROLL_BOTTOM: int = 26;
-con[exp] ACT_NEW_WINDOW: int = 27;
-con[exp] ACT_CLOSE_WINDOW: int = 28;
-con[exp] ACT_CMD_OPEN: int = 29;
-con[exp] ACT_CONTAINER_PICK: int = 30;
-con[exp] ACT_TOGGLE_WEB_THEME: int = 31;
+con[exp] ACT_SCROLL_TOP: int = 22;
+con[exp] ACT_SCROLL_BOTTOM: int = 23;
+con[exp] ACT_NEW_WINDOW: int = 24;
+con[exp] ACT_CLOSE_WINDOW: int = 25;
+con[exp] ACT_TOGGLE_WEB_THEME: int = 26;
 
 typ[exp] KeyBind: rec = {
     mod: int,
@@ -154,19 +149,8 @@ fun[exp] default_keys(): vec[KeyBind] = {
     var ma: int = .bit_or(MODKEY, MOD_ALT);
     var sa: int = .bit_or(MOD_SHIFT, MOD_ALT);
     return {
-        // Omnibar, prompts, and find.
+        // External prompts and find navigation.
         kb(ms, GDK_KEY_g, ACT_PROMPT_GO, 0, "Go:"),
-        kb(MODKEY, GDK_KEY_l, ACT_OMNIBAR_OPEN, 0, ""),
-        kb(MODKEY, GDK_KEY_g, ACT_OMNIBAR_OPEN, 0, ""),
-        kb(MOD_ALT, GDK_KEY_d, ACT_OMNIBAR_OPEN, 0, ""),
-        kb(MOD_NONE, GDK_KEY_F6, ACT_OMNIBAR_OPEN, 0, ""),
-        kb(ms, GDK_KEY_colon, ACT_CMD_OPEN, 0, ""),
-        kb(MOD_ALT, GDK_KEY_colon, ACT_CMD_OPEN, 0, ""),
-        kb(sa, GDK_KEY_colon, ACT_CMD_OPEN, 0, ""),
-        kb(ma, GDK_KEY_c, ACT_CONTAINER_PICK, 0, ""),
-        kb(MOD_ALT, GDK_KEY_c, ACT_CONTAINER_PICK, 0, ""),
-        kb(MODKEY, GDK_KEY_f, ACT_FINDBAR_OPEN, 0, ""),
-        kb(MODKEY, GDK_KEY_slash, ACT_FINDBAR_OPEN, 0, ""),
         kb(ms, GDK_KEY_f, ACT_PROMPT_FIND, 0, "Find:"),
         kb(MODKEY, GDK_KEY_n, ACT_FIND_STEP, 1, ""),
         kb(MOD_NONE, GDK_KEY_F3, ACT_FIND_STEP, 1, ""),
@@ -249,7 +233,6 @@ fun[exp] default_keys(): vec[KeyBind] = {
         kb(ms, GDK_KEY_m, ACT_TOGGLE_PARAM, P_STYLE, ""),
         kb(ms, GDK_KEY_d, ACT_TOGGLE_PARAM, P_DARK_MODE, ""),
         kb(ms, GDK_KEY_w, ACT_TOGGLE_WEB_THEME, 0, ""),
-        kb(ms, GDK_KEY_y, ACT_CYCLE_UI_THEME, 0, ""),
         kb(MODKEY, GDK_KEY_F1, ACT_SHOW_XID, 0, ""),
     };
 };
@@ -411,16 +394,11 @@ fun[exp] action_from_name(name: str): vec[int] = {
     if (k == "toggle_certificate") { return { ACT_TOGGLE_PARAM, P_CERTIFICATE }; } else {};
     if (k == "toggle_indicators") { return { ACT_TOGGLE_PARAM, P_SHOW_INDICATORS }; } else {};
     if (k == "spawn") { return { ACT_SPAWN, 0 }; } else {};
-    if (k == "omnibar" or k == "url_bar") { return { ACT_OMNIBAR_OPEN, 0 }; } else {};
-    if (k == "findbar") { return { ACT_FINDBAR_OPEN, 0 }; } else {};
-    if (k == "cycle_ui_theme" or k == "cycle_theme") { return { ACT_CYCLE_UI_THEME, 0 }; } else {};
     if (k == "scroll_top" or k == "top") { return { ACT_SCROLL_TOP, 0 }; } else {};
     if (k == "scroll_bottom" or k == "bottom") { return { ACT_SCROLL_BOTTOM, 0 }; } else {};
     if (k == "new_window") { return { ACT_NEW_WINDOW, 0 }; } else {};
     if (k == "clone_window" or k == "duplicate_window") { return { ACT_NEW_WINDOW, 1 }; } else {};
     if (k == "close_window" or k == "close" or k == "quit") { return { ACT_CLOSE_WINDOW, 0 }; } else {};
-    if (k == "cmd" or k == "command") { return { ACT_CMD_OPEN, 0 }; } else {};
-    if (k == "containers" or k == "container_pick") { return { ACT_CONTAINER_PICK, 0 }; } else {};
     if (k == "web_theme" or k == "toggle_web_theme" or k == "dark_reader") { return { ACT_TOGGLE_WEB_THEME, 0 }; } else {};
     return { ACT_NONE, 0 };
 };

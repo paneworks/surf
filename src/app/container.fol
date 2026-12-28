@@ -1,12 +1,5 @@
 // Container config conversion, overrides, routing, directory setup, and inner hardening.
 
-typ[exp] ContainerMergeOut: rec = {
-    cfg: core::Config,
-    theme: core::ThemeConfig,
-    history_path: str,
-    zen_history: bol,
-};
-
 // Convert LuaSandboxPatch into core::SandboxConfig with global defaults.
 fun[exp] convert_lua_sandbox(p[bor]: config::LuaSandboxPatch): core::SandboxConfig = {
     var[mut] out: core::SandboxConfig = core::default_sandbox_config();
@@ -107,33 +100,20 @@ fun[exp] ensure_default_container(cs: vec[core::ContainerDef]): vec[core::Contai
     return out;
 };
 
-fun[exp] container_accent_rgb(c[bor]: core::ContainerDef): int = {
-    if (.len(c.color_hex) == 0) { return 0 - 1; } else {};
-    return core::parse_hex_rgb(c.color_hex);
-};
-
-// Merge per-container storage paths, browser options, UA, and accent color into Config/ThemeConfig.
+// Merge per-container storage paths, browser options, and UA into Config.
 fun[exp] apply_container_overrides(
     cfg: core::Config,
-    theme: core::ThemeConfig,
     cdef[bor]: core::ContainerDef,
     home_dir: str,
     in_container: bol,
-    default_hist: str,
-    default_zen: bol,
-): ContainerMergeOut = {
+): core::Config = {
     var[mut] out_cfg: core::Config = cfg;
-    var[mut] out_theme: core::ThemeConfig = theme;
     var[mut] ps: vec[core::ParamEntry] = out_cfg.params;
-    var[mut] hist: str = default_hist;
-    var[mut] zen: bol = default_zen;
 
     if (cdef.ephemeral) {
         ps = core::param_set_int(ps, core::P_EPHEMERAL, 1, core::PRIO_CLI);
         out_cfg.cachedir = "";
         out_cfg.cookiefile = "";
-        hist = "";
-        zen = false;
     } else if (in_container or cdef.name != "default") {
         var[mut] base: str = core::container_root_dir(home_dir, cdef.name);
         if (in_container) { base = "/home/surf"; } else {};
@@ -141,7 +121,6 @@ fun[exp] apply_container_overrides(
             out_cfg.cachedir = std::path::join(base, "data") + "|" + std::path::join(base, "cache");
             out_cfg.cookiefile = std::path::join(base, "cookies.txt");
             out_cfg.certdir = std::path::join(base, "certificates");
-            hist = std::path::join(base, "history.tsv");
         } else {};
     } else {};
 
@@ -150,9 +129,7 @@ fun[exp] apply_container_overrides(
     var[mut] ii: int = 0;
     loop (ii < .len(cdef.option_ints)) {
         var oi: core::ContainerOptInt = cdef.option_ints[ii];
-        if (oi.key == "zen_history") {
-            zen = (oi.val != 0);
-        } else if (oi.key == "dark_mode") {
+        if (oi.key == "dark_mode") {
             if (oi.val == 2) { out_cfg.dark_mode_auto = true; }
             else { out_cfg.dark_mode_auto = false; ps = core::param_set_int(ps, core::P_DARK_MODE, oi.val, core::PRIO_DEFAULT); };
         } else if (oi.key == "surf_useragent") {
@@ -195,8 +172,7 @@ fun[exp] apply_container_overrides(
     };
 
     out_cfg.params = ps;
-    if (.len(cdef.color_hex) > 0) { out_theme.accent_hex = cdef.color_hex; } else {};
-    return { cfg = out_cfg, theme = out_theme, history_path = hist, zen_history = zen };
+    return out_cfg;
 };
 
 // Evaluate Lua route hooks, container domain/regex match rules, and strict fallback routing.

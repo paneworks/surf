@@ -30,7 +30,6 @@ pro[] main(): int = {
     bad = bad + run_dbus_tests();
     bad = bad + run_lua_tests();
     bad = bad + run_ipc_tests();
-    bad = bad + run_theme_sources_tests();
     bad = bad + run_sandbox_tests();
     bad = bad + run_container_vim_tests();
     bad = bad + run_web_theme_tests();

@@ -91,10 +91,6 @@ pro[exp] zoom_client(b[bor]: bridge::Bridge, app[mut, bor]: App, idx: int, dir: 
     var actual_z: flt = bridge::view_get_zoom(b, c.cid);
     c.cur_params = core::param_set_flt(c.cur_params, core::P_ZOOM_LEVEL, actual_z, c.cur_params[core::P_ZOOM_LEVEL].prio);
     set_client(app, idx, c);
-    if (app.theme_cfg.show_status_pill) {
-        var msg: str = "Zoom: " + std::fmt::int_to_str(zoom_pct_int(actual_z)) + .byte_to_str(37);
-        set_status_msg(app, msg, true);
-    } else {};
     return;
 };
 
@@ -110,9 +106,6 @@ pro[exp] clipboard_copy(
     if (.len(txt) == 0) { txt = get_client_uri(b, [bor]app, idx); } else {};
     wl.set_clipboard(txt, true);
     wl.set_clipboard(txt, false);
-    if (app.theme_cfg.show_status_pill and .len(txt) > 0) {
-        set_status_msg(app, "Copied: " + txt, true);
-    } else {};
     return;
 };
 
@@ -219,9 +212,6 @@ pro[exp] toggle_inspector(b[bor]: bridge::Bridge, app[mut, bor]: App, idx: int):
     var c: ClientState = app.clients[idx];
     var allowed: bol = c.cur_params[core::P_INSPECTOR].ival != 0;
     bridge::view_toggle_inspector(b, c.cid, allowed);
-    if (not allowed and app.theme_cfg.show_status_pill) {
-        set_status_msg(app, "Inspector disabled (pass -N or set inspector=true)", true);
-    } else {};
     return;
 };
 
@@ -417,11 +407,6 @@ pro[exp] dispatch_action(
     if (act == core::ACT_TOGGLE_PARAM) { toggle_param(b, wl, app, idx, arg_i); return; } else {};
     if (act == core::ACT_SHOW_XID) { show_instance_id([bor]app, idx); return; } else {};
     if (act == core::ACT_SPAWN) { spawn_shell_cmd(app, arg_s); return; } else {};
-    if (act == core::ACT_OMNIBAR_OPEN) { open_omnibar(b, app, idx, 0); return; } else {};
-    if (act == core::ACT_FINDBAR_OPEN) { open_omnibar(b, app, idx, 1); return; } else {};
-    if (act == core::ACT_CMD_OPEN) { open_command_bar(app, idx); return; } else {};
-    if (act == core::ACT_CONTAINER_PICK) { open_container_picker(app, idx); return; } else {};
-    if (act == core::ACT_CYCLE_UI_THEME) { cycle_ui_theme(app, idx); return; } else {};
     if (act == core::ACT_TOGGLE_WEB_THEME) { toggle_web_theme(b, app); return; } else {};
     if (act == core::ACT_SCROLL_TOP) { scroll_edge(b, [bor]app, idx, false); return; } else {};
     if (act == core::ACT_SCROLL_BOTTOM) { scroll_edge(b, [bor]app, idx, true); return; } else {};

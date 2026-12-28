@@ -1,4 +1,4 @@
-// Embedded Luna 5.4 VM setup, surf.* native callbacks, session evaluator, and live source queries.
+// Embedded Luna 5.4 VM setup, surf.* native callbacks, and session evaluator.
 
 // Dispatch native surf.* helper functions registered on the surf module table.
 pro call_surf_native(
@@ -37,34 +37,6 @@ pro call_surf_native(
         var eval_s: str = std::os::env(ename);
         var sid: int = lheap::intern_str(v, eval_s);
         return lstd::ret_one(v, tid, ret_dest, lval::Value::Str(sid));
-    } else {};
-    if (tag == SFN_URL_ENCODE) {
-        var raw_s: str = lstd::check_str_arg(v, tid, base, argc, 0, "surf.url_encode") || on(e) { return lstd::ret_err(e); };
-        var enc: str = surf_url_encode(raw_s);
-        var sid: int = lheap::intern_str(v, enc);
-        return lstd::ret_one(v, tid, ret_dest, lval::Value::Str(sid));
-    } else {};
-    if (tag == SURF_SOURCE) {
-        var sname: str = lstd::check_str_arg(v, tid, base, argc, 0, "surf.source") || on(e) { return lstd::ret_err(e); };
-        var def_tid: int = lstd::check_table_arg([bor]v, tid, base, argc, 1, "surf.source") || on(e) { return lstd::ret_err(e); };
-        var reg: int = v.registry_table;
-        var mod_v: lval::Value = lheap::table_raw_get_cstr([bor]v, reg, "_SURF_MOD");
-        when ([bor]mod_v) {
-            is (lval::Value::Table(mtid)) {
-                var sv: lval::Value = lheap::table_raw_get_cstr([bor]v, mtid, "sources");
-                when ([bor]sv) {
-                    is (lval::Value::Table(stid)) {
-                        lheap::set_field_str(v, stid, sname, lval::Value::Table(def_tid));
-                    }
-                    * {
-                        var nstid: int = set_sub_table(v, mtid, "sources", 0, 8);
-                        lheap::set_field_str(v, nstid, sname, lval::Value::Table(def_tid));
-                    }
-                };
-            }
-            * {}
-        };
-        return lstd::ret_none();
     } else {};
     if (tag == SURF_CONTAINER) {
         var cname: str = lstd::check_str_arg(v, tid, base, argc, 0, "surf.container") || on(e) { return lstd::ret_err(e); };
@@ -141,9 +113,6 @@ pro init_surf_vm(): lheap::Vm = {
     var _u: int = set_sub_table([mut, bor]v, mod_tid, "uri_rules", 8, 0);
     var _s: int = set_sub_table([mut, bor]v, mod_tid, "styles", 8, 0);
     var _t: int = set_sub_table([mut, bor]v, mod_tid, "certs", 8, 0);
-    var _ui: int = set_sub_table([mut, bor]v, mod_tid, "ui", 0, 8);
-    var _eng: int = set_sub_table([mut, bor]v, mod_tid, "engines", 0, 8);
-    var _src: int = set_sub_table([mut, bor]v, mod_tid, "sources", 0, 8);
     var _sb: int = set_sub_table([mut, bor]v, mod_tid, "sandbox", 0, 12);
     var _ctr: int = set_sub_table([mut, bor]v, mod_tid, "containers", 0, 8);
     var on_tid: int = set_sub_table([mut, bor]v, mod_tid, "on", 0, 4);
@@ -152,15 +121,12 @@ pro init_surf_vm(): lheap::Vm = {
     var _n2: int = lheap::register_native([mut, bor]v, mod_tid, "read_file", NK_SURF, SURF_READ_FILE);
     var _n3: int = lheap::register_native([mut, bor]v, mod_tid, "file_exists", NK_SURF, SURF_FILE_EXISTS);
     var _n4: int = lheap::register_native([mut, bor]v, mod_tid, "env", NK_SURF, SURF_ENV);
-    var _n5: int = lheap::register_native([mut, bor]v, mod_tid, "url_encode", NK_SURF, SFN_URL_ENCODE);
-    var _n6: int = lheap::register_native([mut, bor]v, mod_tid, "source", NK_SURF, SURF_SOURCE);
     var _n7: int = lheap::register_native([mut, bor]v, mod_tid, "container", NK_SURF, SURF_CONTAINER);
     var _n8: int = lheap::register_native([mut, bor]v, on_tid, "route", NK_SURF, SURF_ON_ROUTE);
     register_color_watch_api([mut, bor]v, mod_tid);
 
     var reg: int = v.registry_table;
     lheap::set_field_str([mut, bor]v, reg, "_SURF_MOD", lval::Value::Table(mod_tid));
-    var _fns: int = set_sub_table([mut, bor]v, reg, "_SURF_FN_SOURCES", 0, 8);
     var _rh: int = set_sub_table([mut, bor]v, reg, "_SURF_ROUTE_HOOKS", 4, 0);
 
     var g_id: int = v.globals_table;
@@ -205,19 +171,10 @@ pro (SurfExtractCtx[mut, bor])extract_all(v[mut, bor]: lheap::Vm): non = {
 
     var top_keys: vec[str] = {
         "options", "paths", "commands", "keys", "uri_rules", "styles", "certs",
-        "theme", "ui", "engines", "sources", "sandbox", "containers", "container", "on",
-        "colors", "web_theme", "color", "watch", "source", "exec", "read_file", "file_exists", "env", "url_encode",
+        "sandbox", "containers", "container", "on",
+        "colors", "web_theme", "color", "watch", "exec", "read_file", "file_exists", "env",
     };
     self.check_known_keys([bor]v, mod_tid, "surf", [bor]top_keys);
-
-    var theme_v: lval::Value = tbl_get([bor]v, mod_tid, "theme");
-    self.extract_theme([bor]v, [bor]theme_v);
-
-    var ui_v: lval::Value = tbl_get([bor]v, mod_tid, "ui");
-    when ([bor]ui_v) {
-        is (lval::Value::Table(tid)) { self.extract_ui([bor]v, tid); }
-        * { if (not lval::is_nil([bor]ui_v)) { self.err("surf.ui must be a table"); } else {}; }
-    };
 
     var opts_v: lval::Value = tbl_get([bor]v, mod_tid, "options");
     when ([bor]opts_v) {
@@ -275,18 +232,6 @@ pro (SurfExtractCtx[mut, bor])extract_all(v[mut, bor]: lheap::Vm): non = {
         * { if (not lval::is_nil([bor]certs_v)) { self.err("surf.certs must be a table"); } else {}; }
     };
 
-    var engs_v: lval::Value = tbl_get([bor]v, mod_tid, "engines");
-    when ([bor]engs_v) {
-        is (lval::Value::Table(tid)) { self.extract_engines([bor]v, tid); }
-        * { if (not lval::is_nil([bor]engs_v)) { self.err("surf.engines must be a table"); } else {}; }
-    };
-
-    var srcs_v: lval::Value = tbl_get([bor]v, mod_tid, "sources");
-    when ([bor]srcs_v) {
-        is (lval::Value::Table(tid)) { self.extract_sources(v, tid); }
-        * { if (not lval::is_nil([bor]srcs_v)) { self.err("surf.sources must be a table"); } else {}; }
-    };
-
     var sb_v: lval::Value = tbl_get([bor]v, mod_tid, "sandbox");
     when ([bor]sb_v) {
         is (lval::Value::Table(tid)) { self.extract_sandbox([bor]v, tid); }
@@ -331,7 +276,7 @@ pro eval_surf_lua_session_bytes(src[bor]: vec[u8], label: str, found: bol): LuaS
         err_cfg.diags = diags;
         return {
             cfg = err_cfg,
-            session = { active = false, vm = vm, fn_sources = {}, route_hooks = {}, watch_hooks = {} },
+            session = { active = false, vm = vm, route_hooks = {}, watch_hooks = {} },
         };
     } else {};
 
@@ -346,17 +291,6 @@ pro eval_surf_lua_session_bytes(src[bor]: vec[u8], label: str, found: bol): LuaS
         styles = {},
         certs = {},
         diags = diags,
-        theme_dark = "",
-        theme_light = "",
-        ui_skin = "",
-        ui_accent = "",
-        ui_font = "",
-        ui_font_size = 0,
-        ui_status_pill = 0,
-        ui_progress_bar = 0,
-        engines = {},
-        sources = {},
-        fn_sources = {},
         sandbox = empty_lua_sandbox_patch(),
         containers = {},
         route_hooks = {},
@@ -376,16 +310,6 @@ pro eval_surf_lua_session_bytes(src[bor]: vec[u8], label: str, found: bol): LuaS
         styles = ctx.styles,
         certs = ctx.certs,
         diags = ctx.diags,
-        theme_dark = ctx.theme_dark,
-        theme_light = ctx.theme_light,
-        ui_skin = ctx.ui_skin,
-        ui_accent = ctx.ui_accent,
-        ui_font = ctx.ui_font,
-        ui_font_size = ctx.ui_font_size,
-        ui_status_pill = ctx.ui_status_pill,
-        ui_progress_bar = ctx.ui_progress_bar,
-        engines = ctx.engines,
-        sources = ctx.sources,
         sandbox = ctx.sandbox,
         containers = ctx.containers,
         colors = ctx.colors, web_theme = ctx.web_theme, watches = ctx.watches,
@@ -393,103 +317,8 @@ pro eval_surf_lua_session_bytes(src[bor]: vec[u8], label: str, found: bol): LuaS
     var sess: LuaSession = {
         active = ctx.ok,
         vm = vm,
-        fn_sources = ctx.fn_sources,
         route_hooks = ctx.route_hooks,
         watch_hooks = ctx.watch_hooks,
     };
     return { cfg = cfg, session = sess };
-};
-
-// Invoke a registered live Lua source callback with `query` and unpack returned items.
-pro[exp] query_lua_source(sess[mut, bor]: LuaSession, src_name: str, query: str): vec[LuaQueryItem] = {
-    var[mut] out: vec[LuaQueryItem] = {};
-    if (not sess.active) { return out; } else {};
-
-    var n: int = .len(sess.fn_sources);
-    var[mut] found_idx: int = 0 - 1;
-    var[mut] i: int = 0;
-    loop (i < n) {
-        if (sess.fn_sources[i].name == src_name) {
-            found_idx = i;
-            break;
-        } else {};
-        i = i + 1;
-    };
-    if (found_idx < 0) { return out; } else {};
-
-    var src_fn: LuaFnSource = sess.fn_sources[found_idx];
-    var qsid: int = lheap::intern_str([mut, bor]sess.vm, query);
-    var call_args: vec[lval::Value] = { lval::Value::Str(qsid) };
-    var empty_ret: vec[lval::Value] = {};
-    var res: vec[lval::Value] = lvm::run_callable([mut, bor]sess.vm, src_fn.callable, [bor]call_args, dispatch_surf_native) || on(_) {
-        empty_ret
-    };
-    if (.len(res) == 0) { return out; } else {};
-
-    when ([bor]res[0]) {
-        is (lval::Value::Table(arr_tid)) {
-            var rn: int = lheap::table_raw_len([bor]sess.vm, arr_tid);
-            var[mut] ri: int = 1;
-            loop (ri <= rn) {
-                var ev: lval::Value = lheap::table_raw_get([bor]sess.vm, arr_tid, lval::Value::Int(ri));
-                when ([bor]ev) {
-                    is (lval::Value::Table(etid)) {
-                        var[mut] title: str = "";
-                        var[mut] url: str = "";
-                        var[mut] subtitle: str = "";
-                        var[mut] tag: str = src_fn.tag;
-                        var[mut] score: int = 0;
-
-                        var tv: lval::Value = tbl_get([bor]sess.vm, etid, "title");
-                        when (lval_str_opt([bor]sess.vm, [bor]tv)) { on (s) { title = s; } * {} };
-
-                        var uv: lval::Value = tbl_get([bor]sess.vm, etid, "url");
-                        when (lval_str_opt([bor]sess.vm, [bor]uv)) { on (s) { url = s; } * {} };
-
-                        var sv: lval::Value = tbl_get([bor]sess.vm, etid, "subtitle");
-                        when (lval_str_opt([bor]sess.vm, [bor]sv)) { on (s) { subtitle = s; } * {} };
-
-                        var gv: lval::Value = tbl_get([bor]sess.vm, etid, "tag");
-                        when (lval_str_opt([bor]sess.vm, [bor]gv)) {
-                            on (s) { if (.len(s) > 0) { tag = s; } else {}; }
-                            * {}
-                        };
-
-                        var scv: lval::Value = tbl_get([bor]sess.vm, etid, "score");
-                        when (lval_score_int([bor]scv)) { on (sc) { score = sc; } * {} };
-
-                        if (.len(title) == 0 and .len(url) > 0) { title = url; } else {};
-                        if (.len(tag) == 0) { tag = src_fn.name; } else {};
-                        if (.len(title) > 0 or .len(url) > 0) {
-                            out.push({
-                                title = title,
-                                url = url,
-                                subtitle = subtitle,
-                                tag = tag,
-                                score = score,
-                            });
-                        } else {};
-                    }
-                    is (lval::Value::Str(sid)) {
-                        var s: str = lheap::str_to_str([bor]sess.vm, sid);
-                        if (.len(s) > 0) {
-                            var[mut] t: str = src_fn.tag;
-                            if (.len(t) == 0) { t = src_fn.name; } else {};
-                            out.push({
-                                title = s,
-                                url = s,
-                                subtitle = "",
-                                tag = t,
-                                score = 0,
-                            });
-                        } else {};
-                    }
-                    * {}
-                };
-                ri = ri + 1;
-            };
-        }
-        * {}
-    };
-    return out;
 };

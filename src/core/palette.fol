@@ -53,6 +53,53 @@ typ PalJsonAcc: rec = {
 
 fun pal_u8_i(b: u8): int = { var v: int = .widen(b); return v; };
 
+fun pal_hex_val(b: int): int = {
+    if (b >= 48 and b <= 57) { return b - 48; } else {};
+    if (b >= 97 and b <= 102) { return b - 87; } else {};
+    if (b >= 65 and b <= 70) { return b - 55; } else {};
+    return 0 - 1;
+};
+
+fun pal_hex_char(n: int): str = {
+    if (n < 10) { return std::strn::from_byte(48 + n); } else {};
+    return std::strn::from_byte(87 + n);
+};
+
+fun th_is_dark_rgb(rgb: int): bol = {
+    var r: int = .bit_and(.shr(rgb, 16), 255);
+    var g: int = .bit_and(.shr(rgb, 8), 255);
+    var b: int = .bit_and(rgb, 255);
+    return (((299 * r) + (587 * g) + (114 * b)) / 1000) < 150;
+};
+
+// Parse a 6-digit RGB hex string with optional leading '#'; return -1 when invalid.
+fun[exp] parse_hex_rgb(hex: str): int = {
+    var s: str = std::strn::trim(hex);
+    var n: int = .len(s);
+    var[mut] start: int = 0;
+    if (n == 7 and std::strn::byte_at(s, 0) == 35) { start = 1; }
+    else if (n != 6) { return 0 - 1; } else {};
+    var[mut] acc: int = 0;
+    var[mut] i: int = 0;
+    loop (i < 6) {
+        var d: int = pal_hex_val(std::strn::byte_at(s, start + i));
+        if (d < 0) { return 0 - 1; } else {};
+        acc = (acc * 16) + d;
+        i = i + 1;
+    };
+    return acc;
+};
+
+fun[exp] rgb_to_hex(rgb: int): str = {
+    var r: int = .bit_and(.shr(rgb, 16), 255);
+    var g: int = .bit_and(.shr(rgb, 8), 255);
+    var b: int = .bit_and(rgb, 255);
+    return std::strn::from_byte(35)
+    + pal_hex_char(.shr(r, 4)) + pal_hex_char(.bit_and(r, 15))
+    + pal_hex_char(.shr(g, 4)) + pal_hex_char(.bit_and(g, 15))
+    + pal_hex_char(.shr(b, 4)) + pal_hex_char(.bit_and(b, 15));
+};
+
 fun pal_empty_colors(): vec[int] = {
     var[mut] out: vec[int] = {};
     var[mut] i: int = 0;
@@ -336,43 +383,6 @@ fun pal_slot(pal[bor]: AnsiPalette, idx: int, fb: int): int = {
 // Derive elevation, foreground, accent, and status tokens from an AnsiPalette.
 fun[exp] derive_web_tokens(pal[bor]: AnsiPalette): WebTokens = {
     return derive_oklch_tokens(pal);
-};
-
-// Build a browser UI palette from a live AnsiPalette, honoring skin and accent override.
-fun[exp] palette_to_ui_palette(pal[bor]: AnsiPalette, cfg[bor]: ThemeConfig): UiPalette = {
-    if (not pal.loaded) { return resolve_palette(cfg, pal.is_light); } else {};
-    var t: WebTokens = derive_web_tokens(pal);
-    var[mut] primary: int = t.accent;
-    var[mut] on_pri: int = t.on_accent;
-    if (.len(cfg.accent_hex) > 0) {
-        var parsed_acc: int = parse_hex_rgb(cfg.accent_hex);
-        if (parsed_acc >= 0) {
-            primary = parsed_acc;
-            on_pri = ok_on_accent(primary);
-        } else {};
-    } else {};
-    var[mut] pcont: int = mix_oklab(t.s1, primary, 0.26);
-    var[mut] scont: int = mix_oklab(t.s2, primary, 0.22);
-    if (t.is_light) { pcont = mix_oklab(0xffffff, primary, 0.20); scont = mix_oklab(t.s2, primary, 0.16); } else {};
-    var[mut] line: int = t.border;
-    var[mut] line_s: int = t.border_strong;
-    if (cfg.skin == SKIN_PIXEL) {
-        line = mix_oklab(t.s1, primary, 0.24); line_s = mix_oklab(t.s1, primary, 0.48);
-    } else if (cfg.skin == SKIN_MATERIAL) {
-        line = mix_oklab(t.s1, t.muted, 0.14); line_s = mix_oklab(t.s1, t.fg2, 0.26);
-    } else if (.len(cfg.accent_hex) > 0) {
-        line_s = mix_oklab(t.s1, primary, 0.36);
-    } else {};
-    var[mut] tname: str = "palette";
-    if (is_lule_palette(pal) or std::strn::contains(pal.source_path, "lule")) { tname = "lule"; }
-    else if (std::strn::contains(pal.source_path, "wal")) { tname = "pywal"; } else {};
-    return {
-        skin = cfg.skin, theme_name = tname, is_light = t.is_light,
-        page = t.bg, raised = t.s1, panel = t.s2, surface_high = t.s3,
-        fg = t.fg, mute = t.muted, primary = primary, on_primary = on_pri,
-        primary_container = pcont, secondary_container = scont, tertiary = t.accent2,
-        line = line, line_strong = line_s, ok = t.ok, warn = t.warn, bad = t.bad,
-    };
 };
 
 // Check whether a URL host matches any glob pattern in the web theme exclude list.

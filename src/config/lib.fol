@@ -56,40 +56,6 @@ typ[exp] LuaSitePatch: rec = {
     file: str,
 };
 
-typ[exp] LuaEnginePatch: rec = {
-    id: str,
-    bang: str,
-    name: str,
-    url: str,
-};
-
-typ[exp] LuaSourcePatch: rec = {
-    name: str,
-    tag: str,
-    prefix: str,
-    priority: int,
-    ttl_ms: int,
-    format: str,
-    cmd: str,
-    has_fn: bol,
-};
-
-typ[exp] LuaFnSource: rec = {
-    name: str,
-    tag: str,
-    prefix: str,
-    priority: int,
-    callable: lval::Value,
-};
-
-typ[exp] LuaQueryItem: rec = {
-    title: str,
-    url: str,
-    subtitle: str,
-    tag: str,
-    score: int,
-};
-
 typ[exp] LuaSandboxPatch: rec = {
     has_engine: bol,
     engine: str,
@@ -212,7 +178,6 @@ typ[exp] LuaWatchHook: rec = {
 typ[exp] LuaSession: rec = {
     active: bol,
     vm: lheap::Vm,
-    fn_sources: vec[LuaFnSource],
     route_hooks: vec[lval::Value],
     watch_hooks: vec[LuaWatchHook],
 };
@@ -229,16 +194,6 @@ typ[exp] LuaConfigResult: rec = {
     styles: vec[LuaSitePatch],
     certs: vec[LuaSitePatch],
     diags: vec[ConfigDiag],
-    theme_dark: str,
-    theme_light: str,
-    ui_skin: str,
-    ui_accent: str,
-    ui_font: str,
-    ui_font_size: int,
-    ui_status_pill: int,
-    ui_progress_bar: int,
-    engines: vec[LuaEnginePatch],
-    sources: vec[LuaSourcePatch],
     sandbox: LuaSandboxPatch,
     containers: vec[LuaContainerPatch],
     colors: LuaColorsPatch,
@@ -304,16 +259,6 @@ fun[exp] empty_lua_config_result(path: str, found: bol): LuaConfigResult = {
         styles = {},
         certs = {},
         diags = {},
-        theme_dark = "",
-        theme_light = "",
-        ui_skin = "",
-        ui_accent = "",
-        ui_font = "",
-        ui_font_size = 0,
-        ui_status_pill = 0,
-        ui_progress_bar = 0,
-        engines = {},
-        sources = {},
         sandbox = empty_lua_sandbox_patch(),
         containers = {},
         colors = empty_lua_colors_patch(),
@@ -323,7 +268,7 @@ fun[exp] empty_lua_config_result(path: str, found: bol): LuaConfigResult = {
 };
 
 pro[exp] empty_lua_session(): LuaSession = {
-    return { active = false, vm = lheap::new_vm(), fn_sources = {}, route_hooks = {}, watch_hooks = {} };
+    return { active = false, vm = lheap::new_vm(), route_hooks = {}, watch_hooks = {} };
 };
 
 fun[exp] config_path_from(xdg_config: str, home: str): str = {

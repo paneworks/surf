@@ -1,11 +1,9 @@
-// Pure-FOL EGL/GLES3 + GBM DMA-BUF compositor and overlay UI renderer module root.
+// Pure-FOL EGL/GLES3 + GBM DMA-BUF web viewport compositor module root.
 
 use std: pkg = {"std"};
-use core: loc = {"../core"};
 use gbm: pkg = {"gbm"};
 use egl: pkg = {"egl"};
 use gl: pkg = {"gl"};
-use ft2: pkg = {"ft2"};
 
 con GBM_FORMAT_XRGB8888: int = 0x34325258;
 con GBM_FORMAT_ARGB8888: int = 0x34325241;
@@ -29,11 +27,6 @@ con EGL_DMA_BUF_PLANE0_MODIFIER_HI_EXT: int = 0x3444;
 
 con GL_COLOR_BUFFER_BIT: u32 = 0x4000;
 con GL_TRIANGLE_STRIP: u32 = 0x0005;
-con GL_ONE: u32 = 1;
-con GL_SRC_ALPHA: u32 = 0x0302;
-con GL_ONE_MINUS_SRC_ALPHA: u32 = 0x0303;
-con GL_BLEND: u32 = 0x0BE2;
-con GL_SCISSOR_TEST: u32 = 0x0C11;
 con GL_UNPACK_ALIGNMENT: u32 = 0x0CF5;
 con GL_TEXTURE_2D: u32 = 0x0DE1;
 con GL_UNSIGNED_BYTE: u32 = 0x1401;
@@ -54,34 +47,6 @@ con GL_LINK_STATUS: u32 = 0x8B82;
 con GL_FRAMEBUFFER_COMPLETE: u32 = 0x8CD5;
 con GL_COLOR_ATTACHMENT0: u32 = 0x8CE0;
 con GL_FRAMEBUFFER: u32 = 0x8D40;
-
-typ[exp] OverlayState: rec = {
-    progress: int,
-    show_progress_bar: bol,
-    status_text: str,
-    status_visible: bol,
-    omni_open: bol,
-    omni_mode: int,
-    omni_badge: str,
-    omni_hint: str,
-    omni_text: str,
-    omni_selected_all: bol,
-    omni_selected: int,
-    omni_items: vec[core::SourceItem],
-    container_badge: str,
-    container_color: int,
-    vim_mode: str,
-};
-
-typ[exp] OmniLayout: rec = {
-    box_x: int,
-    box_y: int,
-    box_w: int,
-    box_h: int,
-    list_y: int,
-    row_h: int,
-    row_count: int,
-};
 
 typ DmabufSlot: rec = {
     dmabuf_fd: int,
@@ -117,7 +82,6 @@ typ[exp] Compositor: rec = {
     u_swap_rb: i32,
     u_flip_y: i32,
     u_rect: i32,
-    u_fx: i32,
     web_img: opt[egl::EglObj],
     web_tex: u32,
     web_w: int,
@@ -127,22 +91,6 @@ typ[exp] Compositor: rec = {
     web_flip_y: bol,
     web_has_frame: bol,
     web_shm_bgra: vec[u8],
-    overlay_tex: u32,
-    overlay_tex_w: int,
-    overlay_tex_h: int,
-    overlay_rgba: vec[u8],
-    overlay_visible: bol,
-    overlay_dim: bol,
-    ov_x: int,
-    ov_y: int,
-    ov_w: int,
-    ov_h: int,
-    prog_visible: bol,
-    prog_pct: int,
-    prog_rgb: int,
-    font: FontRenderer,
-    font_bold: FontRenderer,
-    font_sm: FontRenderer,
 };
 
 // Scalar conversions and IEEE-754 f32 packing.
@@ -280,64 +228,6 @@ pro r_ensure_gpu_libs(): bol = {
     return true;
 };
 
-pro r_ensure_ft2(): bol = {
-    if (ft2::available()) { return true; } else {};
-    var fp: str = r_find_library("libfreetype.so.6");
-    if (.len(fp) > 0 and ft2::load([bor]fp)) { return true; } else {};
-    return false;
-};
-
-// Public overlay state and omnibar layout helpers.
-
-fun[exp] empty_overlay_state(): OverlayState = {
-    return {
-        progress = 0,
-        show_progress_bar = true,
-        status_text = "",
-        status_visible = false,
-        omni_open = false,
-        omni_mode = 0,
-        omni_badge = "",
-        omni_hint = "",
-        omni_text = "",
-        omni_selected_all = false,
-        omni_selected = 0 - 1,
-        omni_items = {},
-        container_badge = "",
-        container_color = 0 - 1,
-        vim_mode = "",
-    };
-};
-
-fun[exp] compute_omni_layout(win_w: int, win_h: int, item_count: int, mode: int): OmniLayout = {
-    var ww: int = .max(160, win_w);
-    var wh: int = .max(140, win_h);
-    var[mut] bw: int = (ww * 56) / 100;
-    if (bw > 740) { bw = 740; } else {};
-    if (bw < 480) { bw = 480; } else {};
-    if (bw > ww - 32) { bw = .max(120, ww - 32); } else {};
-    var bx: int = (ww - bw) / 2;
-    var by: int = r_clamp_i(wh / 8, 28, 110);
-    var top_chrome: int = 104;
-    var footer_h: int = 34;
-    if (mode == 1) {
-        return {
-            box_x = bx, box_y = by, box_w = bw, box_h = top_chrome + footer_h,
-            list_y = by + top_chrome, row_h = 0, row_count = 0,
-        };
-    } else {};
-    var row_h: int = 54;
-    var avail_h: int = .max(0, (wh - by - top_chrome - footer_h - 40));
-    var max_fit: int = avail_h / row_h;
-    var rcnt: int = .min(8, .min(max_fit, .max(0, item_count)));
-    var[mut] bh: int = top_chrome + footer_h;
-    if (rcnt > 0) { bh = top_chrome + (rcnt * row_h) + 8 + footer_h; } else {};
-    return {
-        box_x = bx, box_y = by, box_w = bw, box_h = bh,
-        list_y = by + top_chrome, row_h = row_h, row_count = rcnt,
-    };
-};
-
 fun empty_dmabuf_slot(): DmabufSlot = {
     return {
         dmabuf_fd = 0 - 1, raw_fd = 0 - 1, format = GBM_FORMAT_XRGB8888,
@@ -347,12 +237,10 @@ fun empty_dmabuf_slot(): DmabufSlot = {
 
 // Compositor lifecycle: open, DMA-BUF export, resize, and teardown.
 
-pro[exp] comp_open(w: int, h: int, font_family: str, font_size: int): Compositor = {
+pro[exp] comp_open(w: int, h: int): Compositor = {
     var cw: int = .max(1, w);
     var ch: int = .max(1, h);
     var neg1: i32 = r_to_i32(0 - 1);
-    var base_sz: int = r_clamp_i(.max(15, font_size), 12, 32);
-    var sm_sz: int = r_clamp_i(base_sz - 3, 11, 24);
     var[mut] c: Compositor = {
         gpu_ok = false, egl_ok = false, width = cw, height = ch,
         render_fd = 0 - 1, gbm_dev = nil,
@@ -360,17 +248,10 @@ pro[exp] comp_open(w: int, h: int, font_family: str, font_size: int): Compositor
         slot0 = empty_dmabuf_slot(), slot1 = empty_dmabuf_slot(),
         egl_dpy = nil, egl_ctx = nil,
         quad_prog = 0, quad_vao = 0, quad_vbo = 0,
-        u_tex = neg1, u_swap_rb = neg1, u_flip_y = neg1, u_rect = neg1, u_fx = neg1,
+        u_tex = neg1, u_swap_rb = neg1, u_flip_y = neg1, u_rect = neg1,
         web_img = nil, web_tex = 0, web_w = 0, web_h = 0, web_stride = 0,
         web_is_bgra = false, web_flip_y = false, web_has_frame = false,
         web_shm_bgra = {},
-        overlay_tex = 0, overlay_tex_w = 0, overlay_tex_h = 0,
-        overlay_rgba = {}, overlay_visible = false, overlay_dim = false,
-        ov_x = 0, ov_y = 0, ov_w = 0, ov_h = 0,
-        prog_visible = false, prog_pct = 0, prog_rgb = 0,
-        font = font_open_weighted(font_family, base_sz, "medium"),
-        font_bold = font_open_weighted(font_family, base_sz, "bold"),
-        font_sm = font_open_weighted(font_family, sm_sz, "regular"),
     };
     if (cw < 16 or ch < 16 or not r_ensure_gpu_libs()) { return [mov]c; } else {};
 
@@ -431,10 +312,6 @@ pro[exp] (Compositor[mut, bor])resize(w: int, h: int): bol = {
     if (w == self.width and h == self.height) { return true; } else {};
     self.width = w;
     self.height = h;
-    self.overlay_visible = false;
-    self.overlay_dim = false;
-    self.ov_w = 0;
-    self.ov_h = 0;
     if (not self.gpu_ok) { return true; } else {};
     if (not alloc_dmabuf_slot(self, 0, w, h) or not alloc_dmabuf_slot(self, 1, w, h)) {
         self.gpu_ok = false;
@@ -445,10 +322,6 @@ pro[exp] (Compositor[mut, bor])resize(w: int, h: int): bol = {
 
 pro[exp] (Compositor[mut, bor])close(): non = {
     comp_close_gpu(self);
-    font_close([mut, bor]self.font);
-    font_close([mut, bor]self.font_bold);
-    font_close([mut, bor]self.font_sm);
-    self.overlay_rgba = {};
     self.web_shm_bgra = {};
     return;
 };

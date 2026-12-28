@@ -6,8 +6,6 @@ con SURF_EXEC: int = 1;
 con SURF_READ_FILE: int = 2;
 con SURF_FILE_EXISTS: int = 3;
 con SURF_ENV: int = 4;
-con SFN_URL_ENCODE: int = 5;
-con SURF_SOURCE: int = 6;
 con SURF_CONTAINER: int = 7;
 con SURF_ON_ROUTE: int = 8;
 con SURF_WATCH_JSON: int = 9;
@@ -26,17 +24,6 @@ typ SurfExtractCtx: rec = {
     styles: vec[LuaSitePatch],
     certs: vec[LuaSitePatch],
     diags: vec[ConfigDiag],
-    theme_dark: str,
-    theme_light: str,
-    ui_skin: str,
-    ui_accent: str,
-    ui_font: str,
-    ui_font_size: int,
-    ui_status_pill: int,
-    ui_progress_bar: int,
-    engines: vec[LuaEnginePatch],
-    sources: vec[LuaSourcePatch],
-    fn_sources: vec[LuaFnSource],
     sandbox: LuaSandboxPatch,
     containers: vec[LuaContainerPatch],
     route_hooks: vec[lval::Value],

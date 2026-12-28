@@ -72,7 +72,7 @@ pro handle_signal_events(b[bor]: bridge::Bridge, app[mut, bor]: App): non = {
     return;
 };
 
-// Hot-reload Lua config, re-apply CLI overrides, update UI theme, and refresh active clients.
+// Hot-reload Lua config, re-apply CLI overrides, and refresh active clients.
 pro reload_lua_config(
     b[bor]: bridge::Bridge,
     wl[mut, bor]: wayland::WlClient,
@@ -85,11 +85,6 @@ pro reload_lua_config(
 
     var[mut] next_cfg: core::Config = core::default_config();
     var[mut] next_keys: vec[core::KeyBind] = core::default_keys();
-    var[mut] next_theme: core::ThemeConfig = core::default_theme_config();
-    var[mut] next_engines: vec[core::SearchEngine] = core::default_engines();
-    var[mut] next_default_engine: str = "duckduckgo";
-    var[mut] next_zen: bol = true;
-    var[mut] next_sources: vec[core::SourceDef] = {};
     var[mut] next_scfg: core::SandboxConfig = core::default_sandbox_config();
     var[mut] next_ctns: vec[core::ContainerDef] = default_containers();
     var[mut] next_vim_en: bol = app.vim.enabled;
@@ -100,11 +95,6 @@ pro reload_lua_config(
         var patched: LuaPatchOut = apply_lua_patch(next_cfg, next_keys, [bor]lsr.cfg);
         next_cfg = patched.cfg;
         next_keys = patched.keys;
-        next_theme = patched.theme_cfg;
-        next_engines = patched.engines;
-        next_default_engine = patched.default_engine;
-        next_zen = patched.zen_history_enabled;
-        next_sources = patched.custom_sources;
         next_scfg = patched.sandbox_cfg;
         next_ctns = patched.containers;
         next_vim_en = patched.vim_mode;
@@ -117,16 +107,10 @@ pro reload_lua_config(
     next_cfg = setup_filesystem(next_cfg, app.home_dir);
     var ac_idx: int = core::find_container_idx([bor]next_ctns, app.active_container.name);
     if (ac_idx >= 0) { app.active_container = next_ctns[ac_idx]; } else {};
-    var cm: ContainerMergeOut = apply_container_overrides(
-        next_cfg, next_theme, [bor]app.active_container, app.home_dir, app.in_container, app.history_path, next_zen,
-    );
-    next_cfg = cm.cfg;
-    next_theme = cm.theme;
-    next_zen = cm.zen_history;
+    next_cfg = apply_container_overrides(next_cfg, [bor]app.active_container, app.home_dir, app.in_container);
 
     if (app.dbus.fd_handle() >= 0) {
         var cs: int = app.dbus.color_scheme_val();
-        app.prefer_light = (cs == 2);
         if (next_cfg.dark_mode_auto) {
             if (cs == 1) {
                 next_cfg.params = core::param_set_int(next_cfg.params, core::P_DARK_MODE, 1, core::PRIO_DEFAULT);
@@ -138,12 +122,6 @@ pro reload_lua_config(
 
     app.cfg = next_cfg;
     app.keys = next_keys;
-    app.theme_cfg = next_theme;
-    app.engines = next_engines;
-    app.default_engine = next_default_engine;
-    app.zen_history_enabled = next_zen;
-    app.history_path = cm.history_path;
-    app.custom_sources = next_sources;
     app.sandbox_cfg = next_scfg;
     app.containers = next_ctns;
     var[mut] next_vim: core::VimState = app.vim;
@@ -151,7 +129,6 @@ pro reload_lua_config(
     app.vim = next_vim;
     app.lua_session = [mov]lsr.session;
     sync_app_colors_from_patch(app, [bor]next_colors, next_wt, next_watches);
-    apply_ui_theme(app);
 
     var n: int = .len(app.clients);
     var[mut] i: int = 0;
@@ -166,6 +143,67 @@ pro reload_lua_config(
         i = i + 1;
     };
     apply_web_theme_all(b, app, true);
+    return;
+};
+
+// Acquire pending engine frame, composite the pure viewport, present on Wayland, and release.
+pro[exp] present_frame(
+    b[bor]: bridge::Bridge,
+    wl[mut, bor]: wayland::WlClient,
+    comp[mut, bor]: render::Compositor,
+    app[mut, bor]: App,
+): non = {
+    if (not (app.dirty_present or app.engine_frame_pending) or wl.frame_pending) { return; } else {};
+    var[mut] rel_vid: int = 0;
+    var[mut] rel_fid: int = 0;
+    if (app.engine_frame_pending) {
+        app.engine_frame_pending = false;
+        var aidx: int = active_client_idx([bor]app);
+        if (aidx >= 0) {
+            var avid: int = app.clients[aidx].cid;
+            var fr: bridge::FrameInfo = bridge::frame_acquire(b, avid);
+            if (fr.ok) {
+                rel_vid = avid;
+                rel_fid = fr.frame_id;
+                if (fr.kind == bridge::FRAME_DMABUF and comp.gpu_ok) {
+                    var _uok: bol = comp.upload_engine_dmabuf(fr.fd, fr.width, fr.height, fr.format, fr.stride, fr.offset, fr.mod_lo, fr.mod_hi);
+                } else if (fr.width > 0 and fr.height > 0) {
+                    var need: int = .max(fr.stride * fr.height, fr.width * fr.height * 4);
+                    ensure_shm_scratch(app, need);
+                    var got: int = bridge::frame_copy_shm(b, avid, [mut, bor]app.shm_scratch);
+                    if (got > 0) { comp.upload_engine_shm([bor]app.shm_scratch, fr.width, fr.height, fr.stride); } else {};
+                } else {};
+            } else {};
+        } else {};
+    } else {};
+
+    var bg: int = active_page_bg([bor]app);
+    if (app.use_dmabuf and comp.gpu_ok) {
+        var slot: int = wl.next_free_slot(true);
+        if (comp.composite_gpu(slot, bg)) {
+            var _ok: bol = wl.present_dmabuf(slot, wl.width, wl.height);
+        } else {};
+    } else {
+        if (wl.ensure_shm_buffers(wl.width, wl.height)) {
+            var slot: int = wl.next_free_slot(false);
+            comp.composite_shm(wl.shm_slot_map(slot), bg);
+            var _ok: bol = wl.present_shm(slot, wl.width, wl.height);
+        } else {};
+    };
+    if (rel_vid > 0) {
+        if (app.pending_rel_vid > 0) {
+            bridge::frame_release(b, app.pending_rel_vid, app.pending_rel_fid);
+            app.pending_rel_vid = 0;
+            app.pending_rel_fid = 0;
+        } else {};
+        if (wl.frame_pending) {
+            app.pending_rel_vid = rel_vid;
+            app.pending_rel_fid = rel_fid;
+        } else {
+            bridge::frame_release(b, rel_vid, rel_fid);
+        };
+    } else {};
+    app.dirty_present = false;
     return;
 };
 
@@ -184,11 +222,6 @@ pro[exp] run_browser(cli_res: cli::CliResult): int = {
     var[mut] base_cfg: core::Config = core::default_config();
     var[mut] keys: vec[core::KeyBind] = core::default_keys();
     var buttons: vec[core::ButtonBind] = core::default_buttons();
-    var[mut] theme_cfg: core::ThemeConfig = core::default_theme_config();
-    var[mut] engines: vec[core::SearchEngine] = core::default_engines();
-    var[mut] default_engine: str = "duckduckgo";
-    var[mut] zen_history_enabled: bol = true;
-    var[mut] custom_sources: vec[core::SourceDef] = {};
     var[mut] sandbox_cfg: core::SandboxConfig = core::default_sandbox_config();
     var[mut] containers: vec[core::ContainerDef] = default_containers();
     var[mut] vim_enabled: bol = true;
@@ -204,11 +237,6 @@ pro[exp] run_browser(cli_res: cli::CliResult): int = {
             var patched: LuaPatchOut = apply_lua_patch(base_cfg, keys, [bor]lsr.cfg);
             base_cfg = patched.cfg;
             keys = patched.keys;
-            theme_cfg = patched.theme_cfg;
-            engines = patched.engines;
-            default_engine = patched.default_engine;
-            zen_history_enabled = patched.zen_history_enabled;
-            custom_sources = patched.custom_sources;
             sandbox_cfg = patched.sandbox_cfg;
             containers = patched.containers;
             vim_enabled = patched.vim_mode;
@@ -247,23 +275,10 @@ pro[exp] run_browser(cli_res: cli::CliResult): int = {
 
     base_cfg = apply_cli_overrides(base_cfg, [bor]cli_res);
     base_cfg = setup_filesystem(base_cfg, home_dir);
-
-    var[mut] default_hist: str = "";
-    if (.len(home_dir) > 0) {
-        default_hist = std::path::join(std::path::join(home_dir, ".surf"), "history.tsv");
-    } else {};
-    var cmerge: ContainerMergeOut = apply_container_overrides(
-        base_cfg, theme_cfg, [bor]active_ctn, home_dir, in_container, default_hist, zen_history_enabled,
-    );
-    base_cfg = cmerge.cfg;
-    theme_cfg = cmerge.theme;
-    var history_path: str = cmerge.history_path;
-    zen_history_enabled = cmerge.zen_history;
+    base_cfg = apply_container_overrides(base_cfg, [bor]active_ctn, home_dir, in_container);
     if (in_container or active_ctn.name != "default") {
         ensure_container_dirs(home_dir, [bor]active_ctn, in_container);
     } else {};
-    var[mut] surf_history: vec[core::SourceItem] = {};
-    if (.len(history_path) > 0) { surf_history = core::load_surf_history(history_path, 500); } else {};
 
     // Install signalfd before opening Wayland/GL/engine worker threads.
     var sig_fd: int = std::unix::signalfd_open({ std::os::SIGHUP, SIG_CHLD, std::os::SIGINT, std::os::SIGTERM });
@@ -278,7 +293,7 @@ pro[exp] run_browser(cli_res: cli::CliResult): int = {
         return 1;
     } else {};
 
-    var[mut] comp: render::Compositor = render::comp_open(wl.width, wl.height, theme_cfg.font_family, theme_cfg.font_size);
+    var[mut] comp: render::Compositor = render::comp_open(wl.width, wl.height);
 
     var[mut] b: bridge::Bridge = bridge::open(base_cfg.engine_name);
     if (not b.ok) {
@@ -290,11 +305,9 @@ pro[exp] run_browser(cli_res: cli::CliResult): int = {
     } else {};
 
     var[mut] db: ipc::DbusClient = ipc::dbus_open();
-    var[mut] prefer_light: bol = false;
     if (db.fd_handle() >= 0) {
         var _reg: bol = db.register_surf_service(pid);
         var cs: int = db.color_scheme_val();
-        prefer_light = (cs == 2);
         if (base_cfg.dark_mode_auto) {
             if (cs == 1) {
                 base_cfg.params = core::param_set_int(base_cfg.params, core::P_DARK_MODE, 1, core::PRIO_DEFAULT);
@@ -312,7 +325,6 @@ pro[exp] run_browser(cli_res: cli::CliResult): int = {
     } else {};
 
     var ansi_palette: core::AnsiPalette = palette_from_lua_patch([bor]colors_patch, home_dir);
-    if (ansi_palette.loaded) { prefer_light = ansi_palette.is_light; } else {};
 
     var[mut] app: App = {
         cfg = base_cfg,
@@ -334,34 +346,12 @@ pro[exp] run_browser(cli_res: cli::CliResult): int = {
         running = true,
         want_quit = false,
         use_dmabuf = false,
-        dirty_overlay = true,
         dirty_present = true,
         engine_frame_pending = false,
         pending_rel_vid = 0,
         pending_rel_fid = 0,
         shm_scratch = {},
-        theme_cfg = theme_cfg,
-        prefer_light = prefer_light,
-        engines = engines,
-        default_engine = default_engine,
-        zen_history_enabled = zen_history_enabled,
-        history_path = history_path,
-        surf_history = surf_history,
-        mozilla_places = {},
-        mozilla_loaded_at_ms = 0,
-        custom_sources = custom_sources,
         lua_session = [mov]lua_sess,
-        omni_open = false,
-        omni_cid = 0,
-        omni_mode = 0,
-        omni_text = "",
-        omni_selected_all = false,
-        omni_badge = "",
-        omni_hint = "",
-        omni_selected = 0 - 1,
-        omni_items = {},
-        status_text = "",
-        status_visible = false,
         pointer_x = 0.0,
         pointer_y = 0.0,
         sandbox_cfg = sandbox_cfg,
@@ -415,7 +405,7 @@ pro[exp] run_browser(cli_res: cli::CliResult): int = {
     if (.len(app.cli_res.uri) > 0) { init_uri = app.cli_res.uri; } else {};
     load_uri([bor]b, [mut, bor]wl, [mut, bor]app, idx0, init_uri);
     update_title([mut, bor]wl, [mut, bor]app, idx0);
-    sync_overlay_and_present([bor]b, [mut, bor]wl, [mut, bor]comp, [mut, bor]app);
+    present_frame([bor]b, [mut, bor]wl, [mut, bor]comp, [mut, bor]app);
 
     loop (app.running and not app.want_quit and not wl.closed and .len(app.clients) > 0) {
         var extra_fds: vec[int] = collect_poll_fds([bor]wl, [bor]app);
@@ -460,7 +450,7 @@ pro[exp] run_browser(cli_res: cli::CliResult): int = {
         reap_children([mut, bor]app);
 
         if (app.running and not app.want_quit and not wl.closed) {
-            sync_overlay_and_present([bor]b, [mut, bor]wl, [mut, bor]comp, [mut, bor]app);
+            present_frame([bor]b, [mut, bor]wl, [mut, bor]comp, [mut, bor]app);
         } else {};
     };
 

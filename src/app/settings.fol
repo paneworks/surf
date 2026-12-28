@@ -85,7 +85,6 @@ pro[exp] update_title(wl[mut, bor]: wayland::WlClient, app[mut, bor]: App, idx: 
         c.overtitle,
     );
     wl.set_title(formatted);
-    update_status_pill(app, idx);
     return;
 };
 

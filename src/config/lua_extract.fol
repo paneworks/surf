@@ -29,7 +29,6 @@ fun surf_bool_option_keys(): vec[str] = {
         "access_webcam",
         "surf_useragent",
         "strict_disable_js",
-        "zen_history",
         "vim_mode",
     };
 };
@@ -42,7 +41,6 @@ fun surf_option_allowed_keys(allow_match: bol): vec[str] = {
     out.push("cookie_policies");
     out.push("default_charset");
     out.push("useragent");
-    out.push("search_engine");
     out.push("engine");
     out.push("width");
     out.push("height");
@@ -169,7 +167,7 @@ pro (SurfExtractCtx[mut, bor])extract_options_into(
         };
     } else {};
 
-    var skeys: vec[str] = { "cookie_policies", "default_charset", "useragent", "search_engine", "engine" };
+    var skeys: vec[str] = { "cookie_policies", "default_charset", "useragent", "engine" };
     var[mut] si: int = 0;
     loop (si < .len(skeys)) {
         var sk: str = skeys[si];

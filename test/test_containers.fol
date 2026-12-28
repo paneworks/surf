@@ -181,7 +181,7 @@ pro[] run_container_vim_tests(): int = {
 
     // Modal Vim NORMAL single-key actions.
     bad = bad + expect_true(
-        "vim: NORMAL single keys (j/k/h/l/d/u/G/H/L/r/R/+/-/=/o/O///n/N/c/:)",
+        "vim: NORMAL single keys (j/k/h/l/d/u/G/H/L/r/R/+/-/=/n/N)",
         ctn_vim_key(106, core::ACT_SCROLL_V, 10, "")
         and ctn_vim_key(107, core::ACT_SCROLL_V, 0 - 10, "")
         and ctn_vim_key(104, core::ACT_SCROLL_H, 0 - 10, "")
@@ -196,13 +196,8 @@ pro[] run_container_vim_tests(): int = {
         and ctn_vim_key(43, core::ACT_ZOOM, 1, "")
         and ctn_vim_key(45, core::ACT_ZOOM, 0 - 1, "")
         and ctn_vim_key(61, core::ACT_ZOOM, 0, "")
-        and ctn_vim_key(111, core::ACT_OMNIBAR_OPEN, 0, "empty")
-        and ctn_vim_key(79, core::ACT_OMNIBAR_OPEN, 0, "current")
-        and ctn_vim_key(47, core::ACT_FINDBAR_OPEN, 0, "")
         and ctn_vim_key(110, core::ACT_FIND_STEP, 1, "")
         and ctn_vim_key(78, core::ACT_FIND_STEP, 0 - 1, "")
-        and ctn_vim_key(99, core::ACT_CONTAINER_PICK, 0, "")
-        and ctn_vim_key(58, core::ACT_CMD_OPEN, 0, "")
     );
 
     // Modal Vim two-key chords and mode transitions (NORMAL <-> INSERT).
@@ -242,7 +237,7 @@ pro[] run_container_vim_tests(): int = {
         and sp_esc.kind == core::VIM_STEP_MODE_CHANGED and st_esc.mode == core::VIM_MODE_NORMAL
     );
 
-    // Ex command parser and command palette completions.
+    // Ex command parser and broker verb allowlist.
     var c_q: core::VimCommand = core::parse_vim_command(":q");
     var c_quit: core::VimCommand = core::parse_vim_command(":quit");
     var c_open: core::VimCommand = core::parse_vim_command(":o https://github.com");
@@ -251,19 +246,10 @@ pro[] run_container_vim_tests(): int = {
     var c_fwd: core::VimCommand = core::parse_vim_command(":f");
     var c_zoom: core::VimCommand = core::parse_vim_command(":z in");
     var c_ctn: core::VimCommand = core::parse_vim_command(":c work https://git.bresilla.com");
-    var c_skin: core::VimCommand = core::parse_vim_command(":skin material");
     var c_set: core::VimCommand = core::parse_vim_command(":set js off");
     var c_unk: core::VimCommand = core::parse_vim_command(":unknown");
-    var sug_all: vec[core::SourceItem] = core::vim_command_suggestions("");
-    var sug_c: vec[core::SourceItem] = core::vim_command_suggestions(std::strn::from_byte(99));
-    var[mut] sug_ok: bol = false;
-    if (.len(sug_all) >= 20 and .len(sug_c) >= 1) {
-        var s0: core::SourceItem = sug_all[0];
-        var sc0: core::SourceItem = sug_c[0];
-        sug_ok = s0.title == ":q" and sc0.title == ":container";
-    } else {};
     bad = bad + expect_true(
-        "vim: parse_vim_command and vim_command_suggestions",
+        "vim: parse_vim_command and broker verb allowlist",
         c_q.kind == core::VCMD_QUIT and (not c_q.bang)
         and c_quit.kind == core::VCMD_QUIT
         and c_open.kind == core::VCMD_OPEN and c_open.arg0 == "https://github.com"
@@ -272,10 +258,8 @@ pro[] run_container_vim_tests(): int = {
         and c_fwd.kind == core::VCMD_FORWARD
         and c_zoom.kind == core::VCMD_ZOOM and c_zoom.arg0 == "in"
         and c_ctn.kind == core::VCMD_CONTAINER and c_ctn.arg0 == "work" and c_ctn.arg1 == "https://git.bresilla.com"
-        and c_skin.kind == core::VCMD_SKIN and c_skin.arg0 == "material"
         and c_set.kind == core::VCMD_SET and c_set.arg0 == "js" and c_set.arg1 == "off"
         and c_unk.kind == core::VCMD_UNKNOWN and .len(c_unk.err) > 0
-        and sug_ok
         and ipc::broker_verb_allowed("spawn")
         and ipc::broker_verb_allowed("open")
         and ipc::broker_verb_allowed("route")

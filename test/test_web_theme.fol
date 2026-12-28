@@ -29,12 +29,6 @@ fun wt_t_has_slot(slots[bor]: vec[config::LuaPaletteSlot], idx: int, hex: str): 
     return false;
 };
 
-fun wt_t_has_cmd(items[bor]: vec[core::SourceItem], title: str): bol = {
-    var[mut] i: int = 0;
-    loop (i < .len(items)) { var it: core::SourceItem = items[i]; if (it.title == title) { return true; } else {}; i = i + 1; };
-    return false;
-};
-
 fun wt_t_has_key(keys[bor]: vec[core::KeyBind], mod_v: int, kv: int, act: int): bol = {
     var[mut] i: int = 0;
     loop (i < .len(keys)) { var k: core::KeyBind = keys[i]; if (k.mod == mod_v and k.keyval == kv and k.action == act) { return true; } else {}; i = i + 1; };
@@ -104,7 +98,7 @@ pro[] run_web_theme_tests(): int = {
         and pal_plain_lt.bg == 0xfafafa and pal_plain_lt.fg == 0x222222
     );
 
-    // Token derivation (dark 256-slot ramp, light mode) and UI palette mapping with skin/accent.
+    // Token derivation (dark 256-slot ramp, light mode, lule semantic hues).
     var tok_dk: core::WebTokens = core::derive_web_tokens([bor]pal_lule);
     var light_json: str = "{" + wt_t_kv("theme", "light") + "," + wt_t_q("special") + ":{"
     + wt_t_kv("background", "#f5f6fa") + "," + wt_t_kv("foreground", "#1c1e26") + ","
@@ -114,15 +108,6 @@ pro[] run_web_theme_tests(): int = {
     + wt_t_kv("color15", "#1c1e26") + "}}";
     var pal_lt: core::AnsiPalette = core::parse_lule_wal_json(light_json);
     var tok_lt: core::WebTokens = core::derive_web_tokens([bor]pal_lt);
-
-    var cfg_tsu: core::ThemeConfig = core::default_theme_config();
-    var ui_tsu: core::UiPalette = core::palette_to_ui_palette([bor]pal_lule, [bor]cfg_tsu);
-    var[mut] cfg_mat: core::ThemeConfig = core::default_theme_config();
-    cfg_mat.skin = core::SKIN_MATERIAL;
-    var ui_mat: core::UiPalette = core::palette_to_ui_palette([bor]pal_lule, [bor]cfg_mat);
-    var[mut] cfg_ov: core::ThemeConfig = core::default_theme_config();
-    cfg_ov.accent_hex = "#e06c75";
-    var ui_ov: core::UiPalette = core::palette_to_ui_palette([bor]pal_lule, [bor]cfg_ov);
 
     var dk_ok_bg: core::Oklch = core::rgb_to_oklch(tok_dk.bg);
     var dk_ok_s1: core::Oklch = core::rgb_to_oklch(tok_dk.s1);
@@ -141,7 +126,7 @@ pro[] run_web_theme_tests(): int = {
     var tok_lule_real: core::WebTokens = core::derive_web_tokens([bor]pal_lule_real);
 
     bad = bad + expect_true(
-        "palette: Oklch 5-tier ladder, lule semantic hues, WCAG contrast, and UI skins",
+        "palette: Oklch 5-tier ladder, lule semantic hues, and WCAG contrast",
         (not tok_dk.is_light) and tok_dk.bg == lc[0] and tok_dk.fg == lc[15]
         and tok_dk.accent == 0xff9e64 and tok_dk.on_accent == 0x11131a
         and tok_dk.sunken != tok_dk.bg and tok_dk.s1 != tok_dk.bg
@@ -155,10 +140,6 @@ pro[] run_web_theme_tests(): int = {
         and tok_lule_real.accent == 0x93e189 and tok_lule_real.bad != 0x93e189
         and tok_lule_real.fg2 == 0xa5b5a3 and tok_lule_real.muted == 0x70806d
         and tok_lule_real.accent_deep == 0x49cd37
-        and ui_tsu.skin == core::SKIN_TSUGUMORI and ui_tsu.theme_name == "lule"
-        and ui_tsu.page == 0x111318 and ui_tsu.primary == 0xff9e64 and ui_tsu.line == tok_dk.border
-        and ui_mat.skin == core::SKIN_MATERIAL and ui_mat.primary == 0xff9e64 and ui_mat.line != ui_tsu.line
-        and ui_ov.primary == 0xe06c75 and ui_ov.line_strong != ui_tsu.line_strong
     );
 
     // Web-theme host exclusion, CSS generation across all modes, and JS engine/disable builders.
@@ -290,15 +271,13 @@ pro[] run_web_theme_tests(): int = {
         and wt_t_has_slot([bor]rel_slots, 0, "#fafafa") and wt_t_has_slot([bor]rel_slots, 1, "#f52a65")
     );
 
-    // Vim :webtheme/:wt/:colors parsing, suggestions, and Ctrl+Shift+w / action_from_name bindings.
+    // Vim :webtheme/:wt/:colors parsing and Ctrl+Shift+w / action_from_name bindings.
     var c_wt_def: core::VimCommand = core::parse_vim_command(":webtheme");
     var c_wt_dyn: core::VimCommand = core::parse_vim_command(":wt dynamic");
     var c_wt_off: core::VimCommand = core::parse_vim_command(":wt off");
     var c_col_def: core::VimCommand = core::parse_vim_command(":colors");
     var c_col_rel: core::VimCommand = core::parse_vim_command(":col reload");
     var c_col_pth: core::VimCommand = core::parse_vim_command(":colors /tmp/Wal.json");
-    var sug_wt: vec[core::SourceItem] = core::vim_command_suggestions("web");
-    var sug_col: vec[core::SourceItem] = core::vim_command_suggestions("col");
     var dkeys: vec[core::KeyBind] = core::default_keys();
     var ctrl_shift: int = .bit_or(core::MOD_CTRL, core::MOD_SHIFT);
     var act_wt: vec[int] = core::action_from_name("web_theme");
@@ -306,14 +285,13 @@ pro[] run_web_theme_tests(): int = {
     if (.len(act_wt) >= 1) { act_wt_ok = act_wt[0] == core::ACT_TOGGLE_WEB_THEME; } else {};
 
     bad = bad + expect_true(
-        "vim+binds: :webtheme/:wt/:colors parsing, suggestions, Ctrl+Shift+w, and action_from_name",
+        "vim+binds: :webtheme/:wt/:colors parsing, Ctrl+Shift+w, and action_from_name",
         c_wt_def.kind == core::VCMD_WEBTHEME and c_wt_def.arg0 == "toggle"
         and c_wt_dyn.kind == core::VCMD_WEBTHEME and c_wt_dyn.arg0 == "dynamic"
         and c_wt_off.kind == core::VCMD_WEBTHEME and c_wt_off.arg0 == "off"
         and c_col_def.kind == core::VCMD_COLORS and c_col_def.arg0 == "status"
         and c_col_rel.kind == core::VCMD_COLORS and c_col_rel.arg0 == "reload"
         and c_col_pth.kind == core::VCMD_COLORS and c_col_pth.arg0 == "/tmp/Wal.json"
-        and wt_t_has_cmd([bor]sug_wt, ":webtheme") and wt_t_has_cmd([bor]sug_col, ":colors")
         and wt_t_has_key([bor]dkeys, ctrl_shift, core::GDK_KEY_w, core::ACT_TOGGLE_WEB_THEME)
         and act_wt_ok
     );
