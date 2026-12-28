@@ -104,6 +104,7 @@ static void CEF_CALLBACK app_before_cmdline(cef_app_t *self, const cef_string_t 
     append_sw(cmd, "ozone-platform", "headless"); append_sw(cmd, "disable-dev-shm-usage", NULL);
     append_sw(cmd, "password-store", "basic"); append_sw(cmd, "use-mock-keychain", NULL);
     append_sw(cmd, "change-stack-guard-on-fork", "disable");
+    append_sw(cmd, "disable-smooth-scrolling", NULL);
     append_sw(cmd, "disable-features", "OptimizationGuideOnDeviceModel,OnDeviceModelService");
     cef_release(cmd);
 }

@@ -157,6 +157,14 @@ pro (WlClient[mut, bor])handle_event(obj_id: int, opcode: int, body_off: int, bo
         if (changed) { self.emit_resize_event(); } else {};
         return;
     } else {};
+    if (obj_id == self.output_id and self.output_id != 0 and opcode == 1 and body_len >= 16) {
+        var flags: int = wl_read_u32([bor]self.rx, body_off);
+        var refresh_mhz: int = wl_read_i32([bor]self.rx, body_off + 12);
+        if (.bit_and(flags, 1) != 0 and refresh_mhz >= 24000 and refresh_mhz <= 360000) {
+            self.refresh_hz = .max(30, .min(240, (refresh_mhz + 500) / 1000));
+        } else {};
+        return;
+    } else {};
     if (obj_id == self.output_id and self.output_id != 0 and opcode == 3 and body_len >= 4) {
         var factor: int = wl_read_i32([bor]self.rx, body_off);
         if (self.frac_scale_id == 0 and factor >= 1 and factor <= 4) {

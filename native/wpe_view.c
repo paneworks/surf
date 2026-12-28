@@ -341,12 +341,22 @@ impl_engine_input_scroll(EngineRuntime *rt, uint64_t vid, uint32_t time_ms,
 {
     ViewSlot *slot = rt_find_view(rt, vid);
     WPEEvent *ev;
+    double wdx;
+    double wdy;
     if (!slot || !slot->wpe_view)
         return;
+    /* WPE WebEventFactory multiplies precise touchpad deltas by 2.5 and uses negative=down. */
+    if (precise) {
+        wdx = -dx / 2.5;
+        wdy = -dy / 2.5;
+    } else {
+        wdx = -dx;
+        wdy = -dy;
+    }
     ev = wpe_event_scroll_new(
         slot->wpe_view,
         precise ? WPE_INPUT_SOURCE_TOUCHPAD : WPE_INPUT_SOURCE_MOUSE,
-        time_ms, map_mods(mods), dx, dy,
+        time_ms, map_mods(mods), wdx, wdy,
         precise ? TRUE : FALSE, FALSE, x, y);
     wpe_view_event(slot->wpe_view, ev);
     wpe_event_unref(ev);

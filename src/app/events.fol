@@ -62,6 +62,7 @@ pro[exp] handle_wayland_events(
             } else {};
             app.dirty_present = true;
         } else if (k == wayland::WL_EV_FOCUS) {
+            if (not ev.pressed) { cancel_smooth_scroll(app); } else {};
             var aidx: int = active_client_idx([bor]app);
             if (aidx >= 0) { bridge::view_set_focus(b, app.clients[aidx].cid, ev.pressed); } else {};
         } else if (k == wayland::WL_EV_KEY_PRESS) {
@@ -115,6 +116,7 @@ pro[exp] handle_wayland_events(
             if (aidx >= 0) {
                 var[mut] stop: bol = false;
                 if (ev.pressed) {
+                    cancel_smooth_scroll(app);
                     if (app.vim.enabled and .bit_and(app.clients[aidx].hit_ctx, bridge::HIT_EDITABLE) != 0) {
                         var[mut] vs: core::VimState = app.vim;
                         vs.mode = core::VIM_MODE_INSERT;
@@ -143,10 +145,7 @@ pro[exp] handle_wayland_events(
                 bridge::input_pointer_leave(b, c.cid, ev.time_ms, ev.x, ev.y);
             } else {};
         } else if (k == wayland::WL_EV_POINTER_SCROLL) {
-            var aidx: int = active_client_idx([bor]app);
-            if (aidx >= 0) {
-                bridge::input_scroll(b, app.clients[aidx].cid, ev.time_ms, ev.mods, ev.dx, ev.dy, ev.precise, app.pointer_x, app.pointer_y);
-            } else {};
+            handle_pointer_scroll_event(b, app, [bor]ev);
         } else {};
         i = i + 1;
     };
@@ -197,6 +196,7 @@ pro handle_load_changed(
         set_uri_parameters(b, wl, app, idx, ev_uri, core::LOAD_TRANSIENT);
         app.dbus.emit_uri_changed(inst_id, ev_uri);
     } else if (ev.code == bridge::LOAD_COMMITTED) {
+        cancel_smooth_scroll(app);
         var[mut] c: ClientState = get_client([bor]app, idx);
         c.uri = ev_uri;
         c.title = ev_uri;

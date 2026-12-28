@@ -58,6 +58,7 @@ typedef struct CefViewSlot {
     char           *pending_uri, *cur_uri, *find_text;
     uint32_t        find_opts;
     double          last_x, last_y;
+    double          scroll_rem_x, scroll_rem_y;
     uint32_t        click_btn, click_time_ms;
     int             click_count;
 

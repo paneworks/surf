@@ -1,0 +1,419 @@
+// Firefox Mass-Spring-Damper (MSD) smooth scroll and APZ kinetic fling physics.
+
+con[exp] SCROLL_IDLE: int = 0;
+con[exp] SCROLL_MSD: int = 1;
+con[exp] SCROLL_FLING: int = 2;
+
+con SCROLL_FIXED_DT: flt = 0.004166666666666667;
+
+typ[exp] ScrollConfig: rec = {
+    enabled: bol,
+    keyboard_smooth: bol,
+    step_px: flt,
+    wheel_multiplier: flt,
+    touchpad_multiplier: flt,
+    spring_begin: flt,
+    spring_regular: flt,
+    spring_slowdown: flt,
+    continuous_max_delta_ms: flt,
+    slowdown_min_delta_ms: flt,
+    slowdown_min_delta_ratio: flt,
+    fling_enabled: bol,
+    fling_friction: flt,
+    fling_min_velocity: flt,
+};
+
+typ[exp] ScrollAxis: rec = {
+    prev_p: flt,
+    prev_v: flt,
+    next_p: flt,
+    next_v: flt,
+    progress: flt,
+    dest: flt,
+    spring_k: flt,
+    spring_sqrt_x2: flt,
+};
+
+typ[exp] ScrollState: rec = {
+    mode: int,
+    ax: ScrollAxis,
+    ay: ScrollAxis,
+    last_sim_us: int,
+    prev_ev_us: int,
+    prev_ev_delta_ms: flt,
+    rem_x: flt,
+    rem_y: flt,
+    tp_vx: flt,
+    tp_vy: flt,
+    tp_last_us: int,
+    fling_vx: flt,
+    fling_vy: flt,
+    pointer_x: flt,
+    pointer_y: flt,
+    mods: int,
+};
+
+typ[exp] ScrollStepOut: rec = {
+    active: bol,
+    dx: flt,
+    dy: flt,
+    x: flt,
+    y: flt,
+    mods: int,
+};
+
+fun sc_abs(x: flt): flt = { if (x < 0.0) { return 0.0 - x; } else {}; return x; };
+fun sc_clamp(x: flt, lo: flt, hi: flt): flt = {
+    if (x < lo) { return lo; } else {};
+    if (x > hi) { return hi; } else {};
+    return x;
+};
+fun sc_sqrt(x: flt): flt = { if (x <= 0.0) { return 0.0; } else {}; return .sqrt(x); };
+
+fun[exp] default_scroll_config(): ScrollConfig = {
+    return {
+        enabled = true,
+        keyboard_smooth = true,
+        step_px = 100.0,
+        wheel_multiplier = 1.0,
+        touchpad_multiplier = 1.0,
+        spring_begin = 1250.0,
+        spring_regular = 1000.0,
+        spring_slowdown = 2000.0,
+        continuous_max_delta_ms = 120.0,
+        slowdown_min_delta_ms = 12.0,
+        slowdown_min_delta_ratio = 1.3,
+        fling_enabled = true,
+        fling_friction = 0.002,
+        fling_min_velocity = 0.15,
+    };
+};
+
+fun empty_scroll_axis(): ScrollAxis = {
+    return {
+        prev_p = 0.0, prev_v = 0.0, next_p = 0.0, next_v = 0.0,
+        progress = 1.0, dest = 0.0, spring_k = 1000.0,
+        spring_sqrt_x2 = 2.0 * sc_sqrt(1000.0),
+    };
+};
+
+fun[exp] default_scroll_state(): ScrollState = {
+    return {
+        mode = SCROLL_IDLE,
+        ax = empty_scroll_axis(),
+        ay = empty_scroll_axis(),
+        last_sim_us = 0,
+        prev_ev_us = 0,
+        prev_ev_delta_ms = 0.0,
+        rem_x = 0.0,
+        rem_y = 0.0,
+        tp_vx = 0.0,
+        tp_vy = 0.0,
+        tp_last_us = 0,
+        fling_vx = 0.0,
+        fling_vy = 0.0,
+        pointer_x = 0.0,
+        pointer_y = 0.0,
+        mods = 0,
+    };
+};
+
+fun[exp] scroll_is_active(st[bor]: ScrollState): bol = {
+    return st.mode != SCROLL_IDLE;
+};
+
+fun axis_pos(a[bor]: ScrollAxis): flt = {
+    return (a.prev_p * (1.0 - a.progress)) + (a.next_p * a.progress);
+};
+
+fun axis_vel(a[bor]: ScrollAxis): flt = {
+    return (a.prev_v * (1.0 - a.progress)) + (a.next_v * a.progress);
+};
+
+fun axis_accel(a[bor]: ScrollAxis, p: flt, v: flt): flt = {
+    return ((a.dest - p) * a.spring_k) - (v * a.spring_sqrt_x2);
+};
+
+// Fixed-step RK4 integration for a critically-damped mass-spring-damper axis.
+fun axis_rk4_step(a: ScrollAxis, dt: flt): ScrollAxis = {
+    var p0: flt = a.next_p;
+    var v0: flt = a.next_v;
+    var a1_p: flt = v0;
+    var a1_v: flt = axis_accel([bor]a, p0, v0);
+    var half: flt = dt * 0.5;
+    var b_p: flt = v0 + (a1_v * half);
+    var b_v: flt = axis_accel([bor]a, p0 + (a1_p * half), b_p);
+    var c_p: flt = v0 + (b_v * half);
+    var c_v: flt = axis_accel([bor]a, p0 + (b_p * half), c_p);
+    var d_p: flt = v0 + (c_v * dt);
+    var d_v: flt = axis_accel([bor]a, p0 + (c_p * dt), d_p);
+    var dpdt: flt = (a1_p + (2.0 * (b_p + c_p)) + d_p) / 6.0;
+    var dvdt: flt = (a1_v + (2.0 * (b_v + c_v)) + d_v) / 6.0;
+    var[mut] out: ScrollAxis = a;
+    out.prev_p = p0;
+    out.prev_v = v0;
+    out.next_p = p0 + (dpdt * dt);
+    out.next_v = v0 + (dvdt * dt);
+    return out;
+};
+
+fun axis_simulate(a: ScrollAxis, dt_sec: flt): ScrollAxis = {
+    var[mut] out: ScrollAxis = a;
+    out.progress = out.progress + (dt_sec / SCROLL_FIXED_DT);
+    var[mut] steps: int = 0;
+    loop (out.progress > 1.0 and steps < 32) {
+        out = axis_rk4_step(out, SCROLL_FIXED_DT);
+        out.progress = out.progress - 1.0;
+        steps = steps + 1;
+    };
+    if (out.progress > 1.0) { out.progress = 1.0; } else {};
+    return out;
+};
+
+fun axis_is_finished(a[bor]: ScrollAxis): bol = {
+    return sc_abs(a.dest - axis_pos(a)) < 0.25 and sc_abs(axis_vel(a)) <= 2.0;
+};
+
+// Construct a non-oscillating MSD axis by clamping velocity to sqrt(k) * |dest - pos|.
+fun axis_retarget(cur_p: flt, cur_v: flt, dest: flt, spring_k: flt): ScrollAxis = {
+    var k: flt = sc_clamp(spring_k, 50.0, 10000.0);
+    var sk: flt = sc_sqrt(k);
+    var vlim: flt = sk * sc_abs(dest - cur_p);
+    var v: flt = sc_clamp(cur_v, 0.0 - vlim, vlim);
+    return {
+        prev_p = cur_p, prev_v = v, next_p = cur_p, next_v = v,
+        progress = 1.0, dest = dest, spring_k = k, spring_sqrt_x2 = 2.0 * sk,
+    };
+};
+
+// Select motion-begin, regular, or slowdown spring constant from inter-event cadence.
+pro scroll_compute_spring(st[mut, bor]: ScrollState, cfg[bor]: ScrollConfig, now_us: int): flt = {
+    if (st.prev_ev_us <= 0 or now_us <= st.prev_ev_us) {
+        st.prev_ev_us = now_us;
+        st.prev_ev_delta_ms = 0.0;
+        return cfg.spring_begin;
+    } else {};
+    var delta_ms: flt = .int_to_flt(now_us - st.prev_ev_us) / 1000.0;
+    var prev_delta: flt = st.prev_ev_delta_ms;
+    st.prev_ev_us = now_us;
+    st.prev_ev_delta_ms = delta_ms;
+    if (delta_ms >= cfg.continuous_max_delta_ms) {
+        return cfg.spring_begin;
+    } else {};
+    if (prev_delta > 0.0
+        and delta_ms >= cfg.slowdown_min_delta_ms
+        and delta_ms >= (prev_delta * cfg.slowdown_min_delta_ratio)) {
+        return cfg.spring_slowdown;
+    } else {};
+    return cfg.spring_regular;
+};
+
+pro[exp] scroll_cancel(st[mut, bor]: ScrollState): non = {
+    st.mode = SCROLL_IDLE;
+    st.ax = empty_scroll_axis();
+    st.ay = empty_scroll_axis();
+    st.rem_x = 0.0;
+    st.rem_y = 0.0;
+    st.tp_vx = 0.0;
+    st.tp_vy = 0.0;
+    st.tp_last_us = 0;
+    st.fling_vx = 0.0;
+    st.fling_vy = 0.0;
+    return;
+};
+
+// Feed a wheel or keyboard scroll pixel impulse into the MSD spring integrator.
+pro[exp] scroll_add_impulse(
+    st[mut, bor]: ScrollState,
+    cfg[bor]: ScrollConfig,
+    dx_px: flt,
+    dy_px: flt,
+    now_us: int,
+    x: flt,
+    y: flt,
+    mods: int,
+): non = {
+    var[mut] cx: flt = 0.0;
+    var[mut] cy: flt = 0.0;
+    var[mut] vx: flt = 0.0;
+    var[mut] vy: flt = 0.0;
+    var[mut] dest_x: flt = 0.0;
+    var[mut] dest_y: flt = 0.0;
+
+    if (st.mode == SCROLL_MSD) {
+        var old_x: flt = axis_pos([bor]st.ax);
+        var old_y: flt = axis_pos([bor]st.ay);
+        if (st.last_sim_us > 0 and now_us > st.last_sim_us) {
+            var dt_s: flt = sc_clamp(.int_to_flt(now_us - st.last_sim_us) / 1000000.0, 0.0, 0.05);
+            st.ax = axis_simulate(st.ax, dt_s);
+            st.ay = axis_simulate(st.ay, dt_s);
+        } else {};
+        cx = axis_pos([bor]st.ax);
+        cy = axis_pos([bor]st.ay);
+        vx = axis_vel([bor]st.ax);
+        vy = axis_vel([bor]st.ay);
+        st.rem_x = st.rem_x + (cx - old_x);
+        st.rem_y = st.rem_y + (cy - old_y);
+        dest_x = st.ax.dest;
+        dest_y = st.ay.dest;
+    } else {
+        st.rem_x = 0.0;
+        st.rem_y = 0.0;
+        st.fling_vx = 0.0;
+        st.fling_vy = 0.0;
+    };
+
+    if (dx_px != 0.0) {
+        if (((dest_x - cx) * dx_px) < 0.0) {
+            dest_x = cx + dx_px;
+            vx = 0.0;
+            st.rem_x = 0.0;
+        } else {
+            dest_x = dest_x + dx_px;
+        };
+    } else {};
+    if (dy_px != 0.0) {
+        if (((dest_y - cy) * dy_px) < 0.0) {
+            dest_y = cy + dy_px;
+            vy = 0.0;
+            st.rem_y = 0.0;
+        } else {
+            dest_y = dest_y + dy_px;
+        };
+    } else {};
+
+    var k: flt = scroll_compute_spring(st, cfg, now_us);
+    st.ax = axis_retarget(cx, vx, dest_x, k);
+    st.ay = axis_retarget(cy, vy, dest_y, k);
+    st.mode = SCROLL_MSD;
+    st.last_sim_us = now_us;
+    st.pointer_x = x;
+    st.pointer_y = y;
+    st.mods = mods;
+    return;
+};
+
+// Track direct 1:1 touchpad movement and update EMA release velocity for kinetic fling.
+pro[exp] scroll_touchpad_sample(
+    st[mut, bor]: ScrollState,
+    cfg[bor]: ScrollConfig,
+    dx_px: flt,
+    dy_px: flt,
+    now_us: int,
+    x: flt,
+    y: flt,
+    mods: int,
+): ScrollStepOut = {
+    var sdx: flt = dx_px * cfg.touchpad_multiplier;
+    var sdy: flt = dy_px * cfg.touchpad_multiplier;
+    if (st.mode != SCROLL_IDLE) {
+        st.mode = SCROLL_IDLE;
+        st.ax = empty_scroll_axis();
+        st.ay = empty_scroll_axis();
+        st.rem_x = 0.0;
+        st.rem_y = 0.0;
+        st.fling_vx = 0.0;
+        st.fling_vy = 0.0;
+    } else {};
+    if (st.tp_last_us > 0 and now_us > st.tp_last_us) {
+        var dt_ms: flt = .int_to_flt(now_us - st.tp_last_us) / 1000.0;
+        if (dt_ms >= 0.5 and dt_ms <= 80.0) {
+            var ivx: flt = sc_clamp(sdx / dt_ms, 0.0 - 12.0, 12.0);
+            var ivy: flt = sc_clamp(sdy / dt_ms, 0.0 - 12.0, 12.0);
+            st.tp_vx = (st.tp_vx * 0.55) + (ivx * 0.45);
+            st.tp_vy = (st.tp_vy * 0.55) + (ivy * 0.45);
+        } else if (dt_ms > 80.0) {
+            st.tp_vx = 0.0;
+            st.tp_vy = 0.0;
+        } else {};
+    } else {};
+    st.tp_last_us = now_us;
+    st.pointer_x = x;
+    st.pointer_y = y;
+    st.mods = mods;
+    return { active = false, dx = sdx, dy = sdy, x = x, y = y, mods = mods };
+};
+
+// Start exponential APZ kinetic fling when touchpad fingers lift with sufficient velocity.
+pro[exp] scroll_touchpad_stop(
+    st[mut, bor]: ScrollState,
+    cfg[bor]: ScrollConfig,
+    now_us: int,
+    x: flt,
+    y: flt,
+    mods: int,
+): non = {
+    if (cfg.fling_enabled and st.tp_last_us > 0 and now_us >= st.tp_last_us and (now_us - st.tp_last_us) <= 80000) {
+        var spd: flt = sc_sqrt((st.tp_vx * st.tp_vx) + (st.tp_vy * st.tp_vy));
+        if (spd >= cfg.fling_min_velocity) {
+            st.mode = SCROLL_FLING;
+            st.fling_vx = st.tp_vx;
+            st.fling_vy = st.tp_vy;
+            st.last_sim_us = now_us;
+            st.pointer_x = x;
+            st.pointer_y = y;
+            st.mods = mods;
+        } else {};
+    } else {};
+    st.tp_vx = 0.0;
+    st.tp_vy = 0.0;
+    st.tp_last_us = 0;
+    return;
+};
+
+// Advance active MSD or kinetic fling animation to now_us and return pixel deltas.
+pro[exp] scroll_step(st[mut, bor]: ScrollState, cfg[bor]: ScrollConfig, now_us: int): ScrollStepOut = {
+    if (st.mode == SCROLL_IDLE) {
+        return { active = false, dx = 0.0, dy = 0.0, x = st.pointer_x, y = st.pointer_y, mods = st.mods };
+    } else {};
+
+    var[mut] dt_us: int = 0;
+    if (st.last_sim_us > 0 and now_us > st.last_sim_us) {
+        dt_us = now_us - st.last_sim_us;
+    } else {};
+    st.last_sim_us = now_us;
+
+    if (st.mode == SCROLL_MSD) {
+        var dt_sec: flt = sc_clamp(.int_to_flt(dt_us) / 1000000.0, 0.0, 0.05);
+        var old_x: flt = axis_pos([bor]st.ax);
+        var old_y: flt = axis_pos([bor]st.ay);
+        if (dt_sec > 0.0) {
+            st.ax = axis_simulate(st.ax, dt_sec);
+            st.ay = axis_simulate(st.ay, dt_sec);
+        } else {};
+        var new_x: flt = axis_pos([bor]st.ax);
+        var new_y: flt = axis_pos([bor]st.ay);
+        var[mut] dx: flt = (new_x - old_x) + st.rem_x;
+        var[mut] dy: flt = (new_y - old_y) + st.rem_y;
+        st.rem_x = 0.0;
+        st.rem_y = 0.0;
+        if (axis_is_finished([bor]st.ax) and axis_is_finished([bor]st.ay)) {
+            dx = dx + (st.ax.dest - new_x);
+            dy = dy + (st.ay.dest - new_y);
+            st.mode = SCROLL_IDLE;
+            st.ax = empty_scroll_axis();
+            st.ay = empty_scroll_axis();
+        } else {};
+        return { active = st.mode != SCROLL_IDLE, dx = dx, dy = dy, x = st.pointer_x, y = st.pointer_y, mods = st.mods };
+    } else {};
+
+    var dt_ms: flt = sc_clamp(.int_to_flt(dt_us) / 1000.0, 0.0, 50.0);
+    if (dt_ms <= 0.0) {
+        return { active = true, dx = 0.0, dy = 0.0, x = st.pointer_x, y = st.pointer_y, mods = st.mods };
+    } else {};
+    var fr: flt = sc_clamp(cfg.fling_friction, 0.0002, 0.05);
+    var k: flt = 0.0 - .ln(1.0 - fr);
+    var decay: flt = .exp(0.0 - (k * dt_ms));
+    var scale: flt = (1.0 - decay) / k;
+    var dx: flt = st.fling_vx * scale;
+    var dy: flt = st.fling_vy * scale;
+    st.fling_vx = st.fling_vx * decay;
+    st.fling_vy = st.fling_vy * decay;
+    var spd: flt = sc_sqrt((st.fling_vx * st.fling_vx) + (st.fling_vy * st.fling_vy));
+    if (spd < 0.03) {
+        st.mode = SCROLL_IDLE;
+        st.fling_vx = 0.0;
+        st.fling_vy = 0.0;
+    } else {};
+    return { active = st.mode != SCROLL_IDLE, dx = dx, dy = dy, x = st.pointer_x, y = st.pointer_y, mods = st.mods };
+};

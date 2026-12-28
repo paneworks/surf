@@ -173,7 +173,7 @@ pro (SurfExtractCtx[mut, bor])extract_all(v[mut, bor]: lheap::Vm): non = {
     var top_keys: vec[str] = {
         "options", "paths", "commands", "keys", "uri_rules", "styles", "certs",
         "sandbox", "containers", "container", "on",
-        "colors", "web_theme", "color", "watch", "adblock", "marks_file",
+        "colors", "web_theme", "color", "watch", "adblock", "scroll", "marks_file",
         "exec", "read_file", "file_exists", "env",
     };
     self.check_known_keys([bor]v, mod_tid, "surf", [bor]top_keys);

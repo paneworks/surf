@@ -377,6 +377,9 @@ pro[exp] run_browser(cli_res: cli::CliResult): int = {
         adblock_store_dir = "",
         marks_path = "",
         marks = {},
+        scroll_cfg = core::default_scroll_config(),
+        scroll = core::default_scroll_state(),
+        scroll_last_dispatch_us = 0,
     };
 
     sync_app_extras_from_patch([mut, bor]app, [bor]extras_patch);
@@ -423,11 +426,11 @@ pro[exp] run_browser(cli_res: cli::CliResult): int = {
 
     loop (app.running and not app.want_quit and not wl.closed and .len(app.clients) > 0) {
         var extra_fds: vec[int] = collect_poll_fds([bor]wl, [bor]app);
-        var[mut] timeout_ms: int = 100;
-        if (app.dirty_present or app.engine_frame_pending or app.prompt.active) { timeout_ms = 16; } else {};
+        var timeout_ms: int = scroll_poll_timeout_ms([bor]wl, [bor]app);
         var _mask: int = bridge::poll_step([bor]b, [bor]extra_fds, timeout_ms);
 
         handle_wayland_events([bor]b, [mut, bor]wl, [mut, bor]comp, [mut, bor]app);
+        tick_smooth_scroll([bor]b, [bor]wl, [mut, bor]app);
 
         loop (true) {
             var ev: bridge::BridgeEvent = bridge::next_event([bor]b);

@@ -39,6 +39,7 @@ pro[exp] sync_app_extras_from_patch(app[mut, bor]: App, ep[bor]: config::LuaExtr
     if (.len(base_dir) > 0) { def_mk = std::path::join(base_dir, "marks.tsv"); } else {};
     app.marks_path = extras_expand_or_default(ep.marks_file, app.home_dir, def_mk);
     app.marks = core::load_marks(app.marks_path);
+    sync_app_scroll_from_patch(app, [bor]ep.scroll);
     return;
 };
 

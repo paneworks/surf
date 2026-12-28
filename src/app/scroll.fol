@@ -1,0 +1,165 @@
+// Vsync-paced Firefox MSD smooth scroll and touchpad kinetic fling controller.
+
+pro scroll_now_us(): int = {
+    var ns: u64 = std::time::monotonic_ns();
+    var ns_i: int = .narrow(ns) || 0;
+    if (ns_i > 0) { return ns_i / 1000; } else {};
+    return std::time::now_ms() * 1000;
+};
+
+pro[exp] sync_app_scroll_from_patch(app[mut, bor]: App, sp[bor]: config::LuaScrollPatch): non = {
+    var[mut] sc: core::ScrollConfig = core::default_scroll_config();
+    if (sp.has_enabled) { sc.enabled = sp.enabled; } else {};
+    if (sp.has_keyboard_smooth) { sc.keyboard_smooth = sp.keyboard_smooth; } else {};
+    if (sp.has_step_px and sp.step_px >= 10.0 and sp.step_px <= 1000.0) { sc.step_px = sp.step_px; } else {};
+    if (sp.has_wheel_multiplier and sp.wheel_multiplier >= 0.1 and sp.wheel_multiplier <= 10.0) {
+        sc.wheel_multiplier = sp.wheel_multiplier;
+    } else {};
+    if (sp.has_touchpad_multiplier and sp.touchpad_multiplier >= 0.1 and sp.touchpad_multiplier <= 10.0) {
+        sc.touchpad_multiplier = sp.touchpad_multiplier;
+    } else {};
+    if (sp.has_spring_begin and sp.spring_begin >= 50.0 and sp.spring_begin <= 10000.0) {
+        sc.spring_begin = sp.spring_begin;
+    } else {};
+    if (sp.has_spring_regular and sp.spring_regular >= 50.0 and sp.spring_regular <= 10000.0) {
+        sc.spring_regular = sp.spring_regular;
+    } else {};
+    if (sp.has_spring_slowdown and sp.spring_slowdown >= 50.0 and sp.spring_slowdown <= 10000.0) {
+        sc.spring_slowdown = sp.spring_slowdown;
+    } else {};
+    if (sp.has_fling_enabled) { sc.fling_enabled = sp.fling_enabled; } else {};
+    if (sp.has_fling_friction and sp.fling_friction >= 0.0002 and sp.fling_friction <= 0.05) {
+        sc.fling_friction = sp.fling_friction;
+    } else {};
+    app.scroll_cfg = sc;
+    return;
+};
+
+pro[exp] cancel_smooth_scroll(app[mut, bor]: App): non = {
+    core::scroll_cancel([mut, bor]app.scroll);
+    app.scroll_last_dispatch_us = 0;
+    return;
+};
+
+fun wheel_notches_from_event(ev[bor]: wayland::WlEvent, horiz: bol): flt = {
+    if (horiz) {
+        if (ev.scroll_v120_x != 0) { return .int_to_flt(ev.scroll_v120_x) / 120.0; } else {};
+        return ev.dx / 15.0;
+    } else {};
+    if (ev.scroll_v120_y != 0) { return .int_to_flt(ev.scroll_v120_y) / 120.0; } else {};
+    return ev.dy / 15.0;
+};
+
+// Route Wayland pointer scroll events through touchpad 1:1/fling or MSD wheel physics.
+pro[exp] handle_pointer_scroll_event(
+    b[bor]: bridge::Bridge,
+    app[mut, bor]: App,
+    ev[bor]: wayland::WlEvent,
+): non = {
+    var aidx: int = active_client_idx([bor]app);
+    if (aidx < 0) { return; } else {};
+    var cid: int = app.clients[aidx].cid;
+    var now_us: int = scroll_now_us();
+    var ctrl_down: bol = .bit_and(ev.mods, wayland::WL_MOD_CTRL) != 0;
+
+    if (ctrl_down or not app.scroll_cfg.enabled) {
+        cancel_smooth_scroll(app);
+        var nx: flt = wheel_notches_from_event(ev, true);
+        var ny: flt = wheel_notches_from_event(ev, false);
+        if (nx != 0.0 or ny != 0.0) {
+            bridge::input_scroll(b, cid, ev.time_ms, ev.mods, nx, ny, false, app.pointer_x, app.pointer_y);
+        } else {};
+        return;
+    } else {};
+
+    var is_tp: bol = ev.precise
+        or ev.scroll_source == wayland::WL_SCROLL_SRC_FINGER
+        or ev.scroll_source == wayland::WL_SCROLL_SRC_CONTINUOUS;
+    if (is_tp) {
+        if (ev.dx != 0.0 or ev.dy != 0.0) {
+            var s: core::ScrollStepOut = core::scroll_touchpad_sample(
+                [mut, bor]app.scroll, [bor]app.scroll_cfg,
+                ev.dx, ev.dy, now_us, app.pointer_x, app.pointer_y, ev.mods,
+            );
+            bridge::input_scroll(b, cid, ev.time_ms, ev.mods, s.dx, s.dy, true, app.pointer_x, app.pointer_y);
+        } else {};
+        if (ev.scroll_stop) {
+            core::scroll_touchpad_stop(
+                [mut, bor]app.scroll, [bor]app.scroll_cfg,
+                now_us, app.pointer_x, app.pointer_y, ev.mods,
+            );
+            app.scroll_last_dispatch_us = now_us;
+        } else {};
+        return;
+    } else {};
+
+    var nx: flt = wheel_notches_from_event(ev, true);
+    var ny: flt = wheel_notches_from_event(ev, false);
+    if (nx == 0.0 and ny == 0.0) { return; } else {};
+    var px_scale: flt = app.scroll_cfg.step_px * app.scroll_cfg.wheel_multiplier;
+    var was_idle: bol = not core::scroll_is_active([bor]app.scroll);
+    core::scroll_add_impulse(
+        [mut, bor]app.scroll, [bor]app.scroll_cfg,
+        nx * px_scale, ny * px_scale, now_us, app.pointer_x, app.pointer_y, ev.mods,
+    );
+    if (was_idle) {
+        app.scroll_last_dispatch_us = 0;
+    } else {};
+    return;
+};
+
+// Feed a keyboard/Vim scroll delta into the MSD spring engine at the viewport center.
+pro[exp] scroll_view_impulse(
+    wl[bor]: wayland::WlClient,
+    app[mut, bor]: App,
+    dx_px: flt,
+    dy_px: flt,
+): non = {
+    var now_us: int = scroll_now_us();
+    var cx: flt = .int_to_flt(.max(1, wl.logical_w)) * 0.5;
+    var cy: flt = .int_to_flt(.max(1, wl.logical_h)) * 0.5;
+    var was_idle: bol = not core::scroll_is_active([bor]app.scroll);
+    core::scroll_add_impulse(
+        [mut, bor]app.scroll, [bor]app.scroll_cfg,
+        dx_px, dy_px, now_us, cx, cy, 0,
+    );
+    if (was_idle) { app.scroll_last_dispatch_us = 0; } else {};
+    return;
+};
+
+// Step active MSD or fling physics once per compositor vblank and dispatch pixel deltas.
+pro[exp] tick_smooth_scroll(
+    b[bor]: bridge::Bridge,
+    wl[bor]: wayland::WlClient,
+    app[mut, bor]: App,
+): non = {
+    if (not core::scroll_is_active([bor]app.scroll)) { return; } else {};
+    var aidx: int = active_client_idx([bor]app);
+    if (aidx < 0) { cancel_smooth_scroll(app); return; } else {};
+    var now_us: int = scroll_now_us();
+    var hz: int = .max(30, .min(240, wl.refresh_hz));
+    var frame_us: int = 1000000 / hz;
+    if (app.scroll_last_dispatch_us > 0) {
+        var since: int = now_us - app.scroll_last_dispatch_us;
+        if (wl.frame_pending and since < frame_us) { return; } else {};
+        if (not wl.frame_pending and since < (frame_us / 2)) { return; } else {};
+    } else {};
+    var step: core::ScrollStepOut = core::scroll_step([mut, bor]app.scroll, [bor]app.scroll_cfg, now_us);
+    app.scroll_last_dispatch_us = now_us;
+    if (step.dx != 0.0 or step.dy != 0.0) {
+        bridge::input_scroll(
+            b, app.clients[aidx].cid, now_us / 1000, step.mods,
+            step.dx, step.dy, true, step.x, step.y,
+        );
+    } else {};
+    return;
+};
+
+fun[exp] scroll_poll_timeout_ms(wl[bor]: wayland::WlClient, app[bor]: App): int = {
+    if (core::scroll_is_active([bor]app.scroll)) {
+        var hz: int = .max(30, .min(240, wl.refresh_hz));
+        return .max(1, 1000 / (hz * 2));
+    } else {};
+    if (app.dirty_present or app.engine_frame_pending or app.prompt.active) { return 8; } else {};
+    return 100;
+};

@@ -24,6 +24,11 @@ con[exp] WL_MOD_CTRL: int = 4;
 con[exp] WL_MOD_ALT: int = 8;
 con[exp] WL_MOD_SUPER: int = 64;
 
+con[exp] WL_SCROLL_SRC_WHEEL: int = 0;
+con[exp] WL_SCROLL_SRC_FINGER: int = 1;
+con[exp] WL_SCROLL_SRC_CONTINUOUS: int = 2;
+con[exp] WL_SCROLL_SRC_WHEEL_TILT: int = 3;
+
 typ[exp] WlEvent: rec = {
     kind: int,
     time_ms: int,
@@ -33,6 +38,10 @@ typ[exp] WlEvent: rec = {
     button: int,
     pressed: bol,
     precise: bol,
+    scroll_stop: bol,
+    scroll_source: int,
+    scroll_v120_x: int,
+    scroll_v120_y: int,
     x: flt,
     y: flt,
     dx: flt,
@@ -110,6 +119,7 @@ typ[exp] WlClient: rec = {
     pending_w: int,
     pending_h: int,
     scale_120: int,
+    refresh_hz: int,
     applied_vp_w: int,
     applied_vp_h: int,
     applied_buf_scale: int,
@@ -125,6 +135,11 @@ typ[exp] WlClient: rec = {
     scroll_time: int,
     scroll_pending: bol,
     scroll_precise: bol,
+    scroll_source: int,
+    scroll_stop: bol,
+    scroll_v120_x: int,
+    scroll_v120_y: int,
+    scroll_has_v120: bol,
     mods: int,
     last_serial: int,
     pointer_enter_serial: int,
@@ -139,7 +154,8 @@ typ[exp] WlClient: rec = {
 fun wl_empty_event(kind: int): WlEvent = {
     return {
         kind = kind, time_ms = 0, mods = 0, keycode = 0, keyval = 0, button = 0,
-        pressed = false, precise = false, x = 0.0, y = 0.0, dx = 0.0, dy = 0.0,
+        pressed = false, precise = false, scroll_stop = false, scroll_source = 0,
+        scroll_v120_x = 0, scroll_v120_y = 0, x = 0.0, y = 0.0, dx = 0.0, dy = 0.0,
         width = 0, height = 0, text = "",
     };
 };
@@ -340,11 +356,12 @@ pro[exp] wl_open(app_id: str, title: str, init_w: int, init_h: int): WlClient = 
         shm_buf0_id = 0, shm_map0 = 0, shm_w0 = 0, shm_h0 = 0, shm_busy0 = false,
         shm_buf1_id = 0, shm_map1 = 0, shm_w1 = 0, shm_h1 = 0, shm_busy1 = false,
         width = w0, height = h0, logical_w = w0, logical_h = h0,
-        pending_w = 0, pending_h = 0, scale_120 = 120,
+        pending_w = 0, pending_h = 0, scale_120 = 120, refresh_hz = 60,
         applied_vp_w = 0, applied_vp_h = 0, applied_buf_scale = 1,
         focused = false, configured = false, closed = true, fullscreen = false,
         pointer_entered = false, pointer_x = 0.0, pointer_y = 0.0,
         scroll_dx = 0.0, scroll_dy = 0.0, scroll_time = 0, scroll_pending = false, scroll_precise = false,
+        scroll_source = 0, scroll_stop = false, scroll_v120_x = 0, scroll_v120_y = 0, scroll_has_v120 = false,
         mods = 0, last_serial = 0, pointer_enter_serial = 0,
         rx = {}, rx_fds = {}, xkb = xkb_open(), events = {},
         clip_owned = "", prim_owned = "",

@@ -68,6 +68,9 @@ typ[exp] App: rec = {
     adblock_store_dir: str,
     marks_path: str,
     marks: vec[core::QuickMark],
+    scroll_cfg: core::ScrollConfig,
+    scroll: core::ScrollState,
+    scroll_last_dispatch_us: int,
 };
 
 // Read the current process PID from /proc/self/status.

@@ -124,10 +124,72 @@ pro test_vim_power_and_lua_extras(): int = {
     return bad;
 };
 
+pro test_firefox_msd_and_fling_scroll(): int = {
+    var[mut] bad: int = 0;
+    var cfg: core::ScrollConfig = core::default_scroll_config();
+    var[mut] st: core::ScrollState = core::default_scroll_state();
+
+    // Single wheel impulse of 100px converges monotonically without overshoot.
+    core::scroll_add_impulse([mut, bor]st, [bor]cfg, 0.0, 100.0, 1000000, 100.0, 100.0, 0);
+    var[mut] total_y: flt = 0.0;
+    var[mut] max_y: flt = 0.0;
+    var[mut] t_us: int = 1000000;
+    var[mut] frames: int = 0;
+    loop (core::scroll_is_active([bor]st) and frames < 120) {
+        t_us = t_us + 8333;
+        var s: core::ScrollStepOut = core::scroll_step([mut, bor]st, [bor]cfg, t_us);
+        total_y = total_y + s.dy;
+        if (total_y > max_y) { max_y = total_y; } else {};
+        frames = frames + 1;
+    };
+    bad = bad + expect_true("msd single impulse settles at 100px with zero overshoot",
+        not core::scroll_is_active([bor]st)
+        and total_y > 99.5 and total_y < 100.5
+        and max_y <= 100.5 and frames >= 8 and frames <= 60
+    );
+
+    // Direction reversal resets destination cleanly without fighting momentum.
+    core::scroll_add_impulse([mut, bor]st, [bor]cfg, 0.0, 200.0, 2000000, 100.0, 100.0, 0);
+    var _s1: core::ScrollStepOut = core::scroll_step([mut, bor]st, [bor]cfg, 2016000);
+    core::scroll_add_impulse([mut, bor]st, [bor]cfg, 0.0, 0.0 - 100.0, 2032000, 100.0, 100.0, 0);
+    var s_rev: core::ScrollStepOut = core::scroll_step([mut, bor]st, [bor]cfg, 2048000);
+    bad = bad + expect_true("msd direction reversal immediately moves upward", s_rev.dy < 0.0);
+
+    // Touchpad 1:1 tracking plus APZ kinetic fling on release.
+    core::scroll_cancel([mut, bor]st);
+    var _t0: core::ScrollStepOut = core::scroll_touchpad_sample([mut, bor]st, [bor]cfg, 0.0, 16.0, 3000000, 50.0, 50.0, 0);
+    var t1: core::ScrollStepOut = core::scroll_touchpad_sample([mut, bor]st, [bor]cfg, 0.0, 16.0, 3008000, 50.0, 50.0, 0);
+    var _t2: core::ScrollStepOut = core::scroll_touchpad_sample([mut, bor]st, [bor]cfg, 0.0, 16.0, 3016000, 50.0, 50.0, 0);
+    core::scroll_touchpad_stop([mut, bor]st, [bor]cfg, 3020000, 50.0, 50.0, 0);
+    var fl1: core::ScrollStepOut = core::scroll_step([mut, bor]st, [bor]cfg, 3028000);
+    var fl2: core::ScrollStepOut = core::scroll_step([mut, bor]st, [bor]cfg, 3036000);
+    bad = bad + expect_true("touchpad 1:1 and APZ kinetic fling decelerates smoothly",
+        t1.dy == 16.0 and fl1.dy > 0.0 and fl2.dy > 0.0 and fl2.dy < fl1.dy
+    );
+
+    // Lua surf.scroll configuration extraction.
+    var nl: str = .byte_to_str(10);
+    var src: str = "local surf = require('surf')" + nl
+        + "surf.scroll.enabled = true" + nl
+        + "surf.scroll.step_px = 120" + nl
+        + "surf.scroll.spring_regular = 800" + nl
+        + "surf.scroll.fling_friction = 0.003" + nl;
+    var res: config::LuaConfigResult = config::eval_lua_config_str(src, "scroll.lua");
+    bad = bad + expect_true("lua extracts surf.scroll options cleanly",
+        res.ok and .len(res.diags) == 0
+        and res.extras.scroll.has_enabled and res.extras.scroll.enabled
+        and res.extras.scroll.has_step_px and res.extras.scroll.step_px == 120.0
+        and res.extras.scroll.has_spring_regular and res.extras.scroll.spring_regular == 800.0
+        and res.extras.scroll.has_fling_friction and res.extras.scroll.fling_friction > 0.0029
+    );
+    return bad;
+};
+
 pro[exp] run_extras_tests(): int = {
     var[mut] bad: int = 0;
     bad = bad + test_adblock_and_marks();
     bad = bad + test_hints_and_dark_fast_path();
     bad = bad + test_vim_power_and_lua_extras();
+    bad = bad + test_firefox_msd_and_fling_scroll();
     return bad;
 };

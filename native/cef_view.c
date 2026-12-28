@@ -72,7 +72,7 @@ uint64_t impl_cef_view_create(EngineRuntime *rt, uint32_t ephemeral,
     wi.size = sizeof(wi); wi.windowless_rendering_enabled = 1;
     wi.runtime_style = CEF_RUNTIME_STYLE_ALLOY;
     wi.bounds = (cef_rect_t){ 0, 0, s->width, s->height };
-    bs.size = sizeof(bs); bs.windowless_frame_rate = 60;
+    bs.size = sizeof(bs); bs.windowless_frame_rate = 120;
     cef_cstr_set(&url, "about:blank");
     cef_add_ref(s->client);
     cef_browser_host_create_browser(&wi, s->client, &url, &bs, NULL, rctx);
@@ -225,14 +225,30 @@ void impl_cef_input_pointer_leave(EngineRuntime *rt, uint64_t vid, uint32_t time
 void impl_cef_input_scroll(EngineRuntime *rt, uint64_t vid, uint32_t time_ms,
                            uint32_t mods, double dx, double dy, uint32_t precise,
                            double x, double y) {
-    cef_browser_host_t *host = slot_host(cef_rt_find_view(rt, vid));
+    CefViewSlot *s = cef_rt_find_view(rt, vid);
+    cef_browser_host_t *host = slot_host(s);
     cef_mouse_event_t me = { (int)lrint(x), (int)lrint(y), cef_map_mods(mods) };
-    double sc = precise ? 2.0 : 8.0;
-    int ix = (int)lrint(-dx * sc), iy = (int)lrint(-dy * sc);
+    int ix, iy;
     (void)time_ms;
     if (!host) return;
-    if (ix == 0 && dx != 0.0) ix = (dx > 0.0) ? -1 : 1;
-    if (iy == 0 && dy != 0.0) iy = (dy > 0.0) ? -1 : 1;
+    if (precise) {
+        if ((s->scroll_rem_x * (-dx)) < 0.0) s->scroll_rem_x = 0.0;
+        if ((s->scroll_rem_y * (-dy)) < 0.0) s->scroll_rem_y = 0.0;
+        s->scroll_rem_x -= dx;
+        s->scroll_rem_y -= dy;
+        ix = (int)trunc(s->scroll_rem_x);
+        iy = (int)trunc(s->scroll_rem_y);
+        s->scroll_rem_x -= (double)ix;
+        s->scroll_rem_y -= (double)iy;
+        if (ix == 0 && iy == 0) { cef_release(host); return; }
+    } else {
+        s->scroll_rem_x = 0.0;
+        s->scroll_rem_y = 0.0;
+        ix = (int)lrint(-dx * 100.0);
+        iy = (int)lrint(-dy * 100.0);
+        if (ix == 0 && dx != 0.0) ix = (dx > 0.0) ? -1 : 1;
+        if (iy == 0 && dy != 0.0) iy = (dy > 0.0) ? -1 : 1;
+    }
     host->send_mouse_wheel_event(host, &me, ix, iy);
     cef_release(host);
 }

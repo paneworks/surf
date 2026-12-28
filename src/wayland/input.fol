@@ -344,7 +344,41 @@ pro (WlClient[mut, bor])handle_pointer_event(opcode: int, body_off: int, body_le
     } else {};
     if (opcode == 6 and body_len >= 4) {
         var src: int = wl_read_u32([bor]self.rx, body_off);
-        self.scroll_precise = (src == 1 or src == 2);
+        self.scroll_source = src;
+        self.scroll_precise = (src == WL_SCROLL_SRC_FINGER or src == WL_SCROLL_SRC_CONTINUOUS);
+        return;
+    } else {};
+    if (opcode == 7 and body_len >= 8) {
+        self.scroll_time = wl_read_u32([bor]self.rx, body_off);
+        self.scroll_stop = true;
+        self.scroll_pending = true;
+        return;
+    } else {};
+    if (opcode == 8 and body_len >= 8) {
+        var axis: int = wl_read_u32([bor]self.rx, body_off);
+        var disc: int = wl_read_i32([bor]self.rx, body_off + 4);
+        if (not self.scroll_has_v120) {
+            if (axis == 0) {
+                self.scroll_v120_y = self.scroll_v120_y + (disc * 120);
+                self.scroll_pending = true;
+            } else if (axis == 1) {
+                self.scroll_v120_x = self.scroll_v120_x + (disc * 120);
+                self.scroll_pending = true;
+            } else {};
+        } else {};
+        return;
+    } else {};
+    if (opcode == 9 and body_len >= 8) {
+        var axis: int = wl_read_u32([bor]self.rx, body_off);
+        var v120: int = wl_read_i32([bor]self.rx, body_off + 4);
+        self.scroll_has_v120 = true;
+        if (axis == 0) {
+            self.scroll_v120_y = self.scroll_v120_y + v120;
+            self.scroll_pending = true;
+        } else if (axis == 1) {
+            self.scroll_v120_x = self.scroll_v120_x + v120;
+            self.scroll_pending = true;
+        } else {};
         return;
     } else {};
     if (opcode == 5) {
@@ -353,6 +387,10 @@ pro (WlClient[mut, bor])handle_pointer_event(opcode: int, body_off: int, body_le
             ev.time_ms = self.scroll_time;
             ev.mods = self.mods;
             ev.precise = self.scroll_precise;
+            ev.scroll_stop = self.scroll_stop;
+            ev.scroll_source = self.scroll_source;
+            ev.scroll_v120_x = self.scroll_v120_x;
+            ev.scroll_v120_y = self.scroll_v120_y;
             ev.x = self.pointer_x;
             ev.y = self.pointer_y;
             ev.dx = self.scroll_dx;
@@ -362,6 +400,11 @@ pro (WlClient[mut, bor])handle_pointer_event(opcode: int, body_off: int, body_le
             self.scroll_dy = 0.0;
             self.scroll_pending = false;
             self.scroll_precise = false;
+            self.scroll_source = 0;
+            self.scroll_stop = false;
+            self.scroll_v120_x = 0;
+            self.scroll_v120_y = 0;
+            self.scroll_has_v120 = false;
         } else {};
         return;
     } else {};

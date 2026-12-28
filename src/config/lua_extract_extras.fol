@@ -1,4 +1,4 @@
-// Lua config patch types and extractors for surf.adblock and surf.marks_file.
+// Lua config patch types and extractors for surf.adblock, surf.scroll, and surf.marks_file.
 
 typ[exp] LuaAdblockPatch: rec = {
     has_enabled: bol,
@@ -8,8 +8,32 @@ typ[exp] LuaAdblockPatch: rec = {
     lists: vec[str],
 };
 
+typ[exp] LuaScrollPatch: rec = {
+    has_enabled: bol,
+    enabled: bol,
+    has_keyboard_smooth: bol,
+    keyboard_smooth: bol,
+    has_step_px: bol,
+    step_px: flt,
+    has_wheel_multiplier: bol,
+    wheel_multiplier: flt,
+    has_touchpad_multiplier: bol,
+    touchpad_multiplier: flt,
+    has_spring_begin: bol,
+    spring_begin: flt,
+    has_spring_regular: bol,
+    spring_regular: flt,
+    has_spring_slowdown: bol,
+    spring_slowdown: flt,
+    has_fling_enabled: bol,
+    fling_enabled: bol,
+    has_fling_friction: bol,
+    fling_friction: flt,
+};
+
 typ[exp] LuaExtrasPatch: rec = {
     adblock: LuaAdblockPatch,
+    scroll: LuaScrollPatch,
     marks_file: str,
 };
 
@@ -23,20 +47,89 @@ fun[exp] empty_lua_adblock_patch(): LuaAdblockPatch = {
     };
 };
 
+fun[exp] empty_lua_scroll_patch(): LuaScrollPatch = {
+    return {
+        has_enabled = false, enabled = true,
+        has_keyboard_smooth = false, keyboard_smooth = true,
+        has_step_px = false, step_px = 100.0,
+        has_wheel_multiplier = false, wheel_multiplier = 1.0,
+        has_touchpad_multiplier = false, touchpad_multiplier = 1.0,
+        has_spring_begin = false, spring_begin = 1250.0,
+        has_spring_regular = false, spring_regular = 1000.0,
+        has_spring_slowdown = false, spring_slowdown = 2000.0,
+        has_fling_enabled = false, fling_enabled = true,
+        has_fling_friction = false, fling_friction = 0.002,
+    };
+};
+
 fun[exp] empty_lua_extras_patch(): LuaExtrasPatch = {
     return {
         adblock = empty_lua_adblock_patch(),
+        scroll = empty_lua_scroll_patch(),
         marks_file = "",
     };
 };
 
-// Pre-register the surf.adblock subtable on the surf module table.
+// Pre-register surf.adblock and surf.scroll subtables on the surf module table.
 pro register_extras_api(v[mut, bor]: lheap::Vm, mod_tid: int): non = {
     var _ab: int = set_sub_table(v, mod_tid, "adblock", 0, 8);
+    var _sc: int = set_sub_table(v, mod_tid, "scroll", 0, 12);
     return;
 };
 
-// Extract surf.adblock.{enabled, block, allow, lists} and surf.marks_file.
+pro (SurfExtractCtx[mut, bor])opt_flt_field(
+    v[bor]: lheap::Vm,
+    tid: int,
+    key: str,
+    prefix: str,
+): opt[flt] = {
+    var val: lval::Value = tbl_get(v, tid, key);
+    if (lval::is_nil([bor]val)) { return nil; } else {};
+    var fo: opt[flt] = lval_flt_opt([bor]val);
+    when (fo) {
+        on (f) { return f; }
+        * {
+            self.err(prefix + "." + key + " must be a number");
+            return nil;
+        }
+    };
+};
+
+pro (SurfExtractCtx[mut, bor])extract_lua_scroll(v[bor]: lheap::Vm, mod_tid: int): LuaScrollPatch = {
+    var[mut] sc: LuaScrollPatch = empty_lua_scroll_patch();
+    var sc_v: lval::Value = tbl_get(v, mod_tid, "scroll");
+    when ([bor]sc_v) {
+        is (lval::Value::Table(tid)) {
+            var allowed: vec[str] = {
+                "enabled", "keyboard_smooth", "step_px", "wheel_multiplier",
+                "touchpad_multiplier", "spring_begin", "spring_regular",
+                "spring_slowdown", "fling_enabled", "fling_friction",
+            };
+            self.check_known_keys(v, tid, "surf.scroll", [bor]allowed);
+            var en: int = self.opt_bool_field(v, tid, "enabled", "surf.scroll");
+            if (en >= 0) { sc.has_enabled = true; sc.enabled = (en != 0); } else {};
+            var kb: int = self.opt_bool_field(v, tid, "keyboard_smooth", "surf.scroll");
+            if (kb >= 0) { sc.has_keyboard_smooth = true; sc.keyboard_smooth = (kb != 0); } else {};
+            var fe: int = self.opt_bool_field(v, tid, "fling_enabled", "surf.scroll");
+            if (fe >= 0) { sc.has_fling_enabled = true; sc.fling_enabled = (fe != 0); } else {};
+            when (self.opt_flt_field(v, tid, "step_px", "surf.scroll")) { on (x) { sc.has_step_px = true; sc.step_px = x; } * {} };
+            when (self.opt_flt_field(v, tid, "wheel_multiplier", "surf.scroll")) { on (x) { sc.has_wheel_multiplier = true; sc.wheel_multiplier = x; } * {} };
+            when (self.opt_flt_field(v, tid, "touchpad_multiplier", "surf.scroll")) { on (x) { sc.has_touchpad_multiplier = true; sc.touchpad_multiplier = x; } * {} };
+            when (self.opt_flt_field(v, tid, "spring_begin", "surf.scroll")) { on (x) { sc.has_spring_begin = true; sc.spring_begin = x; } * {} };
+            when (self.opt_flt_field(v, tid, "spring_regular", "surf.scroll")) { on (x) { sc.has_spring_regular = true; sc.spring_regular = x; } * {} };
+            when (self.opt_flt_field(v, tid, "spring_slowdown", "surf.scroll")) { on (x) { sc.has_spring_slowdown = true; sc.spring_slowdown = x; } * {} };
+            when (self.opt_flt_field(v, tid, "fling_friction", "surf.scroll")) { on (x) { sc.has_fling_friction = true; sc.fling_friction = x; } * {} };
+        }
+        * {
+            if (not lval::is_nil([bor]sc_v)) {
+                self.err("surf.scroll must be a table");
+            } else {};
+        }
+    };
+    return sc;
+};
+
+// Extract surf.adblock, surf.scroll, and surf.marks_file.
 pro (SurfExtractCtx[mut, bor])extract_lua_extras(v[bor]: lheap::Vm, mod_tid: int): non = {
     var[mut] ab: LuaAdblockPatch = empty_lua_adblock_patch();
     var ab_v: lval::Value = tbl_get(v, mod_tid, "adblock");
@@ -59,7 +152,8 @@ pro (SurfExtractCtx[mut, bor])extract_lua_extras(v[bor]: lheap::Vm, mod_tid: int
             } else {};
         }
     };
+    var sc: LuaScrollPatch = self.extract_lua_scroll(v, mod_tid);
     var mf: str = self.opt_str_field(v, mod_tid, "marks_file", "surf");
-    self.extras = { adblock = ab, marks_file = mf };
+    self.extras = { adblock = ab, scroll = sc, marks_file = mf };
     return;
 };

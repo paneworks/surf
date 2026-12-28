@@ -55,6 +55,18 @@ surf.options.engine = "wpe"
 surf.options.width = 1280
 surf.options.height = 800
 
+-- Firefox MSD smooth scrolling and touchpad kinetic fling physics.
+surf.scroll.enabled = true
+surf.scroll.keyboard_smooth = true
+surf.scroll.step_px = 100
+surf.scroll.wheel_multiplier = 1.0
+surf.scroll.touchpad_multiplier = 1.0
+surf.scroll.spring_begin = 1250
+surf.scroll.spring_regular = 1000
+surf.scroll.spring_slowdown = 2000
+surf.scroll.fling_enabled = true
+surf.scroll.fling_friction = 0.002
+
 -- Optional file and directory paths.
 surf.paths.scriptfile = "~/.surf/script.js"
 surf.paths.styledir = "~/.surf/styles"
