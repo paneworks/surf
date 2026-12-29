@@ -211,10 +211,15 @@ pro eng_install_one(name: str, from_src: str, want_sha: str, reg_url: str): int 
     } else {};
 
     if (.len(sha) > 0 and not .is_dir(archive_path)) {
-        var got_line: str = std::strn::trim(eng_exec_capture("sha256sum " + eng_sh_quote(archive_path) + " | awk '{print $1}'"));
-        if (std::strn::to_lower(got_line) != std::strn::to_lower(sha)) {
+        var d: libhash::Digest32 = libhash::sha256_file(archive_path) || on(_) {
             if (cleanup_dl) { var _rm: int = eng_run_sh("rm -f " + eng_sh_quote(dl_file)); } else {};
-            std::io::write_err("surf engine: sha256 mismatch (expected " + sha + ", got " + got_line + ")" + nl);
+            std::io::write_err("surf engine: failed to hash " + archive_path + nl);
+            return 1;
+        };
+        var got_hex: str = d.to_hex();
+        if (.len(got_hex) == 0 or std::strn::to_lower(got_hex) != std::strn::to_lower(sha)) {
+            if (cleanup_dl) { var _rm: int = eng_run_sh("rm -f " + eng_sh_quote(dl_file)); } else {};
+            std::io::write_err("surf engine: sha256 mismatch (expected " + sha + ", got " + got_hex + ")" + nl);
             return 1;
         } else {};
     } else {};

@@ -1,4 +1,4 @@
-// surf(1) CLI flag parser supporting clustered short options, long flags, and subcommands.
+// surf(1) CLI specification and parser backed by libargs.
 
 typ[exp] CliIntOpt: rec = {
     key: str,
@@ -46,41 +46,15 @@ typ[exp] CliResult: rec = {
     flt_overrides: vec[CliFltOpt],
 };
 
-typ ParsedFlt: rec = {
-    ok: bol,
-    val: flt,
-};
-
 fun cli_empty_result(): CliResult = {
     return {
-        ok = true,
-        err = "",
-        want_help = false,
-        want_version = false,
-        subcommand = "",
-        sub_args = {},
-        cfg_path = "",
-        noplugin = false,
-        clean = false,
-        uri = "about:blank",
-        has_uri = false,
-        cookiefile = "",
-        stylefile = "",
-        scriptfile = "",
-        useragent = "",
-        backend_hint = "auto",
-        engine_name = "",
-        instance_id = "",
-        container_name = "",
-        in_container = "",
-        ephemeral = false,
-        sandbox_engine = "",
-        broker_mode = false,
-        show_xid = false,
-        warn_embed = false,
-        int_overrides = {},
-        str_overrides = {},
-        flt_overrides = {},
+        ok = true, err = "", want_help = false, want_version = false,
+        subcommand = "", sub_args = {}, cfg_path = "", noplugin = false, clean = false,
+        uri = "about:blank", has_uri = false, cookiefile = "", stylefile = "",
+        scriptfile = "", useragent = "", backend_hint = "auto", engine_name = "",
+        instance_id = "", container_name = "", in_container = "", ephemeral = false,
+        sandbox_engine = "", broker_mode = false, show_xid = false, warn_embed = false,
+        int_overrides = {}, str_overrides = {}, flt_overrides = {},
     };
 };
 
@@ -91,65 +65,93 @@ fun cli_err_result(msg: str): CliResult = {
     return r;
 };
 
-fun cli_byte_at(s: str, idx: int): int = {
-    var bs: vec[u8] = .str_bytes(s);
-    if (idx < 0 or idx >= .len(bs)) { return 0 - 1; } else {};
-    var v: int = .widen(bs[idx]);
-    return v;
+fun short_flag(id: str, ch: str, desc: str): libargs::Arg = {
+    return libargs::flag(id).short(ch).long("").help(desc).override_self(true);
 };
 
-fun parse_zoom_flt(raw: str): ParsedFlt = {
-    var s: str = std::strn::trim(raw);
-    var bs: vec[u8] = .str_bytes(s);
-    var n: int = .len(bs);
-    if (n == 0) { return { ok = false, val = 0.0 }; } else {};
-    var[mut] i: int = 0;
-    var[mut] neg: bol = false;
-    var first: int = .widen(bs[0]);
-    if (first == 45) {
-        neg = true;
-        i = 1;
-    } else {
-        if (first == 43) { i = 1; } else {};
-    };
-    var[mut] int_part: flt = 0.0;
-    var[mut] frac_part: flt = 0.0;
-    var[mut] frac_scale: flt = 1.0;
-    var[mut] seen_dot: bol = false;
-    var[mut] digits: int = 0;
-    loop (i < n) {
-        var b: int = .widen(bs[i]);
-        if (b >= 48 and b <= 57) {
-            var d: flt = .int_to_flt(b - 48);
-            if (seen_dot) {
-                frac_scale = frac_scale * 0.1;
-                frac_part = frac_part + (d * frac_scale);
-            } else {
-                int_part = (int_part * 10.0) + d;
-            };
-            digits = digits + 1;
-        } else {
-            if (b == 46 and not seen_dot) {
-                seen_dot = true;
-            } else {
-                return { ok = false, val = 0.0 };
-            };
-        };
-        i = i + 1;
-    };
-    if (digits == 0) { return { ok = false, val = 0.0 }; } else {};
-    var[mut] out: flt = int_part + frac_part;
-    if (neg) { out = 0.0 - out; } else {};
-    return { ok = true, val = out };
+fun short_opt(id: str, ch: str, vname: str, desc: str): libargs::Arg = {
+    return libargs::option(id).short(ch).long("").value_name(vname).help(desc).override_self(true);
+};
+
+// Build declarative libargs Command specification for surf, help rendering, and completions.
+fun[exp] surf_cli_command(): libargs::Command = {
+    var ctl_cmd: libargs::Command = libargs::cmd_new("ctl")
+        .about("Control running surf instances and containers")
+        .subcommand(libargs::cmd_new("list").about("List active surf instances"))
+        .subcommand(libargs::cmd_new("containers").about("List active containers"))
+        .subcommand(libargs::cmd_new("uri").about("Get current URI of instance"))
+        .subcommand(libargs::cmd_new("go").about("Navigate instance to URL"))
+        .subcommand(libargs::cmd_new("find").about("Search text on current page"))
+        .subcommand(libargs::cmd_new("open").about("Open URL in container or surf instance"));
+
+    var eng_cmd: libargs::Command = libargs::cmd_new("engine")
+        .about("Manage pluggable browser engines (wpe, cef, ...)")
+        .subcommand(libargs::cmd_new("list").about("List available and installed engines"))
+        .subcommand(libargs::cmd_new("install").about("Download and install an engine plugin"))
+        .subcommand(libargs::cmd_new("default").about("Show or set the default browser engine"))
+        .subcommand(libargs::cmd_new("remove").about("Remove an installed engine plugin"))
+        .subcommand(libargs::cmd_new("update").about("Update an installed engine plugin"))
+        .subcommand(libargs::cmd_new("path").about("Print resolved shared library path"));
+
+    var comp_cmd: libargs::Command = libargs::cmd_new("completions")
+        .about("Generate shell completions (bash, zsh, fish, oslo)")
+        .arg(libargs::positional("shell").possible_values({ "bash", "zsh", "fish", "oslo" }).required(true));
+
+    return libargs::cmd_new("surf")
+        .about("Minimal Wayland browser with pluggable engines, Lua config, and containers")
+        .with_version("surf-" + SURF_VERSION)
+        .arg(short_opt("cookie_policies", "a", "POLICIES", "Cookie policy cycle order (default @Aa)"))
+        .arg(short_flag("no_scrollbars", "b", "Disable scrollbars"))
+        .arg(short_flag("scrollbars", "B", "Enable scrollbars"))
+        .arg(short_opt("cookiefile", "c", "FILE", "Specify cookie file path"))
+        .arg(short_opt("stylefile", "C", "FILE", "Specify user stylesheet file"))
+        .arg(short_flag("no_disk_cache", "d", "Disable disk cache"))
+        .arg(short_flag("disk_cache", "D", "Enable disk cache"))
+        .arg(short_opt("embed", "e", "XID", "Deprecated X11 embed option (ignored on Wayland)"))
+        .arg(short_flag("windowed", "f", "Start windowed"))
+        .arg(short_flag("fullscreen", "F", "Start fullscreen"))
+        .arg(short_flag("no_geo", "g", "Disable geolocation"))
+        .arg(short_flag("geo", "G", "Enable geolocation"))
+        .arg(short_flag("no_images", "i", "Disable image loading"))
+        .arg(short_flag("images", "I", "Enable image loading"))
+        .arg(short_flag("no_kiosk", "k", "Disable kiosk mode"))
+        .arg(short_flag("kiosk", "K", "Enable kiosk mode"))
+        .arg(short_flag("no_style", "m", "Disable user stylesheets"))
+        .arg(short_flag("style", "M", "Enable user stylesheets"))
+        .arg(short_flag("no_inspector", "n", "Disable web inspector"))
+        .arg(short_flag("inspector", "N", "Enable web inspector"))
+        .arg(libargs::option("container").short("p").long("container").value_name("NAME").help("Launch or route into container").override_self(true))
+        .arg(short_opt("scriptfile", "r", "FILE", "Specify user script file"))
+        .arg(short_flag("no_js", "s", "Disable JavaScript"))
+        .arg(short_flag("js", "S", "Enable JavaScript"))
+        .arg(short_flag("no_tls", "t", "Disable strict TLS"))
+        .arg(short_flag("tls", "T", "Enable strict TLS"))
+        .arg(short_opt("useragent", "u", "UA", "Specify full User-Agent string"))
+        .arg(short_flag("version_short", "v", "Print version and exit"))
+        .arg(short_flag("show_xid", "w", "Print instance ID on window ready"))
+        .arg(short_flag("no_cert", "x", "Disable custom certificates"))
+        .arg(short_flag("cert", "X", "Enable custom certificates"))
+        .arg(short_opt("zoom", "z", "FLOAT", "Set initial zoom level").value_type(libargs::ValueType::Flt))
+        .arg(short_opt("backend", "A", "BACKEND", "Force display backend").possible_values({ "auto", "wayland", "x11" }))
+        .arg(libargs::option("engine").long("engine").value_name("NAME").help("Select browser engine plugin").override_self(true))
+        .arg(libargs::flag("ephemeral").long("ephemeral").help("Launch an isolated RAM-only ephemeral container"))
+        .arg(libargs::option("sandbox").long("sandbox").value_name("ENGINE").help("Override sandbox engine (bwrap, landlock, none)").override_self(true))
+        .arg(libargs::flag("no_sandbox").long("no-sandbox").help("Shorthand for --sandbox none"))
+        .arg(libargs::option("instance_id").long("instance-id").value_name("ID").help("Set explicit instance ID").override_self(true))
+        .arg(libargs::option("config").long("config").value_name("PATH").help("Load Lua config file (or NONE)").override_self(true))
+        .arg(libargs::flag("clean").long("clean").help("Ignore user config and plugins"))
+        .arg(libargs::flag("noplugin").long("noplugin").help("Disable config plugin loading"))
+        .arg(libargs::option("in_container").long("in-container").value_name("NAME").hidden(true).override_self(true))
+        .arg(libargs::flag("broker").long("broker").hidden(true))
+        .arg(libargs::positional("uri").value_name("URI").help("Initial URL or file path").required(false))
+        .subcommand(ctl_cmd)
+        .subcommand(eng_cmd)
+        .subcommand(comp_cmd);
 };
 
 fun[exp] usage_text(): str = {
-    var nl: str = .byte_to_str(10);
-    return "usage: surf [-bBdDfFgGiIkKmMnNsStTvwxX] [-a cookiepolicies] [-A auto|wayland|x11]" + nl
-    + "            [-c cookiefile] [-C stylefile] [-e xid] [-p container] [-r scriptfile]" + nl
-    + "            [-u useragent] [-z zoomlevel] [--container name] [--ephemeral]" + nl
-    + "            [--sandbox engine | --no-sandbox] [--instance-id id] [--config path]" + nl
-    + "            [--clean] [--noplugin] [uri]";
+    var cmd: libargs::Command = surf_cli_command();
+    return libargs::render_usage_plain([bor]cmd, 0);
 };
 
 fun[exp] version_text(): str = {
@@ -157,63 +159,28 @@ fun[exp] version_text(): str = {
 };
 
 fun[exp] help_text(): str = {
-    var nl: str = .byte_to_str(10);
-    return usage_text() + nl + nl
-    + "Options:" + nl
-    + "  -a <policies>          Cookie policy cycle order (default @Aa)" + nl
-    + "  -b / -B                Disable / enable scrollbars" + nl
-    + "  -c <cookiefile>        Specify cookie file path" + nl
-    + "  -C <stylefile>         Specify user stylesheet file" + nl
-    + "  -d / -D                Disable / enable disk cache" + nl
-    + "  -e <xid>               Deprecated X11 embed option (ignored on Wayland)" + nl
-    + "  -f / -F                Start windowed / fullscreen" + nl
-    + "  -g / -G                Disable / enable geolocation" + nl
-    + "  -i / -I                Disable / enable image loading" + nl
-    + "  -k / -K                Disable / enable kiosk mode" + nl
-    + "  -m / -M                Disable / enable user stylesheets" + nl
-    + "  -n / -N                Disable / enable web inspector" + nl
-    + "  -p / --container <n>   Launch or route into container <n>" + nl
-    + "  --ephemeral            Launch an isolated RAM-only ephemeral container" + nl
-    + "  --sandbox <engine>     Override sandbox engine (bwrap, landlock, plugin:*, none)" + nl
-    + "  --no-sandbox           Shorthand for --sandbox none" + nl
-    + "  -r <scriptfile>        Specify user script file" + nl
-    + "  -s / -S                Disable / enable JavaScript" + nl
-    + "  -t / -T                Disable / enable strict TLS" + nl
-    + "  -u <useragent>         Specify full User-Agent string" + nl
-    + "  -v / -V / --version    Print version and exit" + nl
-    + "  -w                     Print instance ID on window ready" + nl
-    + "  -x / -X                Disable / enable custom certificates" + nl
-    + "  -z <zoomlevel>         Set initial zoom level (float)" + nl
-    + "  -A <backend>           Force display backend (auto, wayland, x11)" + nl
-    + "  --instance-id <id>     Set explicit instance ID" + nl
-    + "  --config <path>        Load Lua config file (or NONE)" + nl
-    + "  --clean                Ignore user config and plugins" + nl
-    + "  --noplugin             Disable config plugin loading" + nl
-    + "  -h / --help            Print this help and exit" + nl + nl
-    + "Subcommands:" + nl
-    + "  surf ctl list                      List active surf instances" + nl
-    + "  surf ctl containers                List active containers" + nl
-    + "  surf ctl uri <id>                  Get current URI of instance" + nl
-    + "  surf ctl go <id> <url>             Navigate instance to URL" + nl
-    + "  surf ctl find <id> <text>          Search text on current page" + nl
-    + "  surf ctl open [-p <name>] <url>    Open URL in container or surf instance" + nl
-    + "  surf engine list                   List available and installed engines" + nl
-    + "  surf engine install <name>         Download and install an engine plugin" + nl
-    + "  surf engine default [name]         Show or set the default browser engine" + nl
-    + "  surf engine remove <name>          Remove an installed engine plugin" + nl
-    + "  surf +validate-config              Validate configuration file";
+    var cmd: libargs::Command = surf_cli_command();
+    var cfg: libargs::HelpConfig = libargs::help_config_default();
+    return libargs::render_help_plain([bor]cmd, 0, [bor]cfg);
 };
 
-fun cli_short_takes_arg(ch: int): bol = {
-    return ch == 97 or ch == 99 or ch == 67 or ch == 101 or ch == 112
-    or ch == 114 or ch == 117 or ch == 122 or ch == 65;
+// Render shell completion script for bash, zsh, fish, or oslo via libargs.
+fun[exp] generate_shell_completion(shell_name: str): str = {
+    var s: str = std::strn::to_lower(std::strn::trim(shell_name));
+    var cmd: libargs::Command = surf_cli_command();
+    if (s == "bash") { return libargs::generate_completion([bor]cmd, libargs::ShellKind::Bash); } else {};
+    if (s == "zsh") { return libargs::generate_completion([bor]cmd, libargs::ShellKind::Zsh); } else {};
+    if (s == "fish") { return libargs::generate_completion([bor]cmd, libargs::ShellKind::Fish); } else {};
+    if (s == "oslo") { return libargs::generate_completion([bor]cmd, libargs::ShellKind::Oslo); } else {};
+    return "";
 };
 
 fun[exp] parse_cli_args(args[bor]: vec[str]): CliResult = {
     var n: int = .len(args);
     if (n > 0) {
         var first: str = args[0];
-        if (first == "ctl" or first == "engine" or first == "+validate-config" or cli_byte_at(first, 0) == 43) {
+        var is_plus: bol = .len(first) > 0 and std::strn::byte_at(first, 0) == 43;
+        if (first == "ctl" or first == "engine" or first == "completions" or is_plus) {
             var[mut] sub_r: CliResult = cli_empty_result();
             sub_r.subcommand = first;
             var[mut] rest: vec[str] = {};
@@ -227,185 +194,102 @@ fun[exp] parse_cli_args(args[bor]: vec[str]): CliResult = {
         } else {};
     } else {};
 
-    var[mut] res: CliResult = cli_empty_result();
-    var[mut] int_ov: vec[CliIntOpt] = {};
-    var[mut] str_ov: vec[CliStrOpt] = {};
-    var[mut] flt_ov: vec[CliFltOpt] = {};
-    var[mut] end_opts: bol = false;
-    var[mut] i: int = 0;
-    loop (i < n) {
-        var arg: str = args[i];
-        var alen: int = .len(arg);
-
-        if (end_opts) {
-            if (not res.has_uri) {
-                res.uri = arg;
-                res.has_uri = true;
-            } else {};
-            i = i + 1;
-        } else if (arg == "--") {
-            end_opts = true;
-            i = i + 1;
-        } else if (std::strn::starts_with(arg, "--")) {
-            if (arg == "--help") {
-                res.want_help = true;
-                i = i + 1;
-            } else if (arg == "--version") {
-                res.want_version = true;
-                i = i + 1;
-            } else if (arg == "--clean") {
-                res.clean = true;
-                res.noplugin = true;
-                i = i + 1;
-            } else if (arg == "--noplugin") {
-                res.noplugin = true;
-                i = i + 1;
-            } else if (arg == "--ephemeral") {
-                res.ephemeral = true;
-                i = i + 1;
-            } else if (arg == "--no-sandbox") {
-                res.sandbox_engine = "none";
-                i = i + 1;
-            } else if (arg == "--broker") {
-                res.broker_mode = true;
-                i = i + 1;
-            } else if (arg == "--config") {
-                if (i + 1 >= n) { return cli_err_result("missing argument for --config"); } else {};
-                var cp: str = args[i + 1];
-                if (cp == "NONE" or cp == "none") {
-                    res.clean = true;
-                    res.noplugin = true;
-                    res.cfg_path = "";
-                } else {
-                    res.cfg_path = cp;
-                };
-                i = i + 2;
-            } else if (std::strn::starts_with(arg, "--config=")) {
-                var cp: str = std::strn::sub(arg, 9, alen - 9);
-                if (cp == "NONE" or cp == "none") {
-                    res.clean = true;
-                    res.noplugin = true;
-                    res.cfg_path = "";
-                } else {
-                    res.cfg_path = cp;
-                };
-                i = i + 1;
-            } else if (arg == "--engine") {
-                if (i + 1 >= n) { return cli_err_result("missing argument for --engine"); } else {};
-                res.engine_name = args[i + 1];
-                i = i + 2;
-            } else if (std::strn::starts_with(arg, "--engine=")) {
-                res.engine_name = std::strn::sub(arg, 9, alen - 9);
-                i = i + 1;
-            } else if (arg == "--instance-id") {
-                if (i + 1 >= n) { return cli_err_result("missing argument for --instance-id"); } else {};
-                res.instance_id = args[i + 1];
-                i = i + 2;
-            } else if (std::strn::starts_with(arg, "--instance-id=")) {
-                res.instance_id = std::strn::sub(arg, 14, alen - 14);
-                i = i + 1;
-            } else if (arg == "--container") {
-                if (i + 1 >= n) { return cli_err_result("missing argument for --container"); } else {};
-                res.container_name = args[i + 1];
-                i = i + 2;
-            } else if (std::strn::starts_with(arg, "--container=")) {
-                res.container_name = std::strn::sub(arg, 12, alen - 12);
-                i = i + 1;
-            } else if (arg == "--in-container") {
-                if (i + 1 >= n) { return cli_err_result("missing argument for --in-container"); } else {};
-                res.in_container = args[i + 1];
-                i = i + 2;
-            } else if (std::strn::starts_with(arg, "--in-container=")) {
-                res.in_container = std::strn::sub(arg, 15, alen - 15);
-                i = i + 1;
-            } else if (arg == "--sandbox") {
-                if (i + 1 >= n) { return cli_err_result("missing argument for --sandbox"); } else {};
-                res.sandbox_engine = args[i + 1];
-                i = i + 2;
-            } else if (std::strn::starts_with(arg, "--sandbox=")) {
-                res.sandbox_engine = std::strn::sub(arg, 10, alen - 10);
-                i = i + 1;
-            } else {
-                return cli_err_result("unknown option: " + arg);
-            };
-        } else if (alen > 1 and cli_byte_at(arg, 0) == 45) {
-            var bs: vec[u8] = .str_bytes(arg);
-            var blen: int = .len(bs);
-            var[mut] j: int = 1;
-            var[mut] step: int = 1;
-            loop (j < blen) {
-                var ch: int = .widen(bs[j]);
-                if (cli_short_takes_arg(ch)) {
-                    var[mut] val: str = "";
-                    if (j + 1 < blen) {
-                        val = std::strn::sub(arg, j + 1, blen - j - 1);
-                        step = 1;
+    var cmd: libargs::Command = surf_cli_command();
+    var env_empty: vec[libargs::EnvPair] = {};
+    var outcome: libargs::ParseOutcome = libargs::parse_argv([bor]cmd, args, [bor]env_empty);
+    when (outcome) {
+        is(libargs::ParseOutcome::Help(_)) {
+            var[mut] r: CliResult = cli_empty_result();
+            r.want_help = true;
+            return r;
+        }
+        is(libargs::ParseOutcome::Version(_)) {
+            var[mut] r: CliResult = cli_empty_result();
+            r.want_version = true;
+            return r;
+        }
+        is(libargs::ParseOutcome::Err(err)) {
+            return cli_err_result(err.detail);
+        }
+        is(libargs::ParseOutcome::Ok(m)) {
+            var[mut] res: CliResult = cli_empty_result();
+            var[mut] int_ov: vec[CliIntOpt] = {};
+            var[mut] str_ov: vec[CliStrOpt] = {};
+            var[mut] flt_ov: vec[CliFltOpt] = {};
+            var evs: vec[libargs::ParsedEvent] = m.frames[0].events;
+            var en: int = .len(evs);
+            var[mut] i: int = 0;
+            loop (i < en) {
+                var ev: libargs::ParsedEvent = evs[i];
+                var id: str = ev.arg_id;
+                var[mut] val: str = "";
+                if (.len(ev.values) > 0) { val = ev.values[0]; } else {};
+                if (id == "version_short") { res.want_version = true; }
+                else if (id == "show_xid") { res.show_xid = true; }
+                else if (id == "embed") { res.warn_embed = true; }
+                else if (id == "clean") { res.clean = true; res.noplugin = true; }
+                else if (id == "noplugin") { res.noplugin = true; }
+                else if (id == "ephemeral") { res.ephemeral = true; }
+                else if (id == "no_sandbox") { res.sandbox_engine = "none"; }
+                else if (id == "sandbox") { res.sandbox_engine = val; }
+                else if (id == "broker") { res.broker_mode = true; }
+                else if (id == "config") {
+                    if (val == "NONE" or val == "none") {
+                        res.clean = true;
+                        res.noplugin = true;
+                        res.cfg_path = "";
                     } else {
-                        if (i + 1 >= n) {
-                            return cli_err_result("missing argument for -" + .byte_to_str(ch));
-                        } else {};
-                        val = args[i + 1];
-                        step = 2;
+                        res.cfg_path = val;
                     };
-                    if (ch == 97) { str_ov.push({ key = "cookie_policies", val = val }); }
-                    else if (ch == 99) { res.cookiefile = val; }
-                    else if (ch == 67) { res.stylefile = val; }
-                    else if (ch == 101) { res.warn_embed = true; }
-                    else if (ch == 112) { res.container_name = val; }
-                    else if (ch == 114) { res.scriptfile = val; }
-                    else if (ch == 117) { res.useragent = val; }
-                    else if (ch == 122) {
-                        var pf: ParsedFlt = parse_zoom_flt(val);
-                        if (not pf.ok) { return cli_err_result("invalid zoom level: " + val); } else {};
-                        flt_ov.push({ key = "zoom_level", val = pf.val });
-                    } else if (ch == 65) {
-                        if (val != "auto" and val != "wayland" and val != "x11") {
-                            return cli_err_result("invalid backend: " + val);
-                        } else {};
-                        res.backend_hint = val;
+                } else if (id == "engine") { res.engine_name = val; }
+                else if (id == "instance_id") { res.instance_id = val; }
+                else if (id == "container") { res.container_name = val; }
+                else if (id == "in_container") { res.in_container = val; }
+                else if (id == "cookiefile") { res.cookiefile = val; }
+                else if (id == "stylefile") { res.stylefile = val; }
+                else if (id == "scriptfile") { res.scriptfile = val; }
+                else if (id == "useragent") { res.useragent = val; }
+                else if (id == "backend") { res.backend_hint = val; }
+                else if (id == "cookie_policies") { str_ov.push({ key = "cookie_policies", val = val }); }
+                else if (id == "zoom") {
+                    when (libargs::parse_flt_strict(val)) {
+                        on (zf) { flt_ov.push({ key = "zoom_level", val = zf }); }
+                        * { return cli_err_result("invalid zoom level: " + val); }
+                    };
+                } else if (id == "no_scrollbars") { int_ov.push({ key = "scroll_bars", val = 0 }); }
+                else if (id == "scrollbars") { int_ov.push({ key = "scroll_bars", val = 1 }); }
+                else if (id == "no_disk_cache") { int_ov.push({ key = "disk_cache", val = 0 }); }
+                else if (id == "disk_cache") { int_ov.push({ key = "disk_cache", val = 1 }); }
+                else if (id == "windowed") { int_ov.push({ key = "run_in_fullscreen", val = 0 }); }
+                else if (id == "fullscreen") { int_ov.push({ key = "run_in_fullscreen", val = 1 }); }
+                else if (id == "no_geo") { int_ov.push({ key = "geolocation", val = 0 }); }
+                else if (id == "geo") { int_ov.push({ key = "geolocation", val = 1 }); }
+                else if (id == "no_images") { int_ov.push({ key = "load_images", val = 0 }); }
+                else if (id == "images") { int_ov.push({ key = "load_images", val = 1 }); }
+                else if (id == "no_kiosk") { int_ov.push({ key = "kiosk_mode", val = 0 }); }
+                else if (id == "kiosk") { int_ov.push({ key = "kiosk_mode", val = 1 }); }
+                else if (id == "no_style") { int_ov.push({ key = "style", val = 0 }); }
+                else if (id == "style") { int_ov.push({ key = "style", val = 1 }); }
+                else if (id == "no_inspector") { int_ov.push({ key = "inspector", val = 0 }); }
+                else if (id == "inspector") { int_ov.push({ key = "inspector", val = 1 }); }
+                else if (id == "no_js") { int_ov.push({ key = "javascript", val = 0 }); }
+                else if (id == "js") { int_ov.push({ key = "javascript", val = 1 }); }
+                else if (id == "no_tls") { int_ov.push({ key = "strict_tls", val = 0 }); }
+                else if (id == "tls") { int_ov.push({ key = "strict_tls", val = 1 }); }
+                else if (id == "no_cert") { int_ov.push({ key = "certificate", val = 0 }); }
+                else if (id == "cert") { int_ov.push({ key = "certificate", val = 1 }); }
+                else if (id == "uri") {
+                    if (not res.has_uri) {
+                        res.uri = val;
+                        res.has_uri = true;
                     } else {};
-                    break;
-                } else {
-                    if (ch == 98) { int_ov.push({ key = "scroll_bars", val = 0 }); }
-                    else if (ch == 66) { int_ov.push({ key = "scroll_bars", val = 1 }); }
-                    else if (ch == 100) { int_ov.push({ key = "disk_cache", val = 0 }); }
-                    else if (ch == 68) { int_ov.push({ key = "disk_cache", val = 1 }); }
-                    else if (ch == 102) { int_ov.push({ key = "run_in_fullscreen", val = 0 }); }
-                    else if (ch == 70) { int_ov.push({ key = "run_in_fullscreen", val = 1 }); }
-                    else if (ch == 103) { int_ov.push({ key = "geolocation", val = 0 }); }
-                    else if (ch == 71) { int_ov.push({ key = "geolocation", val = 1 }); }
-                    else if (ch == 104) { res.want_help = true; }
-                    else if (ch == 105) { int_ov.push({ key = "load_images", val = 0 }); }
-                    else if (ch == 73) { int_ov.push({ key = "load_images", val = 1 }); }
-                    else if (ch == 107) { int_ov.push({ key = "kiosk_mode", val = 0 }); }
-                    else if (ch == 75) { int_ov.push({ key = "kiosk_mode", val = 1 }); }
-                    else if (ch == 109) { int_ov.push({ key = "style", val = 0 }); }
-                    else if (ch == 77) { int_ov.push({ key = "style", val = 1 }); }
-                    else if (ch == 110) { int_ov.push({ key = "inspector", val = 0 }); }
-                    else if (ch == 78) { int_ov.push({ key = "inspector", val = 1 }); }
-                    else if (ch == 115) { int_ov.push({ key = "javascript", val = 0 }); }
-                    else if (ch == 83) { int_ov.push({ key = "javascript", val = 1 }); }
-                    else if (ch == 116) { int_ov.push({ key = "strict_tls", val = 0 }); }
-                    else if (ch == 84) { int_ov.push({ key = "strict_tls", val = 1 }); }
-                    else if (ch == 118 or ch == 86) { res.want_version = true; }
-                    else if (ch == 119) { res.show_xid = true; }
-                    else if (ch == 120) { int_ov.push({ key = "certificate", val = 0 }); }
-                    else if (ch == 88) { int_ov.push({ key = "certificate", val = 1 }); }
-                    else { return cli_err_result("unknown option: -" + .byte_to_str(ch)); };
-                };
-                j = j + 1;
+                } else {};
+                i = i + 1;
             };
-            i = i + step;
-        } else {
-            if (not res.has_uri) {
-                res.uri = arg;
-                res.has_uri = true;
-            } else {};
-            i = i + 1;
-        };
+            res.int_overrides = int_ov;
+            res.str_overrides = str_ov;
+            res.flt_overrides = flt_ov;
+            return res;
+        }
     };
-    res.int_overrides = int_ov;
-    res.str_overrides = str_ov;
-    res.flt_overrides = flt_ov;
-    return res;
 };

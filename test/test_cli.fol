@@ -166,5 +166,19 @@ pro[] run_cli_tests(): int = {
         and (not r_bad3.ok) and (not r_bad4.ok) and (not r_bad5.ok) and (not r_bad6.ok)
     );
 
+    // Shell completion generation via libargs.
+    var a_comp: vec[str] = { "completions", "bash" };
+    var r_comp: cli::CliResult = cli::parse_cli_args([bor]a_comp);
+    bad = bad + expect_true(
+        "cli: completions subcommand and bash/zsh/fish/oslo generation",
+        r_comp.ok and r_comp.subcommand == "completions"
+        and .len(r_comp.sub_args) == 1 and r_comp.sub_args[0] == "bash"
+        and std::strn::contains(cli::generate_shell_completion("bash"), "surf")
+        and std::strn::contains(cli::generate_shell_completion("zsh"), "surf")
+        and std::strn::contains(cli::generate_shell_completion("fish"), "surf")
+        and std::strn::contains(cli::generate_shell_completion("oslo"), "surf")
+        and .len(cli::generate_shell_completion("unknown")) == 0
+    );
+
     return bad;
 };
