@@ -13,14 +13,38 @@
     flake-utils.url = "github:numtide/flake-utils";
     nixgl.url = "github:nix-community/nixGL";
     fol.url = "github:fol-lang/fol/v0.8.0";
-    luna = {
-      url = "github:fol-libs/luna?rev=2e7d75a9921b50b01e9f171b851d6fa10fc1db6b";
+    libluna = {
+      url = "github:fol-libs/libluna?rev=66e3bd04ded01f8f993022efd9d5ec1e696ceed9";
+      flake = false;
+    };
+    libregx = {
+      url = "github:fol-libs/libregx?rev=e0dd2c8e7784937a8b873fa20891543c357bc072";
+      flake = false;
+    };
+    libcolr = {
+      url = "github:fol-libs/libcolr?rev=58a4fb2be1bce8224c3a0fedf0ff96f04dcfd640";
+      flake = false;
+    };
+    libdata = {
+      url = "github:fol-libs/libdata?rev=73f95f711c43fe1a837ed55508bcbca1849201dc";
+      flake = false;
+    };
+    libargs = {
+      url = "github:fol-libs/libargs?rev=95280e1ee3877d976605cc75abaca2f1399e8608";
+      flake = false;
+    };
+    libhash = {
+      url = "github:fol-libs/libhash?rev=0c0f5e5ad4d75a3e76cd0a1709acca35369a2b5a";
+      flake = false;
+    };
+    libcode = {
+      url = "github:fol-libs/libcode?rev=02223fd356033ab52319c8e8743237f16d15d994";
       flake = false;
     };
   };
 
   outputs =
-    { nixpkgs, flake-utils, nixgl, fol, luna, ... }:
+    { nixpkgs, flake-utils, nixgl, fol, libluna, libregx, libcolr, libdata, libargs, libhash, libcode, ... }:
     flake-utils.lib.eachSystem [ "x86_64-linux" ] (
       system:
       let
@@ -139,17 +163,46 @@
               -o native/libsandbox.so \
               $(pkg-config --libs libseccomp) \
               -Wl,--as-needed -ldl
-            cp -r ${luna} "$TMPDIR/luna"
-            chmod -R u+w "$TMPDIR/luna"
-            awk -v luna_t="$TMPDIR/luna" '
-              /alias = "luna",/ { dep = "luna" }
-              dep != "" && /source = "git",/ { sub(/source = "git",/, "source = \"loc\",") }
-              dep == "luna" && /target = / { sub(/target = "[^"]*",/, "target = \"" luna_t "\",") }
-              dep != "" && /version = / { next }
-              dep != "" && /\}\);/ { dep = "" }
-              { print }
-            ' build.fol > build.fol.tmp
-            mv build.fol.tmp build.fol
+            rewrite_fol_deps() {
+              awk \
+                -v luna_t="$TMPDIR/luna" \
+                -v libregx_t="$TMPDIR/libregx" \
+                -v libcolr_t="$TMPDIR/libcolr" \
+                -v libdata_t="$TMPDIR/libdata" \
+                -v libargs_t="$TMPDIR/libargs" \
+                -v libhash_t="$TMPDIR/libhash" \
+                -v libcode_t="$TMPDIR/libcode" '
+                /alias = "luna",/ { dep = "luna" }
+                /alias = "libregx",/ { dep = "libregx" }
+                /alias = "libcolr",/ { dep = "libcolr" }
+                /alias = "libdata",/ { dep = "libdata" }
+                /alias = "libargs",/ { dep = "libargs" }
+                /alias = "libhash",/ { dep = "libhash" }
+                /alias = "libcode",/ { dep = "libcode" }
+                dep != "" && /source = "git",/ { sub(/source = "git",/, "source = \"loc\",") }
+                dep == "luna" && /target = / { sub(/target = "[^"]*",/, "target = \"" luna_t "\",") }
+                dep == "libregx" && /target = / { sub(/target = "[^"]*",/, "target = \"" libregx_t "\",") }
+                dep == "libcolr" && /target = / { sub(/target = "[^"]*",/, "target = \"" libcolr_t "\",") }
+                dep == "libdata" && /target = / { sub(/target = "[^"]*",/, "target = \"" libdata_t "\",") }
+                dep == "libargs" && /target = / { sub(/target = "[^"]*",/, "target = \"" libargs_t "\",") }
+                dep == "libhash" && /target = / { sub(/target = "[^"]*",/, "target = \"" libhash_t "\",") }
+                dep == "libcode" && /target = / { sub(/target = "[^"]*",/, "target = \"" libcode_t "\",") }
+                dep != "" && /version = / { next }
+                dep != "" && /\}\);/ { dep = "" }
+                { print }
+              ' "$1" > "$1.tmp"
+              mv "$1.tmp" "$1"
+            }
+            cp -r ${libluna} "$TMPDIR/luna"
+            cp -r ${libregx} "$TMPDIR/libregx"
+            cp -r ${libcolr} "$TMPDIR/libcolr"
+            cp -r ${libdata} "$TMPDIR/libdata"
+            cp -r ${libargs} "$TMPDIR/libargs"
+            cp -r ${libhash} "$TMPDIR/libhash"
+            cp -r ${libcode} "$TMPDIR/libcode"
+            chmod -R u+w "$TMPDIR/luna" "$TMPDIR/libregx" "$TMPDIR/libcolr" "$TMPDIR/libdata" "$TMPDIR/libargs" "$TMPDIR/libhash" "$TMPDIR/libcode"
+            rewrite_fol_deps build.fol
+            rewrite_fol_deps "$TMPDIR/libargs/build.fol"
             fol code --profile release build
             runHook postBuild
           '';
@@ -176,7 +229,6 @@
                 pkgs.gnutar
                 pkgs.zstd
                 pkgs.coreutils
-                pkgs.gawk
                 pkgs.findutils
                 pkgs.patchelf
                 pkgs.sqlite

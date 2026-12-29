@@ -7,7 +7,43 @@ pro[] build(): non = {
     build.add_dep({
         alias = "luna",
         source = "git",
-        target = "git+https://github.com/fol-libs/luna.git",
+        target = "git+https://github.com/fol-libs/libluna.git",
+        version = "branch:main",
+    });
+    build.add_dep({
+        alias = "libregx",
+        source = "git",
+        target = "git+https://github.com/fol-libs/libregx.git",
+        version = "branch:main",
+    });
+    build.add_dep({
+        alias = "libcolr",
+        source = "git",
+        target = "git+https://github.com/fol-libs/libcolr.git",
+        version = "branch:main",
+    });
+    build.add_dep({
+        alias = "libdata",
+        source = "git",
+        target = "git+https://github.com/fol-libs/libdata.git",
+        version = "branch:main",
+    });
+    build.add_dep({
+        alias = "libargs",
+        source = "git",
+        target = "git+https://github.com/fol-libs/libargs.git",
+        version = "branch:main",
+    });
+    build.add_dep({
+        alias = "libhash",
+        source = "git",
+        target = "git+https://github.com/fol-libs/libhash.git",
+        version = "branch:main",
+    });
+    build.add_dep({
+        alias = "libcode",
+        source = "git",
+        target = "git+https://github.com/fol-libs/libcode.git",
         version = "branch:main",
     });
     var graph = build.graph();
