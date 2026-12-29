@@ -202,7 +202,7 @@ fun[exp] param_set_list(ps: vec[ParamEntry], idx: int, val: vec[str], prio: int)
 };
 
 // Compile URI, style, and cert regexes and merge defconfig entries by priority.
-fun[exp] compile_rules(cfg: Config): Config = {
+pro[exp] compile_rules(cfg: Config): Config = {
     var[mut] out: Config = cfg;
     var[mut] rules: vec[UriRule] = out.uri_rules;
     var rn: int = .len(rules);
@@ -260,7 +260,7 @@ fun[exp] compile_rules(cfg: Config): Config = {
     return out;
 };
 
-fun[exp] match_uri_config(cfg[bor]: Config, uri: str): vec[ParamEntry] = {
+pro[exp] match_uri_config(cfg[bor]: Config, uri: str): vec[ParamEntry] = {
     var n: int = .len(cfg.uri_rules);
     var[mut] i: int = 0;
     loop (i < n) {
@@ -272,7 +272,7 @@ fun[exp] match_uri_config(cfg[bor]: Config, uri: str): vec[ParamEntry] = {
     return cfg.params;
 };
 
-fun[exp] match_style_file(cfg[bor]: Config, uri: str): str = {
+pro[exp] match_style_file(cfg[bor]: Config, uri: str): str = {
     if (.len(cfg.stylefile) > 0) { return cfg.stylefile; } else {};
     var n: int = .len(cfg.styles);
     var[mut] i: int = 0;
@@ -288,7 +288,7 @@ fun[exp] match_style_file(cfg[bor]: Config, uri: str): str = {
     return "";
 };
 
-fun[exp] match_cert_file(cfg[bor]: Config, uri: str): str = {
+pro[exp] match_cert_file(cfg[bor]: Config, uri: str): str = {
     var n: int = .len(cfg.certs);
     var[mut] i: int = 0;
     loop (i < n) {

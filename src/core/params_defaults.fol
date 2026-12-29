@@ -1,6 +1,6 @@
 // Default surf configuration matching config.def.h.
 
-fun[exp] default_config(): Config = {
+pro[exp] default_config(): Config = {
     var[mut] ps: vec[ParamEntry] = empty_params();
     ps = param_set_str(ps, P_COOKIE_POLICIES, "@Aa", PRIO_DEFAULT);
     ps = param_set_str(ps, P_DEFAULT_CHARSET, "UTF-8", PRIO_DEFAULT);

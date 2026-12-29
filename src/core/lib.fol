@@ -1,3 +1,11 @@
-// Shared standard library import for the core module.
+// Shared standard and fol-libs imports for the core module.
 
 use std: pkg = {"std"};
+use libregx: pkg = {"libregx"};
+use lrx: pkg = {"libregx/regex"};
+use libcolr: pkg = {"libcolr"};
+use lcmath: pkg = {"libcolr/math"};
+use lcmodel: pkg = {"libcolr/model"};
+use ldcore: pkg = {"libdata/core"};
+use ldjson: pkg = {"libdata/json"};
+use ldcsv: pkg = {"libdata/csv"};

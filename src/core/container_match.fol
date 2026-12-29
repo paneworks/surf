@@ -78,7 +78,7 @@ fun[exp] match_host_glob(pattern: str, host: str): bol = {
     return h == pat;
 };
 
-fun[exp] match_container_uri(c[bor]: ContainerDef, url: str, host: str): bol = {
+pro[exp] match_container_uri(c[bor]: ContainerDef, url: str, host: str): bol = {
     var[mut] eff_host: str = std::strn::to_lower(std::strn::trim(host));
     if (.len(eff_host) == 0) { eff_host = extract_uri_host(url); } else {};
     if (.len(eff_host) > 0) {
@@ -109,7 +109,7 @@ fun[exp] find_container_idx(containers[bor]: vec[ContainerDef], name: str): int 
     return 0 - 1;
 };
 
-fun[exp] find_matching_container_idx(containers[bor]: vec[ContainerDef], url: str, host: str): int = {
+pro[exp] find_matching_container_idx(containers[bor]: vec[ContainerDef], url: str, host: str): int = {
     var n: int = .len(containers);
     var[mut] i: int = 0;
     loop (i < n) {
