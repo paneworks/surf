@@ -301,6 +301,7 @@ pro[exp] run_browser(cli_res: cli::CliResult): int = {
 
     var[mut] comp: render::Compositor = render::comp_open(wl.width, wl.height);
 
+    base_cfg.engine_name = core::resolve_effective_engine(base_cfg.engine_name, home_dir, std::os::env("XDG_DATA_HOME"));
     var[mut] b: bridge::Bridge = bridge::open(base_cfg.engine_name);
     if (not b.ok) {
         comp.close();

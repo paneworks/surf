@@ -51,7 +51,8 @@ surf.options.cookie_policies = "@Aa"
 surf.options.default_charset = "UTF-8"
 surf.options.surf_useragent = true
 surf.options.strict_disable_js = false
-surf.options.engine = "wpe"
+-- Engine override (leave unset to use `surf engine default <name>`).
+-- surf.options.engine = "wpe"
 surf.options.width = 1280
 surf.options.height = 800
 

@@ -86,6 +86,14 @@ pro test_engine_cli_and_search_order(): int = {
         p_env == env_so and p_xdg == user_so and .len(p_miss) == 0
     );
 
+    var ok_w: bol = core::write_default_engine("/tmp/nohome", root, "cef");
+    var rd: str = core::read_default_engine("/tmp/nohome", root);
+    var eff_saved: str = core::resolve_effective_engine("", "/tmp/nohome", root);
+    var eff_expl: str = core::resolve_effective_engine("wpe", "/tmp/nohome", root);
+    bad = bad + expect_true("default engine file persists and respects explicit override",
+        ok_w and rd == "cef" and eff_saved == "cef" and eff_expl == "wpe"
+    );
+
     var _c1: int = std::os::await_child(std::os::spawn("/bin/sh", { "-c", "rm -rf " + root + " " + env_d }));
     return bad;
 };

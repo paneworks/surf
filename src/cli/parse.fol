@@ -199,6 +199,7 @@ fun[exp] help_text(): str = {
     + "  surf ctl open [-p <name>] <url>    Open URL in container or surf instance" + nl
     + "  surf engine list                   List available and installed engines" + nl
     + "  surf engine install <name>         Download and install an engine plugin" + nl
+    + "  surf engine default [name]         Show or set the default browser engine" + nl
     + "  surf engine remove <name>          Remove an installed engine plugin" + nl
     + "  surf +validate-config              Validate configuration file";
 };

@@ -67,6 +67,41 @@ fun[exp] engine_so_path(root: str, name: str): str = {
     return std::path::join(engine_install_dir(root, name), engine_so_filename(name));
 };
 
+fun[exp] engine_default_file(root: str): str = {
+    if (.len(root) == 0) { return ""; } else {};
+    return std::path::join(root, "default");
+};
+
+pro[exp] read_default_engine(home_dir: str, xdg_data: str): str = {
+    var root: str = engines_root_dir(home_dir, xdg_data);
+    var df: str = engine_default_file(root);
+    if (.len(df) == 0 or not .file_exists(df) or .is_dir(df)) { return ""; } else {};
+    var val: str = std::strn::to_lower(std::strn::trim(std::fs::read_file(df)));
+    if (valid_engine_name(val)) { return val; } else {};
+    return "";
+};
+
+pro[exp] write_default_engine(home_dir: str, xdg_data: str, name: str): bol = {
+    if (not valid_engine_name(name)) { return false; } else {};
+    var root: str = engines_root_dir(home_dir, xdg_data);
+    if (.len(root) == 0) { return false; } else {};
+    var _mk: bol = mkdir_p(root, 493);
+    var df: str = engine_default_file(root);
+    var nl: str = .byte_to_str(10);
+    return std::fs::write_file(df, name + nl) >= 0;
+};
+
+// Resolve effective engine: explicit config/CLI > SURF_ENGINE > saved default > wpe.
+pro[exp] resolve_effective_engine(explicit_name: str, home_dir: str, xdg_data: str): str = {
+    var ex: str = std::strn::to_lower(std::strn::trim(explicit_name));
+    if (valid_engine_name(ex)) { return ex; } else {};
+    var env_e: str = std::strn::to_lower(std::strn::trim(std::os::env("SURF_ENGINE")));
+    if (valid_engine_name(env_e)) { return env_e; } else {};
+    var saved: str = read_default_engine(home_dir, xdg_data);
+    if (.len(saved) > 0) { return saved; } else {};
+    return "wpe";
+};
+
 pro[exp] default_engine_registry_url(): str = {
     var env_u: str = std::strn::trim(std::os::env("SURF_ENGINE_REGISTRY"));
     if (.len(env_u) > 0) { return env_u; } else {};
