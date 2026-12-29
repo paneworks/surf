@@ -1,8 +1,16 @@
-// Persistent single-key quick-mark bookmarks stored as TSV.
+// Persistent single-key quick-mark bookmarks stored as TSV via libdata::csv.
 
 typ[exp] QuickMark: rec = {
     key: str,
     url: str,
+};
+
+fun mark_tsv_opts(): ldcsv::CsvOpts = {
+    var[mut] o: ldcsv::CsvOpts = ldcsv::opts_tsv();
+    o.has_header = false;
+    o.allow_ragged = true;
+    o.quote = ldcore::to_u8(0);
+    return o;
 };
 
 fun mark_sanitize_url(raw: str): str = {
@@ -43,22 +51,21 @@ fun mark_upsert(marks: vec[QuickMark], key: str, url: str): vec[QuickMark] = {
     return out;
 };
 
-// Load quick marks from a TSV file ("<key>\t<url>\n").
+// Load quick marks from a TSV file ("<key>\t<url>\n") via libdata::csv.
 pro[exp] load_marks(path: str): vec[QuickMark] = {
     if (.len(path) == 0 or not .file_exists(path) or .is_dir(path)) {
         return {};
     } else {};
-    var tab: str = .byte_to_str(9);
-    var lines: vec[str] = std::strn::lines(std::fs::read_file(path));
-    var n: int = .len(lines);
+    var opts: ldcsv::CsvOpts = mark_tsv_opts();
+    var tbl: ldcsv::CsvTable = ldcsv::parse_table(std::fs::read_file(path), [bor]opts) || on(_) { return {}; };
     var[mut] out: vec[QuickMark] = {};
+    var n: int = .len(tbl.rows);
     var[mut] i: int = 0;
     loop (i < n) {
-        var ln: str = lines[i];
-        var ti: int = std::strn::find(ln, tab);
-        if (ti > 0 and ti + 1 < .len(ln)) {
-            var k: str = std::strn::trim(std::strn::sub(ln, 0, ti));
-            var u: str = mark_sanitize_url(std::strn::sub(ln, ti + 1, .len(ln) - ti - 1));
+        var fs: vec[str] = tbl.rows[i].fields;
+        if (.len(fs) >= 2) {
+            var k: str = std::strn::trim(fs[0]);
+            var u: str = mark_sanitize_url(fs[1]);
             if (.len(k) == 1 and .len(u) > 0) {
                 out = mark_upsert(out, k, u);
             } else {};
@@ -68,7 +75,7 @@ pro[exp] load_marks(path: str): vec[QuickMark] = {
     return out;
 };
 
-// Update or insert a quick mark and atomically persist the TSV file.
+// Update or insert a quick mark and atomically persist the TSV file via libdata::csv.
 pro[exp] set_mark(path: str, key: str, url: str): vec[QuickMark] = {
     var k: str = std::strn::trim(key);
     var u: str = mark_sanitize_url(url);
@@ -80,16 +87,17 @@ pro[exp] set_mark(path: str, key: str, url: str): vec[QuickMark] = {
     if (.len(parent) > 0) {
         var _mk: bol = mkdir_p(parent, 448);
     } else {};
-    var tab: str = .byte_to_str(9);
-    var nl: str = .byte_to_str(10);
-    var[mut] body: str = "";
+    var[mut] rows: vec[ldcsv::CsvRow] = {};
     var n: int = .len(marks);
     var[mut] i: int = 0;
     loop (i < n) {
         var m: QuickMark = marks[i];
-        body = body + m.key + tab + m.url + nl;
+        rows.push({ fields = { m.key, m.url }, spans = {}, row_index = i, line = i + 1 });
         i = i + 1;
     };
+    var tbl: ldcsv::CsvTable = { headers = {}, rows = [mov]rows };
+    var opts: ldcsv::CsvOpts = mark_tsv_opts();
+    var body: str = ldcsv::format_table([bor]tbl, [bor]opts) || on(_) { "" };
     var tmp: str = path + ".tmp";
     var _wf: int = std::fs::write_file(tmp, body);
     var _rn: int = .rename_file(tmp, path);

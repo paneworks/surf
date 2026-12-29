@@ -226,8 +226,7 @@ pro[exp] load_adblock_domains(cfg[bor]: AdblockConfig, home_dir: str): vec[str] 
 };
 
 fun ab_regex_escape_domain(d: str): str = {
-    var bs: str = .byte_to_str(92);
-    var esc_dot: str = bs + bs + std::strn::from_byte(46);
+    var esc_dot: str = .byte_to_str(92) + std::strn::from_byte(46);
     var raw: vec[u8] = .str_bytes(d);
     var n: int = .len(raw);
     var[mut] out: str = "";
@@ -257,12 +256,12 @@ fun ab_normalize_allow_host(raw: str): str = {
     return "";
 };
 
-// Build a WebKit Content Blocker JSON array with chunked block rules, cosmetic hiding, and allowlist.
-fun[exp] build_adblock_rules_json(domains[bor]: vec[str], allow_hosts[bor]: vec[str]): str = {
-    var q: str = .byte_to_str(34);
-    var bs: str = .byte_to_str(92);
-    var esc_dot: str = bs + bs + std::strn::from_byte(46);
-    var[mut] rules: vec[str] = {};
+// Build a WebKit Content Blocker JSON array with block rules, cosmetic hiding, and allowlist via libdata.
+pro[exp] build_adblock_rules_json(domains[bor]: vec[str], allow_hosts[bor]: vec[str]): str = {
+    var sp: ldcore::Span = ldcore::span_empty();
+    var[mut] doc: ldcore::Doc = ldcore::doc_new();
+    var esc_dot: str = .byte_to_str(92) + std::strn::from_byte(46);
+    var[mut] rule_ids: vec[int] = {};
 
     var dn: int = .len(domains);
     var[mut] idx: int = 0;
@@ -270,48 +269,67 @@ fun[exp] build_adblock_rules_json(domains[bor]: vec[str], allow_hosts[bor]: vec[
         var d: str = ab_normalize_domain(domains[idx]);
         if (.len(d) > 0) {
             var filt: str = "^https?://([^/]+" + esc_dot + ")?" + ab_regex_escape_domain(d) + "[:/?]";
-            var rule: str = "{" + q + "trigger" + q + ":{"
-            + q + "url-filter" + q + ":" + q + filt + q + ","
-            + q + "load-type" + q + ":[" + q + "third-party" + q + "]},"
-            + q + "action" + q + ":{" + q + "type" + q + ":" + q + "block" + q + "}}";
-            rules.push(rule);
+            var v_filt: int = ldcore::push_str([mut, bor]doc, filt, sp, false);
+            var v_tp: int = ldcore::push_str([mut, bor]doc, "third-party", sp, false);
+            var v_lt: int = ldcore::push_array([mut, bor]doc, { v_tp }, sp, false);
+            var v_trig: int = ldcore::push_object([mut, bor]doc, {
+                { key = "url-filter", key_span = sp, val = v_filt },
+                { key = "load-type", key_span = sp, val = v_lt },
+            }, sp, false);
+            var v_blk: int = ldcore::push_str([mut, bor]doc, "block", sp, false);
+            var v_act: int = ldcore::push_object([mut, bor]doc, {
+                { key = "type", key_span = sp, val = v_blk },
+            }, sp, false);
+            rule_ids.push(ldcore::push_object([mut, bor]doc, {
+                { key = "trigger", key_span = sp, val = v_trig },
+                { key = "action", key_span = sp, val = v_act },
+            }, sp, false));
         } else {};
         idx = idx + 1;
     };
 
-    var cosmetic: str = "{" + q + "trigger" + q + ":{"
-    + q + "url-filter" + q + ":" + q + ".*" + q + "},"
-    + q + "action" + q + ":{"
-    + q + "type" + q + ":" + q + "css-display-none" + q + ","
-    + q + "selector" + q + ":" + q + ".adsbygoogle, ins.adsbygoogle, [data-ad-slot], [data-ad-client], .ad-slot" + q + "}}";
-    rules.push(cosmetic);
+    var v_star: int = ldcore::push_str([mut, bor]doc, ".*", sp, false);
+    var v_ctrig: int = ldcore::push_object([mut, bor]doc, {
+        { key = "url-filter", key_span = sp, val = v_star },
+    }, sp, false);
+    var v_ctype: int = ldcore::push_str([mut, bor]doc, "css-display-none", sp, false);
+    var v_csel: int = ldcore::push_str([mut, bor]doc, ".adsbygoogle, ins.adsbygoogle, [data-ad-slot], [data-ad-client], .ad-slot", sp, false);
+    var v_cact: int = ldcore::push_object([mut, bor]doc, {
+        { key = "type", key_span = sp, val = v_ctype },
+        { key = "selector", key_span = sp, val = v_csel },
+    }, sp, false);
+    rule_ids.push(ldcore::push_object([mut, bor]doc, {
+        { key = "trigger", key_span = sp, val = v_ctrig },
+        { key = "action", key_span = sp, val = v_cact },
+    }, sp, false));
 
-    var[mut] allows: str = "";
+    var[mut] allow_ids: vec[int] = {};
     var an: int = .len(allow_hosts);
     var[mut] ai: int = 0;
     loop (ai < an) {
         var ah: str = ab_normalize_allow_host(allow_hosts[ai]);
         if (.len(ah) > 0) {
-            if (.len(allows) > 0) { allows = allows + ","; } else {};
-            allows = allows + q + ah + q;
+            allow_ids.push(ldcore::push_str([mut, bor]doc, ah, sp, false));
         } else {};
         ai = ai + 1;
     };
-    if (.len(allows) > 0) {
-        var allow_rule: str = "{" + q + "trigger" + q + ":{"
-        + q + "url-filter" + q + ":" + q + ".*" + q + ","
-        + q + "if-domain" + q + ":[" + allows + "]},"
-        + q + "action" + q + ":{" + q + "type" + q + ":" + q + "ignore-previous-rules" + q + "}}";
-        rules.push(allow_rule);
+    if (.len(allow_ids) > 0) {
+        var v_af: int = ldcore::push_str([mut, bor]doc, ".*", sp, false);
+        var v_ifd: int = ldcore::push_array([mut, bor]doc, [mov]allow_ids, sp, false);
+        var v_atrig: int = ldcore::push_object([mut, bor]doc, {
+            { key = "url-filter", key_span = sp, val = v_af },
+            { key = "if-domain", key_span = sp, val = v_ifd },
+        }, sp, false);
+        var v_ign: int = ldcore::push_str([mut, bor]doc, "ignore-previous-rules", sp, false);
+        var v_aact: int = ldcore::push_object([mut, bor]doc, {
+            { key = "type", key_span = sp, val = v_ign },
+        }, sp, false);
+        rule_ids.push(ldcore::push_object([mut, bor]doc, {
+            { key = "trigger", key_span = sp, val = v_atrig },
+            { key = "action", key_span = sp, val = v_aact },
+        }, sp, false));
     } else {};
 
-    var[mut] json: str = "[";
-    var rn: int = .len(rules);
-    var[mut] ri: int = 0;
-    loop (ri < rn) {
-        if (ri > 0) { json = json + ","; } else {};
-        json = json + rules[ri];
-        ri = ri + 1;
-    };
-    return json + "]";
+    doc.root = ldcore::push_array([mut, bor]doc, [mov]rule_ids, sp, false);
+    return ldjson::format([bor]doc, doc.root) || on(_) { "[]" };
 };
