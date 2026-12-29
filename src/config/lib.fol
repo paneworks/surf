@@ -1,6 +1,9 @@
 // Embedded Lua 5.4 config loader, patch types, persistent session, validation, and inotify watcher.
 
 use std: pkg = {"std"};
+use libcode: pkg = {"libcode"};
+use ldcore: pkg = {"libdata/core"};
+use ldjson: pkg = {"libdata/json"};
 use lheap: pkg = {"luna/heap"};
 use lval: pkg = {"luna/value"};
 use lcmp: pkg = {"luna/compiler"};
@@ -290,7 +293,7 @@ pro[exp] default_config_path(): str = {
 
 pro[exp] eval_lua_session_str(source: str, label: str): LuaSessionResult = {
     var bytes: vec[u8] = .str_bytes(source);
-    return eval_surf_lua_session_bytes([bor]bytes, label, true);
+    return eval_surf_lua_session_bytes([mov]bytes, label, true);
 };
 
 pro[exp] load_lua_session(path: str): LuaSessionResult = {
@@ -301,7 +304,7 @@ pro[exp] load_lua_session(path: str): LuaSessionResult = {
         };
     } else {};
     var bytes: vec[u8] = .read_bytes(path);
-    return eval_surf_lua_session_bytes([bor]bytes, path, true);
+    return eval_surf_lua_session_bytes([mov]bytes, path, true);
 };
 
 pro[exp] eval_lua_config_str(source: str, label: str): LuaConfigResult = {

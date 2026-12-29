@@ -30,7 +30,7 @@ pro invoke_watch_cb(v[mut, bor]: lheap::Vm, fn_v: lval::Value, path: str, is_jso
     lheap::set_field_str(v, reg, "_SURF_WATCH_EV", lval::Value::Table(ev_tid));
     var call_args: vec[lval::Value] = { data_v, lval::Value::Table(ev_tid) };
     var empty_ret: vec[lval::Value] = {};
-    var _r: vec[lval::Value] = lvm::run_callable(v, fn_v, [bor]call_args, dispatch_surf_native) || on(_e) { empty_ret };
+    var _r: vec[lval::Value] = call_surf_lua(v, fn_v, [mov]call_args) || on(_e) { empty_ret };
     return;
 };
 
@@ -359,37 +359,60 @@ pro (SurfExtractCtx[mut, bor])extract_watches(v[bor]: lheap::Vm): non = {
     return;
 };
 
-pro (SurfExtractCtx[mut, bor])extract_colors_and_watches(v[mut, bor]: lheap::Vm, mod_tid: int): non = {
-    self.extract_watches([bor]v);
-    var wn: int = .len(self.watches);
-    var[mut] wi: int = 0;
-    loop (wi < wn and wi < .len(self.watch_hooks)) {
-        var wp: LuaWatchPatch = self.watches[wi];
-        if (wp.immediate and .len(wp.path) > 0 and .file_exists(wp.path) and not .is_dir(wp.path)) {
-            var raw_txt: str = std::fs::read_file(wp.path);
-            var wh: LuaWatchHook = self.watch_hooks[wi];
-            invoke_watch_cb(v, wh.callable, wp.path, wp.is_json, raw_txt);
-        } else {};
-        wi = wi + 1;
+// Invoke all immediate watch callbacks registered on the VM before immutable extraction.
+pro run_immediate_watches(v[mut, bor]: lheap::Vm): non = {
+    var reg: int = v.registry_table;
+    var wv: lval::Value = lheap::table_raw_get_cstr([bor]v, reg, "_SURF_WATCHES");
+    var[mut] wtid: int = 0 - 1;
+    when ([bor]wv) { is (lval::Value::Table(t)) { wtid = t; } * { return; } };
+    var n: int = lheap::table_raw_len([bor]v, wtid);
+    var[mut] i: int = 1;
+    loop (i <= n) {
+        var ev: lval::Value = lheap::table_raw_get([bor]v, wtid, lval::Value::Int(i));
+        when ([bor]ev) {
+            is (lval::Value::Table(etid)) {
+                var[mut] path: str = "";
+                var pv: lval::Value = tbl_get([bor]v, etid, "path");
+                when (lval_str_opt([bor]v, [bor]pv)) { on (s) { path = s; } * {} };
+                var[mut] is_json: bol = false;
+                var jv: lval::Value = tbl_get([bor]v, etid, "is_json");
+                when (lval_bool_int_opt([bor]jv)) { on (iv) { is_json = (iv != 0); } * {} };
+                var[mut] imm: bol = false;
+                var imv: lval::Value = tbl_get([bor]v, etid, "immediate");
+                when (lval_bool_int_opt([bor]imv)) { on (iv) { imm = (iv != 0); } * {} };
+                var fn_v: lval::Value = tbl_get([bor]v, etid, "fn");
+                if (imm and .len(path) > 0 and is_lua_callable([bor]v, [bor]fn_v) and .file_exists(path) and not .is_dir(path)) {
+                    var raw_txt: str = std::fs::read_file(path);
+                    invoke_watch_cb(v, fn_v, path, is_json, raw_txt);
+                } else {};
+            }
+            * {}
+        };
+        i = i + 1;
     };
-    var cols_v: lval::Value = tbl_get([bor]v, mod_tid, "colors");
+    return;
+};
+
+pro (SurfExtractCtx[mut, bor])extract_colors_and_watches(v[bor]: lheap::Vm, mod_tid: int): non = {
+    self.extract_watches(v);
+    var cols_v: lval::Value = tbl_get(v, mod_tid, "colors");
     when ([bor]cols_v) {
-        is (lval::Value::Table(tid)) { self.extract_colors([bor]v, tid); }
+        is (lval::Value::Table(tid)) { self.extract_colors(v, tid); }
         * { if (not lval::is_nil([bor]cols_v)) { self.err("surf.colors must be a table"); } else {}; }
     };
-    var wt_v: lval::Value = tbl_get([bor]v, mod_tid, "web_theme");
+    var wt_v: lval::Value = tbl_get(v, mod_tid, "web_theme");
     when ([bor]wt_v) {
-        is (lval::Value::Table(tid)) { self.extract_web_theme([bor]v, tid); }
+        is (lval::Value::Table(tid)) { self.extract_web_theme(v, tid); }
         * { if (not lval::is_nil([bor]wt_v)) { self.err("surf.web_theme must be a table"); } else {}; }
     };
-    var clr_v: lval::Value = tbl_get([bor]v, mod_tid, "color");
+    var clr_v: lval::Value = tbl_get(v, mod_tid, "color");
     when ([bor]clr_v) {
-        is (lval::Value::Table(tid)) { var k: vec[str] = { "apply_wal" }; self.check_known_keys([bor]v, tid, "surf.color", [bor]k); }
+        is (lval::Value::Table(tid)) { var k: vec[str] = { "apply_wal" }; self.check_known_keys(v, tid, "surf.color", [bor]k); }
         * { if (not lval::is_nil([bor]clr_v)) { self.err("surf.color must be a table"); } else {}; }
     };
-    var w_v: lval::Value = tbl_get([bor]v, mod_tid, "watch");
+    var w_v: lval::Value = tbl_get(v, mod_tid, "watch");
     when ([bor]w_v) {
-        is (lval::Value::Table(tid)) { var k: vec[str] = { "json", "file" }; self.check_known_keys([bor]v, tid, "surf.watch", [bor]k); }
+        is (lval::Value::Table(tid)) { var k: vec[str] = { "json", "file" }; self.check_known_keys(v, tid, "surf.watch", [bor]k); }
         * { if (not lval::is_nil([bor]w_v)) { self.err("surf.watch must be a table"); } else {}; }
     };
     return;

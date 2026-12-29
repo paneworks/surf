@@ -113,38 +113,8 @@ pro is_lua_callable(v[bor]: lheap::Vm, val[bor]: lval::Value): bol = {
     };
 };
 
-fun hex_digit_upper(n: int): str = {
-    if (n >= 0 and n <= 9) { return .byte_to_str(48 + n); } else {};
-    if (n >= 10 and n <= 15) { return .byte_to_str(55 + n); } else {};
-    return .byte_to_str(48);
-};
-
 fun surf_url_encode(raw: str): str = {
-    var pct: str = .byte_to_str(37);
-    var bs: vec[u8] = .str_bytes(raw);
-    var n: int = .len(bs);
-    var[mut] out: str = "";
-    var[mut] i: int = 0;
-    loop (i < n) {
-        var b: int = .widen(bs[i]);
-        var unreserved: bol =
-        (b >= 65 and b <= 90)
-        or (b >= 97 and b <= 122)
-        or (b >= 48 and b <= 57)
-        or b == 45
-        or b == 95
-        or b == 46
-        or b == 126;
-        if (unreserved) {
-            out = out + .byte_to_str(b);
-        } else {
-            var hi: int = b / 16;
-            var lo: int = b - (hi * 16);
-            out = out + pct + hex_digit_upper(hi) + hex_digit_upper(lo);
-        };
-        i = i + 1;
-    };
-    return out;
+    return libcode::percent::encode(raw, libcode::PercentSet::Unreserved);
 };
 
 pro surf_expand_tilde(path: str): str = {

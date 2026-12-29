@@ -381,13 +381,13 @@ pro[exp] eval_lua_route(
     var reg: int = sess.vm.registry_table;
     lheap::set_field_str([mut, bor]sess.vm, reg, "_SURF_ROUTE_EV", lval::Value::Table(ev_tid));
 
-    var call_args: vec[lval::Value] = { lval::Value::Table(ev_tid) };
     var empty_ret: vec[lval::Value] = {};
     var[mut] last_err: str = "";
     var[mut] i: int = 0;
     loop (i < n) {
         var hook_fn: lval::Value = sess.route_hooks[i];
-        var res: vec[lval::Value] = lvm::run_callable([mut, bor]sess.vm, hook_fn, [bor]call_args, dispatch_surf_native) || on(e) {
+        var call_args: vec[lval::Value] = { lval::Value::Table(ev_tid) };
+        var res: vec[lval::Value] = call_surf_lua([mut, bor]sess.vm, hook_fn, [mov]call_args) || on(e) {
             if (.len(last_err) > 0) { last_err = last_err + "; " + e.msg; }
             else { last_err = e.msg; };
             empty_ret
