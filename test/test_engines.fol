@@ -1,0 +1,98 @@
+// Tests for pluggable engine catalog, manifest parsing, search order, and CLI routing.
+
+pro test_engine_catalog_and_manifests(): int = {
+    var[mut] bad: int = 0;
+    bad = bad + expect_true("valid_engine_name accepts clean ids and rejects traversal",
+        core::valid_engine_name("wpe")
+        and core::valid_engine_name("cef")
+        and core::valid_engine_name("servo-1")
+        and core::valid_engine_name("ladybird_2")
+        and not core::valid_engine_name("")
+        and not core::valid_engine_name("../cef")
+        and not core::valid_engine_name("wpe/bad")
+        and not core::valid_engine_name("CEF")
+    );
+
+    bad = bad + expect_true("engines_root_dir honors XDG_DATA_HOME and HOME fallback",
+        core::engines_root_dir("/home/u", "/var/xdg") == "/var/xdg/surf/engines"
+        and core::engines_root_dir("/home/u", "") == "/home/u/.local/share/surf/engines"
+        and core::engine_so_path("/var/xdg/surf/engines", "cef") == "/var/xdg/surf/engines/cef/libengine_cef.so"
+    );
+
+    var cat: vec[core::EngineManifest] = core::builtin_engine_catalog();
+    bad = bad + expect_true("builtin catalog lists wpe, cef, servo, ladybird",
+        core::find_manifest_by_name([bor]cat, "wpe") >= 0
+        and core::find_manifest_by_name([bor]cat, "cef") >= 0
+        and core::find_manifest_by_name([bor]cat, "servo") >= 0
+        and core::find_manifest_by_name([bor]cat, "ladybird") >= 0
+    );
+
+    var[mut] m: core::EngineManifest = core::empty_engine_manifest("cef");
+    m.version = "158.0.7";
+    m.sha256 = "deadbeef";
+    m.desc = "Chromium CEF";
+    var encoded: str = core::format_engine_json([bor]m);
+    var decoded: core::EngineManifest = core::parse_engine_json(encoded);
+    bad = bad + expect_true("engine.json format and parse roundtrip",
+        decoded.name == "cef"
+        and decoded.version == "158.0.7"
+        and decoded.abi == core::ENGINE_ABI_VER
+        and decoded.sha256 == "deadbeef"
+        and decoded.desc == "Chromium CEF"
+    );
+
+    var q: str = .byte_to_str(34);
+    var reg_json: str = "{"
+        + q + "abi" + q + ":1,"
+        + q + "engines" + q + ":["
+        + "{" + q + "name" + q + ":" + q + "wpe" + q + "," + q + "version" + q + ":" + q + "2.54.6" + q + "," + q + "abi" + q + ":1," + q + "size_mb" + q + ":55," + q + "url" + q + ":" + q + "https://example.org/wpe.tar.zst" + q + "},"
+        + "{" + q + "name" + q + ":" + q + "servo" + q + "," + q + "version" + q + ":" + q + "0.1.0" + q + "," + q + "abi" + q + ":1," + q + "status" + q + ":" + q + "available" + q + "}"
+        + "]}";
+    var reg: vec[core::EngineManifest] = core::parse_registry_json(reg_json);
+    bad = bad + expect_true("parse_registry_json extracts multiple engines",
+        .len(reg) == 2
+        and reg[0].name == "wpe" and reg[0].size_mb == 55 and reg[0].url == "https://example.org/wpe.tar.zst"
+        and reg[1].name == "servo" and reg[1].version == "0.1.0"
+    );
+    return bad;
+};
+
+pro test_engine_cli_and_search_order(): int = {
+    var[mut] bad: int = 0;
+    var argv: vec[str] = { "engine", "install", "cef", "--from", "/tmp/cef.tar.zst" };
+    var r1: cli::CliResult = cli::parse_cli_args([bor]argv);
+    bad = bad + expect_true("cli parses surf engine install subcommand",
+        r1.ok and r1.subcommand == "engine"
+        and .len(r1.sub_args) == 4
+        and r1.sub_args[0] == "install" and r1.sub_args[1] == "cef"
+    );
+
+    var root: str = "/tmp/surf-test-eng-xdg";
+    var env_d: str = "/tmp/surf-test-eng-env";
+    var _c0: int = std::os::await_child(std::os::spawn("/bin/sh", { "-c", "rm -rf " + root + " " + env_d }));
+    var user_dir: str = root + "/surf/engines/mock";
+    var env_sub: str = env_d + "/mock";
+    var _m1: bol = core::mkdir_p(user_dir, 493);
+    var _m2: bol = core::mkdir_p(env_sub, 493);
+    var user_so: str = user_dir + "/libengine_mock.so";
+    var env_so: str = env_sub + "/libengine_mock.so";
+    var _w1: int = std::fs::write_file(user_so, "mock");
+    var _w2: int = std::fs::write_file(env_so, "mock");
+
+    var p_env: str = core::resolve_installed_engine_so("mock", "/tmp/nohome", root, env_d, "");
+    var p_xdg: str = core::resolve_installed_engine_so("mock", "/tmp/nohome", root, "", "");
+    var p_miss: str = core::resolve_installed_engine_so("missing", "/tmp/nohome", root, "", "");
+    bad = bad + expect_true("resolve_installed_engine_so prefers SURF_ENGINE_DIR then XDG",
+        p_env == env_so and p_xdg == user_so and .len(p_miss) == 0
+    );
+
+    var _c1: int = std::os::await_child(std::os::spawn("/bin/sh", { "-c", "rm -rf " + root + " " + env_d }));
+    return bad;
+};
+
+pro[exp] run_engine_tests(): int = {
+    var[mut] bad: int = 0;
+    bad = bad + test_engine_catalog_and_manifests();
+    bad = bad + test_engine_cli_and_search_order();
+    return bad;
+};

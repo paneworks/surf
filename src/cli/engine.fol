@@ -1,0 +1,382 @@
+// Engine plugin manager subcommands (`surf engine list|install|remove|update|path`).
+
+fun[exp] engine_help_text(): str = {
+    var nl: str = .byte_to_str(10);
+    return "usage: surf engine <command> [args...]" + nl + nl
+    + "Commands:" + nl
+    + "  list                              List available and installed browser engines" + nl
+    + "  install <name> [--from <src>]     Install engine from registry, URL, tarball, or dir" + nl
+    + "  remove <name>                     Remove a user-installed engine" + nl
+    + "  update [name]                     Reinstall latest engine(s) from registry" + nl
+    + "  path <name>                       Print resolved libengine_<name>.so path" + nl
+    + "  help                              Show this help" + nl + nl
+    + "Options for install/update:" + nl
+    + "  --from <path|url>                 Install from local tarball/dir or direct URL" + nl
+    + "  --sha256 <hex>                    Verify archive SHA-256 digest" + nl
+    + "  --registry <url>                  Override engines.json registry URL";
+};
+
+pro eng_exec_capture(cmd: str): str = {
+    var pipe_fds: vec[int] = std::fs::pipe();
+    if (.len(pipe_fds) < 2 or pipe_fds[0] < 0 or pipe_fds[1] < 0) { return ""; } else {};
+    var streams: vec[int] = { 0 - 1, pipe_fds[1], 0 - 1 };
+    var ch: int = std::os::spawn_io("/bin/sh", { "-c", cmd }, streams);
+    var _cw: int = std::unix::close(pipe_fds[1]);
+    if (ch < 0) { var _cr: int = std::unix::close(pipe_fds[0]); return ""; } else {};
+    var[mut] buf: vec[u8] = {};
+    var[mut] rounds: int = 0;
+    loop (rounds < 256 and .len(buf) < 262144) {
+        var chunk: vec[u8] = std::unix::read(pipe_fds[0], 4096);
+        if (.len(chunk) == 0) { break; } else {};
+        var[mut] i: int = 0;
+        loop (i < .len(chunk)) { buf.push(chunk[i]); i = i + 1; };
+        rounds = rounds + 1;
+    };
+    var _cr2: int = std::unix::close(pipe_fds[0]);
+    var _rc: int = std::os::await_child(ch);
+    return .str_from_bytes(buf);
+};
+
+pro eng_run_sh(cmd: str): int = {
+    var h: int = std::os::spawn("/bin/sh", { "-c", cmd });
+    if (h < 0) { return 1; } else {};
+    return std::os::await_child(h);
+};
+
+fun eng_sh_quote(s: str): str = {
+    var sq: str = .byte_to_str(39);
+    var bs: vec[u8] = .str_bytes(s);
+    var[mut] out: str = sq;
+    var[mut] i: int = 0;
+    loop (i < .len(bs)) {
+        var ch: int = .widen(bs[i]);
+        if (ch == 39) {
+            out = out + sq + "\\" + sq + sq;
+        } else {
+            out = out + .byte_to_str(ch);
+        };
+        i = i + 1;
+    };
+    return out + sq;
+};
+
+fun eng_pad_right(s: str, width: int): str = {
+    var sp: str = .byte_to_str(32);
+    var[mut] out: str = s;
+    loop (.len(out) < width) { out = out + sp; };
+    return out;
+};
+
+pro eng_exe_dir(): str = {
+    var exe: str = std::fs::resolve("/proc/self/exe");
+    if (.len(exe) == 0 or exe == "/proc/self/exe") { return ""; } else {};
+    return std::path::parent(exe);
+};
+
+pro eng_fetch_registry(reg_url: str): vec[core::EngineManifest] = {
+    if (.len(reg_url) == 0) { return core::builtin_engine_catalog(); } else {};
+    var[mut] raw: str = "";
+    if (.file_exists(reg_url)) {
+        raw = std::fs::read_file(reg_url);
+    } else if (std::strn::starts_with(reg_url, "http://") or std::strn::starts_with(reg_url, "https://")) {
+        raw = eng_exec_capture("curl -fsSL --connect-timeout 5 --max-time 15 " + eng_sh_quote(reg_url) + " 2>/dev/null");
+    } else {};
+    if (.len(raw) == 0) { return core::builtin_engine_catalog(); } else {};
+    var parsed: vec[core::EngineManifest] = core::parse_registry_json(raw);
+    if (.len(parsed) == 0) { return core::builtin_engine_catalog(); } else {};
+    return parsed;
+};
+
+pro eng_run_list(reg_url: str): int = {
+    var home: str = core::current_home_dir();
+    var xdg: str = std::os::env("XDG_DATA_HOME");
+    var env_dir: str = std::os::env("SURF_ENGINE_DIR");
+    var exe_dir: str = eng_exe_dir();
+    var root: str = core::engines_root_dir(home, xdg);
+    var catalog: vec[core::EngineManifest] = core::builtin_engine_catalog();
+    var[mut] reg: vec[core::EngineManifest] = catalog;
+    if (.len(reg_url) > 0) { reg = eng_fetch_registry(reg_url); } else {};
+
+    std::io::echo_str(eng_pad_right("ENGINE", 12) + eng_pad_right("STATUS", 12) + eng_pad_right("VERSION", 12) + "DETAIL");
+    var[mut] i: int = 0;
+    loop (i < .len(reg)) {
+        var m: core::EngineManifest = reg[i];
+        var user_so: str = core::engine_so_path(root, m.name);
+        var resolved: str = core::resolve_installed_engine_so(m.name, home, xdg, env_dir, exe_dir);
+        var[mut] status: str = m.status;
+        var[mut] ver: str = m.version;
+        var[mut] detail: str = m.desc;
+        if (.len(user_so) > 0 and .file_exists(user_so)) {
+            status = "installed";
+            var mf: str = std::path::join(core::engine_install_dir(root, m.name), "engine.json");
+            if (.file_exists(mf)) {
+                var loc: core::EngineManifest = core::parse_engine_json(std::fs::read_file(mf));
+                if (.len(loc.version) > 0) { ver = loc.version; } else {};
+            } else {};
+            detail = core::engine_install_dir(root, m.name);
+        } else if (.len(resolved) > 0) {
+            status = "bundled";
+            detail = resolved;
+        } else if (m.size_mb > 0) {
+            detail = m.desc + " (~" + std::fmt::int_to_str(m.size_mb) + " MB)";
+        } else {};
+        if (.len(ver) == 0 or ver == "0.0.0") { ver = "-"; } else {};
+        std::io::echo_str(eng_pad_right(m.name, 12) + eng_pad_right(status, 12) + eng_pad_right(ver, 12) + detail);
+        i = i + 1;
+    };
+    return 0;
+};
+
+pro eng_patch_elf_interpreters(stage_dir: str): non = {
+    var cmd: str = "if command -v patchelf >/dev/null 2>&1; then "
+        + "HOST_INTERP=$(patchelf --print-interpreter /proc/self/exe 2>/dev/null || true); "
+        + "if [ -n \"$HOST_INTERP\" ] && [ -e \"$HOST_INTERP\" ]; then "
+        + "for bin in " + eng_sh_quote(stage_dir) + "/cef/surf-cef-helper "
+        + eng_sh_quote(stage_dir) + "/libexec/wpe-webkit-2.0/*; do "
+        + "if [ -f \"$bin\" ] && [ ! -L \"$bin\" ]; then "
+        + "CUR=$(patchelf --print-interpreter \"$bin\" 2>/dev/null || true); "
+        + "if [ -n \"$CUR\" ] && [ ! -e \"$CUR\" ]; then "
+        + "chmod u+w \"$bin\" 2>/dev/null || true; "
+        + "patchelf --set-interpreter \"$HOST_INTERP\" \"$bin\" 2>/dev/null || true; "
+        + "fi; fi; done; fi; fi";
+    var _rc: int = eng_run_sh(cmd);
+    return;
+};
+
+pro eng_install_one(name: str, from_src: str, want_sha: str, reg_url: str): int = {
+    var nl: str = .byte_to_str(10);
+    if (not core::valid_engine_name(name)) {
+        std::io::write_err("surf engine: invalid engine name: " + name + nl);
+        return 2;
+    } else {};
+    var home: str = core::current_home_dir();
+    var root: str = core::engines_root_dir(home, std::os::env("XDG_DATA_HOME"));
+    if (.len(root) == 0) {
+        std::io::write_err("surf engine: cannot determine XDG data directory (HOME unset)" + nl);
+        return 1;
+    } else {};
+    var _mk: bol = core::mkdir_p(root, 493);
+
+    var[mut] meta: core::EngineManifest = core::empty_engine_manifest(name);
+    var[mut] src: str = from_src;
+    var[mut] sha: str = want_sha;
+    if (.len(src) == 0) {
+        var eff_reg: str = reg_url;
+        var[mut] rurl: str = eff_reg;
+        if (.len(rurl) == 0) { rurl = core::default_engine_registry_url(); } else {};
+        var reg: vec[core::EngineManifest] = eng_fetch_registry(rurl);
+        var idx: int = core::find_manifest_by_name([bor]reg, name);
+        if (idx < 0) {
+            std::io::write_err("surf engine: unknown engine '" + name + "' (try --from <tarball|url>)" + nl);
+            return 1;
+        } else {};
+        meta = reg[idx];
+        if (meta.abi != core::ENGINE_ABI_VER) {
+            std::io::write_err("surf engine: ABI mismatch for '" + name + "' (remote="
+                + std::fmt::int_to_str(meta.abi) + ", host=" + std::fmt::int_to_str(core::ENGINE_ABI_VER) + ")" + nl);
+            return 1;
+        } else {};
+        if (.len(meta.url) == 0) {
+            std::io::write_err("surf engine: '" + name + "' is not yet published (" + meta.desc + ")" + nl);
+            return 1;
+        } else {};
+        src = meta.url;
+        if (.len(sha) == 0) { sha = meta.sha256; } else {};
+    } else {};
+
+    var ts: str = std::fmt::int_to_str(std::time::now_ms());
+    var stage: str = std::path::join(root, ".tmp-" + name + "-" + ts);
+    var dl_file: str = std::path::join(root, ".dl-" + name + "-" + ts);
+    var[mut] archive_path: str = src;
+    var[mut] cleanup_dl: bol = false;
+
+    if (std::strn::starts_with(src, "http://") or std::strn::starts_with(src, "https://")) {
+        std::io::echo_str("Downloading " + name + " from " + src + "...");
+        var rc_dl: int = eng_run_sh("curl -fL --progress-bar -o " + eng_sh_quote(dl_file) + " " + eng_sh_quote(src));
+        if (rc_dl != 0) {
+            var _rm: int = eng_run_sh("rm -f " + eng_sh_quote(dl_file));
+            std::io::write_err("surf engine: download failed for '" + name + "'" + nl);
+            return 1;
+        } else {};
+        archive_path = dl_file;
+        cleanup_dl = true;
+    } else if (not .file_exists(src)) {
+        std::io::write_err("surf engine: source not found: " + src + nl);
+        return 1;
+    } else {};
+
+    if (.len(sha) > 0 and not .is_dir(archive_path)) {
+        var got_line: str = std::strn::trim(eng_exec_capture("sha256sum " + eng_sh_quote(archive_path) + " | awk '{print $1}'"));
+        if (std::strn::to_lower(got_line) != std::strn::to_lower(sha)) {
+            if (cleanup_dl) { var _rm: int = eng_run_sh("rm -f " + eng_sh_quote(dl_file)); } else {};
+            std::io::write_err("surf engine: sha256 mismatch (expected " + sha + ", got " + got_line + ")" + nl);
+            return 1;
+        } else {};
+    } else {};
+
+    var _mks: bol = core::mkdir_p(stage, 493);
+    var so_name: str = core::engine_so_filename(name);
+    var[mut] rc_ex: int = 0;
+    if (.is_dir(archive_path)) {
+        rc_ex = eng_run_sh("cp -a " + eng_sh_quote(archive_path) + "/. " + eng_sh_quote(stage) + "/");
+    } else if (std::strn::ends_with(src, ".tar.zst") or std::strn::ends_with(src, ".tzst")) {
+        rc_ex = eng_run_sh("tar --zstd -xf " + eng_sh_quote(archive_path) + " -C " + eng_sh_quote(stage));
+    } else {
+        rc_ex = eng_run_sh("tar -xf " + eng_sh_quote(archive_path) + " -C " + eng_sh_quote(stage));
+    };
+    if (cleanup_dl) { var _rm2: int = eng_run_sh("rm -f " + eng_sh_quote(dl_file)); } else {};
+    if (rc_ex != 0) {
+        var _rms: int = eng_run_sh("rm -rf " + eng_sh_quote(stage));
+        std::io::write_err("surf engine: failed to extract bundle for '" + name + "'" + nl);
+        return 1;
+    } else {};
+
+    // Unwrap a single nested top-level directory if libengine_<name>.so sits one level down.
+    if (not .file_exists(std::path::join(stage, so_name))) {
+        var nested: str = std::strn::trim(eng_exec_capture(
+            "find " + eng_sh_quote(stage) + " -maxdepth 2 -name " + eng_sh_quote(so_name) + " | head -n 1"
+        ));
+        if (.len(nested) > 0) {
+            var ndir: str = std::path::parent(nested);
+            var _mv: int = eng_run_sh("mv " + eng_sh_quote(ndir) + "/* " + eng_sh_quote(stage) + "/ 2>/dev/null; rmdir " + eng_sh_quote(ndir) + " 2>/dev/null || true");
+        } else {};
+    } else {};
+
+    if (not .file_exists(std::path::join(stage, so_name))) {
+        var _rms2: int = eng_run_sh("rm -rf " + eng_sh_quote(stage));
+        std::io::write_err("surf engine: bundle is missing " + so_name + nl);
+        return 1;
+    } else {};
+
+    eng_patch_elf_interpreters(stage);
+
+    var mf_path: str = std::path::join(stage, "engine.json");
+    if (not .file_exists(mf_path)) {
+        if (.len(meta.version) == 0) { meta.version = "custom"; } else {};
+        meta.sha256 = sha;
+        var _w: int = std::fs::write_file(mf_path, core::format_engine_json([bor]meta));
+    } else {};
+
+    var dest: str = core::engine_install_dir(root, name);
+    var old: str = std::path::join(root, ".old-" + name + "-" + ts);
+    var swap_cmd: str = "if [ -e " + eng_sh_quote(dest) + " ]; then mv " + eng_sh_quote(dest) + " " + eng_sh_quote(old) + "; fi && mv "
+        + eng_sh_quote(stage) + " " + eng_sh_quote(dest) + " && rm -rf " + eng_sh_quote(old);
+    if (eng_run_sh(swap_cmd) != 0) {
+        var _rms3: int = eng_run_sh("rm -rf " + eng_sh_quote(stage));
+        std::io::write_err("surf engine: failed to activate '" + name + "' in " + dest + nl);
+        return 1;
+    } else {};
+
+    std::io::echo_str("Installed engine '" + name + "' -> " + dest);
+    std::io::echo_str("Run with: surf --engine " + name + " <url>");
+    return 0;
+};
+
+pro eng_run_remove(name: str): int = {
+    var nl: str = .byte_to_str(10);
+    if (not core::valid_engine_name(name)) {
+        std::io::write_err("surf engine: invalid engine name: " + name + nl);
+        return 2;
+    } else {};
+    var root: str = core::engines_root_dir(core::current_home_dir(), std::os::env("XDG_DATA_HOME"));
+    var dest: str = core::engine_install_dir(root, name);
+    if (not .is_dir(dest)) {
+        std::io::write_err("surf engine: '" + name + "' is not installed in " + dest + nl);
+        return 1;
+    } else {};
+    if (eng_run_sh("rm -rf " + eng_sh_quote(dest)) != 0) {
+        std::io::write_err("surf engine: failed to remove " + dest + nl);
+        return 1;
+    } else {};
+    std::io::echo_str("Removed engine '" + name + "' (" + dest + ")");
+    return 0;
+};
+
+pro eng_run_path(name: str): int = {
+    var nl: str = .byte_to_str(10);
+    if (not core::valid_engine_name(name)) {
+        std::io::write_err("surf engine: invalid engine name: " + name + nl);
+        return 2;
+    } else {};
+    var resolved: str = core::resolve_installed_engine_so(
+        name, core::current_home_dir(), std::os::env("XDG_DATA_HOME"),
+        std::os::env("SURF_ENGINE_DIR"), eng_exe_dir(),
+    );
+    if (.len(resolved) == 0) {
+        std::io::write_err("surf engine: '" + name + "' is not installed — run: surf engine install " + name + nl);
+        return 1;
+    } else {};
+    std::io::echo_str(resolved);
+    return 0;
+};
+
+// Dispatch `surf engine <list|install|remove|update|path>`.
+pro[exp] run_engine(sub_args[bor]: vec[str]): int = {
+    var nl: str = .byte_to_str(10);
+    var n: int = .len(sub_args);
+    if (n == 0) { return eng_run_list(""); } else {};
+    var cmd: str = sub_args[0];
+    if (cmd == "help" or cmd == "-h" or cmd == "--help") {
+        std::io::echo_str(engine_help_text());
+        return 0;
+    } else {};
+
+    var[mut] pos: vec[str] = {};
+    var[mut] from_src: str = "";
+    var[mut] want_sha: str = "";
+    var[mut] reg_url: str = "";
+    var[mut] i: int = 1;
+    loop (i < n) {
+        var a: str = sub_args[i];
+        if (a == "--from" and i + 1 < n) { from_src = sub_args[i + 1]; i = i + 2; }
+        else if (std::strn::starts_with(a, "--from=")) { from_src = std::strn::sub(a, 7, .len(a) - 7); i = i + 1; }
+        else if (a == "--sha256" and i + 1 < n) { want_sha = sub_args[i + 1]; i = i + 2; }
+        else if (std::strn::starts_with(a, "--sha256=")) { want_sha = std::strn::sub(a, 9, .len(a) - 9); i = i + 1; }
+        else if (a == "--registry" and i + 1 < n) { reg_url = sub_args[i + 1]; i = i + 2; }
+        else if (std::strn::starts_with(a, "--registry=")) { reg_url = std::strn::sub(a, 11, .len(a) - 11); i = i + 1; }
+        else { pos.push(a); i = i + 1; };
+    };
+
+    if (cmd == "list" or cmd == "ls") { return eng_run_list(reg_url); } else {};
+    if (cmd == "install" or cmd == "add") {
+        if (.len(pos) < 1) {
+            std::io::write_err("surf engine: install requires an engine name (e.g. wpe, cef)" + nl);
+            return 2;
+        } else {};
+        return eng_install_one(pos[0], from_src, want_sha, reg_url);
+    } else {};
+    if (cmd == "remove" or cmd == "rm" or cmd == "uninstall") {
+        if (.len(pos) < 1) {
+            std::io::write_err("surf engine: remove requires an engine name" + nl);
+            return 2;
+        } else {};
+        return eng_run_remove(pos[0]);
+    } else {};
+    if (cmd == "path") {
+        if (.len(pos) < 1) {
+            std::io::write_err("surf engine: path requires an engine name" + nl);
+            return 2;
+        } else {};
+        return eng_run_path(pos[0]);
+    } else {};
+    if (cmd == "update") {
+        if (.len(pos) >= 1) { return eng_install_one(pos[0], from_src, want_sha, reg_url); } else {};
+        var root: str = core::engines_root_dir(core::current_home_dir(), std::os::env("XDG_DATA_HOME"));
+        var cat: vec[core::EngineManifest] = core::builtin_engine_catalog();
+        var[mut] updated: int = 0;
+        var[mut] ci: int = 0;
+        loop (ci < .len(cat)) {
+            if (.file_exists(core::engine_so_path(root, cat[ci].name))) {
+                var rc: int = eng_install_one(cat[ci].name, "", "", reg_url);
+                if (rc != 0) { return rc; } else {};
+                updated = updated + 1;
+            } else {};
+            ci = ci + 1;
+        };
+        if (updated == 0) { std::io::echo_str("No user-installed engines to update."); } else {};
+        return 0;
+    } else {};
+
+    std::io::write_err("surf engine: unknown command: " + cmd + nl + engine_help_text() + nl);
+    return 2;
+};

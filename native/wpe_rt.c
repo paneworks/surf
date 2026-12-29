@@ -1,4 +1,38 @@
+#define _GNU_SOURCE
+
 #include "wpe_internal.h"
+
+#include <dlfcn.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+static int g_wpe_anchor = 0;
+
+static void
+setup_wpe_bundle_env(void)
+{
+    Dl_info info;
+    const char *slash;
+    char dir[512];
+    char cand[640];
+    if (!dladdr(&g_wpe_anchor, &info) || !info.dli_fname || !info.dli_fname[0])
+        return;
+    slash = strrchr(info.dli_fname, '/');
+    if (!slash)
+        return;
+    snprintf(dir, sizeof(dir), "%.*s", (int)(slash - info.dli_fname), info.dli_fname);
+    snprintf(cand, sizeof(cand), "%s/libexec/wpe-webkit-2.0", dir);
+    if (access(cand, R_OK | X_OK) == 0)
+        setenv("WEBKIT_EXEC_PATH", cand, 0);
+    snprintf(cand, sizeof(cand), "%s/lib/gio/modules", dir);
+    if (access(cand, R_OK | X_OK) == 0)
+        setenv("GIO_EXTRA_MODULES", cand, 0);
+    snprintf(cand, sizeof(cand), "%s/lib/gstreamer-1.0", dir);
+    if (access(cand, R_OK | X_OK) == 0)
+        setenv("GST_PLUGIN_SYSTEM_PATH_1_0", cand, 0);
+}
 
 /* Event ring buffer and lookup helpers */
 
@@ -82,6 +116,7 @@ impl_engine_rt_new(void)
     WPESettings *settings;
     EngineRuntime *rt;
 
+    setup_wpe_bundle_env();
     display = embed_display_new();
     if (!display)
         return NULL;
@@ -297,6 +332,7 @@ impl_engine_rt_event_str1(EngineRuntime *rt)
 /* Exported plugin vtable */
 
 static const EngineVtable k_engine_vtable = {
+    .abi_version                     = ENGINE_ABI_VERSION,
     .engine_rt_new                   = impl_engine_rt_new,
     .engine_rt_free                  = impl_engine_rt_free,
     .engine_rt_name                  = impl_engine_rt_name,

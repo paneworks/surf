@@ -3,7 +3,10 @@
 
 #include "engine.h"
 
+#define ENGINE_ABI_VERSION 1u
+
 typedef struct EngineVtable {
+    uint32_t       abi_version;
     EngineRuntime *(*engine_rt_new)(void);
     void           (*engine_rt_free)(EngineRuntime *rt);
     const char    *(*engine_rt_name)(EngineRuntime *rt);

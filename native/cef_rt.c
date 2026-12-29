@@ -92,12 +92,41 @@ CefViewSlot *cef_rt_find_view(EngineRuntime *rt, uint64_t vid) {
 
 /* Widevine CDM hint and path resolution */
 
-static void write_widevine_hint(const char *root_cache) {
+static int resolve_plugin_dir(char *out, size_t cap) {
+    Dl_info info;
+    const char *slash;
+    out[0] = '\0';
+    if (!dladdr(&g_cef_anchor, &info) || !info.dli_fname || !info.dli_fname[0])
+        return 0;
+    slash = strrchr(info.dli_fname, '/');
+    if (!slash)
+        return 0;
+    snprintf(out, cap, "%.*s", (int)(slash - info.dli_fname), info.dli_fname);
+    return out[0] != '\0';
+}
+
+static void resolve_widevine_dir(char *out, size_t cap) {
     const char *wv = getenv("SURF_WIDEVINE_DIR");
+    char pdir[512];
+    out[0] = '\0';
+    if (resolve_plugin_dir(pdir, sizeof(pdir))) {
+        snprintf(out, cap, "%s/cef/WidevineCdm", pdir);
+        if (access(out, R_OK) == 0) return;
+        snprintf(out, cap, "%s/WidevineCdm", pdir);
+        if (access(out, R_OK) == 0) return;
+        out[0] = '\0';
+    }
+    if (wv && wv[0] && access(wv, R_OK) == 0)
+        snprintf(out, cap, "%s", wv);
+}
+
+static void write_widevine_hint(const char *root_cache) {
+    char wv[560];
     char dir_path[640], hint_path[700];
     FILE *fp;
     const char *p;
-    if (!wv || !wv[0] || !root_cache || !root_cache[0])
+    resolve_widevine_dir(wv, sizeof(wv));
+    if (!wv[0] || !root_cache || !root_cache[0])
         return;
     snprintf(dir_path, sizeof(dir_path), "%s/WidevineCdm", root_cache);
     mkdir(root_cache, 0700);
@@ -119,45 +148,53 @@ static void write_widevine_hint(const char *root_cache) {
 
 static void resolve_helper_path(char *out, size_t cap) {
     const char *edir = getenv("SURF_ENGINE_DIR");
-    Dl_info info;
+    char pdir[512];
     out[0] = '\0';
+    if (resolve_plugin_dir(pdir, sizeof(pdir))) {
+        snprintf(out, cap, "%s/cef/surf-cef-helper", pdir);
+        if (access(out, X_OK) == 0) return;
+        snprintf(out, cap, "%s/surf-cef-helper", pdir);
+        if (access(out, X_OK) == 0) return;
+    }
     if (edir && edir[0]) {
         snprintf(out, cap, "%s/cef/surf-cef-helper", edir);
-        if (access(out, X_OK) == 0)
-            return;
+        if (access(out, X_OK) == 0) return;
         snprintf(out, cap, "%s/surf-cef-helper", edir);
-        if (access(out, X_OK) == 0)
-            return;
+        if (access(out, X_OK) == 0) return;
     }
-    if (dladdr(&g_cef_anchor, &info) && info.dli_fname && info.dli_fname[0]) {
-        const char *slash = strrchr(info.dli_fname, '/');
-        if (slash) {
-            snprintf(out, cap, "%.*s/cef/surf-cef-helper",
-                     (int)(slash - info.dli_fname), info.dli_fname);
-            if (access(out, X_OK) == 0)
-                return;
-            snprintf(out, cap, "%.*s/surf-cef-helper",
-                     (int)(slash - info.dli_fname), info.dli_fname);
-            if (access(out, X_OK) == 0)
-                return;
-        }
-    }
-    if (edir && edir[0])
-        snprintf(out, cap, "%s/cef/surf-cef-helper", edir);
 }
 
-static void resolve_cef_dir(char *out, size_t cap) {
+static void resolve_cef_paths(char *res_out, size_t rcap, char *loc_out, size_t lcap) {
     const char *env = getenv("SURF_CEF_DIR");
+    char pdir[512], probe[600];
     Dl_info info;
-    out[0] = '\0';
+    res_out[0] = '\0';
+    loc_out[0] = '\0';
+    if (resolve_plugin_dir(pdir, sizeof(pdir))) {
+        snprintf(probe, sizeof(probe), "%s/cef/locales", pdir);
+        if (access(probe, R_OK) == 0) {
+            snprintf(res_out, rcap, "%s/cef", pdir);
+            snprintf(loc_out, lcap, "%s/cef/locales", pdir);
+            return;
+        }
+        snprintf(probe, sizeof(probe), "%s/cef/Resources", pdir);
+        if (access(probe, R_OK) == 0) {
+            snprintf(res_out, rcap, "%s/cef/Resources", pdir);
+            snprintf(loc_out, lcap, "%s/cef/Resources/locales", pdir);
+            return;
+        }
+    }
     if (env && env[0]) {
-        snprintf(out, cap, "%s", env);
+        snprintf(res_out, rcap, "%s/Resources", env);
+        snprintf(loc_out, lcap, "%s/Resources/locales", env);
         return;
     }
     if (dladdr((void *)cef_initialize, &info) && info.dli_fname) {
         const char *rel = strstr(info.dli_fname, "/Release/");
-        if (rel)
-            snprintf(out, cap, "%.*s", (int)(rel - info.dli_fname), info.dli_fname);
+        if (rel) {
+            snprintf(res_out, rcap, "%.*s/Resources", (int)(rel - info.dli_fname), info.dli_fname);
+            snprintf(loc_out, lcap, "%.*s/Resources/locales", (int)(rel - info.dli_fname), info.dli_fname);
+        }
     }
 }
 
@@ -175,7 +212,7 @@ static EngineRuntime *impl_cef_rt_new(void) {
     cef_settings_t settings;
     cef_app_t *app;
     const char *cache_env;
-    char cef_dir[512], helper_path[512], res_path[560], loc_path[560];
+    char helper_path[512], res_path[560], loc_path[560];
     char *argv_stub[2] = { (char *)"surf", NULL };
 
     cef_api_hash(CEF_API_VERSION, 0);
@@ -219,10 +256,8 @@ static EngineRuntime *impl_cef_rt_new(void) {
     resolve_helper_path(helper_path, sizeof(helper_path));
     if (helper_path[0])
         cef_cstr_set(&settings.browser_subprocess_path, helper_path);
-    resolve_cef_dir(cef_dir, sizeof(cef_dir));
-    if (cef_dir[0]) {
-        snprintf(res_path, sizeof(res_path), "%s/Resources", cef_dir);
-        snprintf(loc_path, sizeof(loc_path), "%s/Resources/locales", cef_dir);
+    resolve_cef_paths(res_path, sizeof(res_path), loc_path, sizeof(loc_path));
+    if (res_path[0]) {
         cef_cstr_set(&settings.resources_dir_path, res_path);
         cef_cstr_set(&settings.locales_dir_path, loc_path);
     }
@@ -352,6 +387,7 @@ static const char *impl_cef_set_ua(EngineRuntime *rt, uint64_t vid, const char *
 /* Exported plugin vtable */
 
 static const EngineVtable k_cef_vtable = {
+    ENGINE_ABI_VERSION,
     impl_cef_rt_new, impl_cef_rt_free, impl_cef_rt_name, impl_cef_poll_step,
     impl_cef_next_event, impl_cef_event_str0, impl_cef_event_str1,
     impl_cef_view_create, impl_cef_view_resize, impl_cef_view_set_focus,

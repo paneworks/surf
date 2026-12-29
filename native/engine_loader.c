@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 static int                 g_loader_anchor = 0;
 static void               *g_plugin_handle = NULL;
@@ -31,16 +32,41 @@ valid_engine_name(const char *name)
 }
 
 static void *
-try_open_dir(const char *dir, size_t dir_len, const char *soname)
+try_open_path(const char *path, int *saw_file, char *last_err, size_t err_cap)
+{
+    void *h;
+    if (!path || !path[0] || access(path, R_OK) != 0)
+        return NULL;
+    if (saw_file)
+        *saw_file = 1;
+    dlerror();
+    h = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+    if (!h && last_err && err_cap > 0) {
+        const char *e = dlerror();
+        snprintf(last_err, err_cap, "%s", e ? e : "unknown error");
+    }
+    return h;
+}
+
+static void *
+try_open_dir(const char *dir, size_t dir_len, const char *name, const char *soname,
+             int *saw_file, char *last_err, size_t err_cap)
 {
     char path[PATH_MAX];
-    size_t so_len = strlen(soname);
-    if (dir_len == 0 || dir_len + 1 + so_len + 1 > sizeof(path))
+    void *h;
+    if (!dir || dir_len == 0)
         return NULL;
-    memcpy(path, dir, dir_len);
-    path[dir_len] = '/';
-    memcpy(path + dir_len + 1, soname, so_len + 1);
-    return dlopen(path, RTLD_NOW | RTLD_LOCAL);
+    if (snprintf(path, sizeof(path), "%.*s/%s/%s", (int)dir_len, dir, name, soname) < (int)sizeof(path)) {
+        h = try_open_path(path, saw_file, last_err, err_cap);
+        if (h)
+            return h;
+    }
+    if (snprintf(path, sizeof(path), "%.*s/%s", (int)dir_len, dir, soname) < (int)sizeof(path)) {
+        h = try_open_path(path, saw_file, last_err, err_cap);
+        if (h)
+            return h;
+    }
+    return NULL;
 }
 
 static const EngineVtable *
@@ -49,10 +75,16 @@ load_engine_plugin(const char *engine_name)
     typedef const EngineVtable *(*VtableFn)(void);
     const char *name = engine_name;
     const char *env_dir;
+    const char *xdg;
+    const char *home;
     const char *err;
     char soname[96];
+    char user_dir[PATH_MAX];
+    char last_err[512] = "";
+    int saw_file = 0;
     void *handle = NULL;
     void *raw;
+    const EngineVtable *vt;
     Dl_info info;
     VtableFn fn;
 
@@ -71,25 +103,48 @@ load_engine_plugin(const char *engine_name)
 
     snprintf(soname, sizeof(soname), "libengine_%s.so", name);
 
-    if (dladdr(&g_loader_anchor, &info) && info.dli_fname && info.dli_fname[0]) {
+    /* 1. Explicit SURF_ENGINE_DIR override (supports declarative Nix or custom paths). */
+    env_dir = getenv("SURF_ENGINE_DIR");
+    if (env_dir && env_dir[0])
+        handle = try_open_dir(env_dir, strlen(env_dir), name, soname,
+                              &saw_file, last_err, sizeof(last_err));
+
+    /* 2. User-installed engines under $XDG_DATA_HOME/surf/engines/<name>/. */
+    if (!handle) {
+        xdg = getenv("XDG_DATA_HOME");
+        home = getenv("HOME");
+        if (xdg && xdg[0]) {
+            if (snprintf(user_dir, sizeof(user_dir), "%s/surf/engines", xdg) < (int)sizeof(user_dir))
+                handle = try_open_dir(user_dir, strlen(user_dir), name, soname,
+                                      &saw_file, last_err, sizeof(last_err));
+        } else if (home && home[0]) {
+            if (snprintf(user_dir, sizeof(user_dir), "%s/.local/share/surf/engines", home) < (int)sizeof(user_dir))
+                handle = try_open_dir(user_dir, strlen(user_dir), name, soname,
+                                      &saw_file, last_err, sizeof(last_err));
+        }
+    }
+
+    /* 3. Co-located beside libengine.so (dev tree or bundled Nix layout). */
+    if (!handle && dladdr(&g_loader_anchor, &info) && info.dli_fname && info.dli_fname[0]) {
         const char *slash = strrchr(info.dli_fname, '/');
         if (slash)
-            handle = try_open_dir(info.dli_fname, (size_t)(slash - info.dli_fname), soname);
+            handle = try_open_dir(info.dli_fname, (size_t)(slash - info.dli_fname),
+                                  name, soname, &saw_file, last_err, sizeof(last_err));
     }
 
+    /* 4. Dynamic linker search path fallback. */
     if (!handle) {
-        env_dir = getenv("SURF_ENGINE_DIR");
-        if (env_dir && env_dir[0])
-            handle = try_open_dir(env_dir, strlen(env_dir), soname);
-    }
-
-    if (!handle)
+        dlerror();
         handle = dlopen(soname, RTLD_NOW | RTLD_LOCAL);
+    }
 
     if (!handle) {
-        err = dlerror();
-        fprintf(stderr, "engine: failed to load %s: %s\n",
-                soname, err ? err : "unknown error");
+        if (saw_file && last_err[0]) {
+            fprintf(stderr, "engine: failed to load %s: %s\n", soname, last_err);
+        } else {
+            fprintf(stderr, "engine: '%s' is not installed — run: surf engine install %s\n",
+                    name, name);
+        }
         return NULL;
     }
 
@@ -104,10 +159,18 @@ load_engine_plugin(const char *engine_name)
     }
 
     memcpy(&fn, &raw, sizeof(fn));
+    vt = fn();
+    if (!vt || vt->abi_version != ENGINE_ABI_VERSION) {
+        fprintf(stderr, "engine: ABI mismatch for '%s' (plugin=%u, host=%u) — run: surf engine update %s\n",
+                name, vt ? vt->abi_version : 0u, ENGINE_ABI_VERSION, name);
+        dlclose(handle);
+        return NULL;
+    }
+
     if (g_plugin_handle)
         dlclose(g_plugin_handle);
     g_plugin_handle = handle;
-    g_vt = fn();
+    g_vt = vt;
     snprintf(g_loaded_name, sizeof(g_loaded_name), "%s", name);
     return g_vt;
 }

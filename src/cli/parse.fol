@@ -197,6 +197,9 @@ fun[exp] help_text(): str = {
     + "  surf ctl go <id> <url>             Navigate instance to URL" + nl
     + "  surf ctl find <id> <text>          Search text on current page" + nl
     + "  surf ctl open [-p <name>] <url>    Open URL in container or surf instance" + nl
+    + "  surf engine list                   List available and installed engines" + nl
+    + "  surf engine install <name>         Download and install an engine plugin" + nl
+    + "  surf engine remove <name>          Remove an installed engine plugin" + nl
     + "  surf +validate-config              Validate configuration file";
 };
 
@@ -209,7 +212,7 @@ fun[exp] parse_cli_args(args[bor]: vec[str]): CliResult = {
     var n: int = .len(args);
     if (n > 0) {
         var first: str = args[0];
-        if (first == "ctl" or first == "+validate-config" or cli_byte_at(first, 0) == 43) {
+        if (first == "ctl" or first == "engine" or first == "+validate-config" or cli_byte_at(first, 0) == 43) {
             var[mut] sub_r: CliResult = cli_empty_result();
             sub_r.subcommand = first;
             var[mut] rest: vec[str] = {};

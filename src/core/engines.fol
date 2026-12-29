@@ -1,0 +1,311 @@
+// Pluggable browser engine catalog, XDG path resolution, and JSON manifest helpers.
+
+con[exp] ENGINE_ABI_VER: int = 1;
+con[exp] DEFAULT_ENGINE_REGISTRY: str = "https://github.com/bresilla/surf/releases/latest/download/engines.json";
+
+typ[exp] EngineManifest: rec = {
+    name: str,
+    version: str,
+    abi: int,
+    sha256: str,
+    url: str,
+    desc: str,
+    size_mb: int,
+    status: str,
+};
+
+fun[exp] empty_engine_manifest(name: str): EngineManifest = {
+    return {
+        name = name,
+        version = "",
+        abi = ENGINE_ABI_VER,
+        sha256 = "",
+        url = "",
+        desc = "",
+        size_mb = 0,
+        status = "available",
+    };
+};
+
+fun[exp] valid_engine_name(name: str): bol = {
+    var n: int = .len(name);
+    if (n == 0 or n > 32) { return false; } else {};
+    var bs: vec[u8] = .str_bytes(name);
+    var[mut] i: int = 0;
+    loop (i < n) {
+        var c: int = .widen(bs[i]);
+        var ok: bol = (c >= 97 and c <= 122)
+            or (c >= 48 and c <= 57)
+            or c == 45 or c == 95;
+        if (not ok) { return false; } else {};
+        i = i + 1;
+    };
+    return true;
+};
+
+fun[exp] engines_root_dir(home_dir: str, xdg_data: str): str = {
+    var xd: str = std::strn::trim(xdg_data);
+    if (.len(xd) > 0) {
+        return std::path::join(std::path::join(xd, "surf"), "engines");
+    } else {};
+    if (.len(home_dir) == 0) { return ""; } else {};
+    return std::path::join(
+        std::path::join(std::path::join(std::path::join(home_dir, ".local"), "share"), "surf"),
+        "engines",
+    );
+};
+
+fun[exp] engine_install_dir(root: str, name: str): str = {
+    return std::path::join(root, name);
+};
+
+fun[exp] engine_so_filename(name: str): str = {
+    return "libengine_" + name + ".so";
+};
+
+fun[exp] engine_so_path(root: str, name: str): str = {
+    return std::path::join(engine_install_dir(root, name), engine_so_filename(name));
+};
+
+pro[exp] default_engine_registry_url(): str = {
+    var env_u: str = std::strn::trim(std::os::env("SURF_ENGINE_REGISTRY"));
+    if (.len(env_u) > 0) { return env_u; } else {};
+    return DEFAULT_ENGINE_REGISTRY;
+};
+
+fun[exp] builtin_engine_catalog(): vec[EngineManifest] = {
+    var base: str = "https://github.com/bresilla/surf/releases/latest/download/";
+    return {
+        {
+            name = "wpe",
+            version = "2.54.6",
+            abi = ENGINE_ABI_VER,
+            sha256 = "",
+            url = base + "surf-engine-wpe-linux-x86_64.tar.zst",
+            desc = "WPEWebKit (Wayland DMA-BUF, lightweight)",
+            size_mb = 55,
+            status = "available",
+        },
+        {
+            name = "cef",
+            version = "158.0.7",
+            abi = ENGINE_ABI_VER,
+            sha256 = "",
+            url = base + "surf-engine-cef-linux-x86_64.tar.zst",
+            desc = "Chromium CEF (H.264/AAC + Widevine DRM)",
+            size_mb = 145,
+            status = "available",
+        },
+        {
+            name = "servo",
+            version = "0.0.0",
+            abi = ENGINE_ABI_VER,
+            sha256 = "",
+            url = "",
+            desc = "Servo Rust web engine (planned plugin)",
+            size_mb = 0,
+            status = "planned",
+        },
+        {
+            name = "ladybird",
+            version = "0.0.0",
+            abi = ENGINE_ABI_VER,
+            sha256 = "",
+            url = "",
+            desc = "Ladybird web engine (planned plugin)",
+            size_mb = 0,
+            status = "planned",
+        },
+    };
+};
+
+fun[exp] find_manifest_by_name(items[bor]: vec[EngineManifest], name: str): int = {
+    var n: int = .len(items);
+    var[mut] i: int = 0;
+    loop (i < n) {
+        if (items[i].name == name) { return i; } else {};
+        i = i + 1;
+    };
+    return 0 - 1;
+};
+
+fun eng_json_escape(raw: str): str = {
+    var bs: vec[u8] = .str_bytes(raw);
+    var n: int = .len(bs);
+    var[mut] out: vec[u8] = {};
+    var[mut] i: int = 0;
+    loop (i < n) {
+        var c: int = .widen(bs[i]);
+        if (c == 34 or c == 92) {
+            out.push(92);
+            out.push(bs[i]);
+        } else if (c >= 32) {
+            out.push(bs[i]);
+        } else {};
+        i = i + 1;
+    };
+    return .str_from_bytes(out);
+};
+
+fun[exp] format_engine_json(m[bor]: EngineManifest): str = {
+    var q: str = .byte_to_str(34);
+    var nl: str = .byte_to_str(10);
+    return "{" + nl
+        + "  " + q + "name" + q + ": " + q + eng_json_escape(m.name) + q + "," + nl
+        + "  " + q + "version" + q + ": " + q + eng_json_escape(m.version) + q + "," + nl
+        + "  " + q + "abi" + q + ": " + std::fmt::int_to_str(m.abi) + "," + nl
+        + "  " + q + "sha256" + q + ": " + q + eng_json_escape(m.sha256) + q + "," + nl
+        + "  " + q + "desc" + q + ": " + q + eng_json_escape(m.desc) + q + nl
+        + "}" + nl;
+};
+
+fun eng_skip_ws(bs[bor]: vec[u8], pos: int, end_pos: int): int = {
+    var[mut] i: int = pos;
+    loop (i < end_pos) {
+        var c: int = .widen(bs[i]);
+        if (c == 32 or c == 9 or c == 10 or c == 13) { i = i + 1; } else { break; };
+    };
+    return i;
+};
+
+fun eng_find_key_val_pos(raw: str, key: str): int = {
+    var q: str = .byte_to_str(34);
+    var needle: str = q + key + q;
+    var p: int = std::strn::find(raw, needle);
+    if (p < 0) { return 0 - 1; } else {};
+    var bs: vec[u8] = .str_bytes(raw);
+    var n: int = .len(bs);
+    var[mut] i: int = eng_skip_ws([bor]bs, p + .len(needle), n);
+    if (i >= n) { return 0 - 1; } else {};
+    var ch_colon: int = .widen(bs[i]);
+    if (ch_colon != 58) { return 0 - 1; } else {};
+    return eng_skip_ws([bor]bs, i + 1, n);
+};
+
+fun eng_json_str(raw: str, key: str): str = {
+    var vpos: int = eng_find_key_val_pos(raw, key);
+    if (vpos < 0) { return ""; } else {};
+    var bs: vec[u8] = .str_bytes(raw);
+    var n: int = .len(bs);
+    if (vpos >= n) { return ""; } else {};
+    var ch_q: int = .widen(bs[vpos]);
+    if (ch_q != 34) { return ""; } else {};
+    var[mut] i: int = vpos + 1;
+    var[mut] out: vec[u8] = {};
+    loop (i < n) {
+        var c: int = .widen(bs[i]);
+        if (c == 34) { break; } else {};
+        if (c == 92 and i + 1 < n) {
+            i = i + 1;
+            out.push(bs[i]);
+        } else {
+            out.push(bs[i]);
+        };
+        i = i + 1;
+    };
+    return .str_from_bytes(out);
+};
+
+fun eng_json_int(raw: str, key: str, fallback: int): int = {
+    var vpos: int = eng_find_key_val_pos(raw, key);
+    if (vpos < 0) { return fallback; } else {};
+    var bs: vec[u8] = .str_bytes(raw);
+    var n: int = .len(bs);
+    var[mut] i: int = vpos;
+    var[mut] out: vec[u8] = {};
+    loop (i < n) {
+        var c: int = .widen(bs[i]);
+        if ((c >= 48 and c <= 57) or (c == 45 and .len(out) == 0)) {
+            out.push(bs[i]);
+            i = i + 1;
+        } else { break; };
+    };
+    if (.len(out) == 0) { return fallback; } else {};
+    return std::strn::to_int(.str_from_bytes(out), fallback);
+};
+
+// Parse a single engine.json object into an EngineManifest.
+fun[exp] parse_engine_json(raw: str): EngineManifest = {
+    var[mut] m: EngineManifest = empty_engine_manifest(eng_json_str(raw, "name"));
+    m.version = eng_json_str(raw, "version");
+    m.abi = eng_json_int(raw, "abi", ENGINE_ABI_VER);
+    m.sha256 = eng_json_str(raw, "sha256");
+    m.url = eng_json_str(raw, "url");
+    m.desc = eng_json_str(raw, "desc");
+    m.size_mb = eng_json_int(raw, "size_mb", 0);
+    var st: str = eng_json_str(raw, "status");
+    if (.len(st) > 0) { m.status = st; } else {};
+    return m;
+};
+
+// Parse an engines.json registry object containing an array of engine entries.
+fun[exp] parse_registry_json(raw: str): vec[EngineManifest] = {
+    var[mut] out: vec[EngineManifest] = {};
+    var bs: vec[u8] = .str_bytes(raw);
+    var n: int = .len(bs);
+    var arr_k: int = eng_find_key_val_pos(raw, "engines");
+    var[mut] i: int = 0;
+    if (arr_k >= 0) { i = arr_k; } else {};
+    loop (i < n) {
+        var c: int = .widen(bs[i]);
+        if (c == 123) {
+            var obj_start: int = i;
+            var[mut] depth: int = 0;
+            var[mut] in_str: bol = false;
+            var[mut] esc: bol = false;
+            loop (i < n) {
+                var ch: int = .widen(bs[i]);
+                if (in_str) {
+                    if (esc) { esc = false; }
+                    else if (ch == 92) { esc = true; }
+                    else if (ch == 34) { in_str = false; } else {};
+                } else {
+                    if (ch == 34) { in_str = true; }
+                    else if (ch == 123) { depth = depth + 1; }
+                    else if (ch == 125) {
+                        depth = depth - 1;
+                        if (depth == 0) { i = i + 1; break; } else {};
+                    } else {};
+                };
+                i = i + 1;
+            };
+            var slice: str = std::strn::sub(raw, obj_start, i - obj_start);
+            var m: EngineManifest = parse_engine_json(slice);
+            if (valid_engine_name(m.name)) { out.push(m); } else {};
+        } else {
+            i = i + 1;
+        };
+    };
+    return out;
+};
+
+// Mirror native/engine_loader.c search order to locate libengine_<name>.so.
+pro[exp] resolve_installed_engine_so(
+    name: str,
+    home_dir: str,
+    xdg_data: str,
+    env_dir: str,
+    exe_dir: str,
+): str = {
+    if (not valid_engine_name(name)) { return ""; } else {};
+    var so: str = engine_so_filename(name);
+    if (.len(env_dir) > 0) {
+        var c1: str = std::path::join(std::path::join(env_dir, name), so);
+        if (.file_exists(c1)) { return c1; } else {};
+        var c2: str = std::path::join(env_dir, so);
+        if (.file_exists(c2)) { return c2; } else {};
+    } else {};
+    var root: str = engines_root_dir(home_dir, xdg_data);
+    if (.len(root) > 0) {
+        var c3: str = engine_so_path(root, name);
+        if (.file_exists(c3)) { return c3; } else {};
+    } else {};
+    if (.len(exe_dir) > 0) {
+        var lib_dir: str = std::path::join(std::path::join(std::path::parent(exe_dir), "lib"), "surf");
+        var c4: str = std::path::join(std::path::join(lib_dir, name), so);
+        if (.file_exists(c4)) { return c4; } else {};
+        var c5: str = std::path::join(lib_dir, so);
+        if (.file_exists(c5)) { return c5; } else {};
+    } else {};
+    return "";
+};
