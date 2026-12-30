@@ -260,8 +260,8 @@ fun[exp] build_web_theme_disable_js(): str = {
     + "try{if(document.adoptedStyleSheets){document.adoptedStyleSheets=document.adoptedStyleSheets.filter(function(s){"
     + "try{for(var j=0;j<s.cssRules.length;j++){var t=s.cssRules[j].cssText||'';if(t.indexOf('surf-wt')!==-1||t.indexOf('data-swt')!==-1)return false;}}catch(e){}"
     + "return true;});}}catch(e){}"
-    + "var q=document.querySelectorAll('[data-swt],[data-swt-af],[data-swt-bf],[data-swt-inv],[data-swt-nobg],[data-swt-hide],[data-swt-nt],[data-swt-ov]');"
-    + "for(var k=0;k<q.length;k++){q[k].removeAttribute('data-swt');q[k].removeAttribute('data-swt-af');q[k].removeAttribute('data-swt-bf');q[k].removeAttribute('data-swt-inv');q[k].removeAttribute('data-swt-nobg');q[k].removeAttribute('data-swt-hide');q[k].removeAttribute('data-swt-nt');q[k].removeAttribute('data-swt-ov');}"
+    + "var q=document.querySelectorAll('[data-swt],[data-swt-af],[data-swt-bf],[data-swt-h],[data-swt-hr],[data-swt-f],[data-swt-inv],[data-swt-nobg],[data-swt-hide],[data-swt-nt],[data-swt-ov]');"
+    + "for(var k=0;k<q.length;k++){q[k].removeAttribute('data-swt');q[k].removeAttribute('data-swt-af');q[k].removeAttribute('data-swt-bf');q[k].removeAttribute('data-swt-h');q[k].removeAttribute('data-swt-hr');q[k].removeAttribute('data-swt-f');q[k].removeAttribute('data-swt-inv');q[k].removeAttribute('data-swt-nobg');q[k].removeAttribute('data-swt-hide');q[k].removeAttribute('data-swt-nt');q[k].removeAttribute('data-swt-ov');}"
     + "var r=document.documentElement;if(r){r.setAttribute('data-surf-wt-off','1');r.style.removeProperty('color-scheme');"
     + "for(var m=r.style.length-1;m>=0;m--){var pn=r.style[m];if(pn.indexOf('--surf-')===0)r.style.removeProperty(pn);}}"
     + "})();";

@@ -181,6 +181,8 @@ pro[] run_web_theme_tests(): int = {
         and std::strn::contains(js_dyn, "@layer surf-wt")
         and std::strn::contains(js_dyn, "adoptedStyleSheets")
         and std::strn::contains(js_dyn, "dominantBg")
+        and std::strn::contains(js_dyn, "fixInteractiveState")
+        and std::strn::contains(js_dyn, "data-swt-hr")
         and std::strn::contains(js_dyn, "surfFetchCss")
         and std::strn::contains(js_dyn, "'--surf-bg':'#111318'")
         and std::strn::contains(js_upd, "applyTokens")
