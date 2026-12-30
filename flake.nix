@@ -12,7 +12,7 @@
     nixpkgs.url = "github:NixOS/nixpkgs?rev=81aaf405385a4a2b475fa9983647adf5e057f87b";
     flake-utils.url = "github:numtide/flake-utils";
     nixgl.url = "github:nix-community/nixGL";
-    fol.url = "github:fol-lang/fol/v0.8.0";
+    fol.url = "github:fol-lang/fol/v0.8.1";
     libluna = {
       url = "github:fol-libs/libluna?rev=66e3bd04ded01f8f993022efd9d5ec1e696ceed9";
       flake = false;
@@ -264,6 +264,7 @@
 
           meta = {
             description = "Wayland-first browser written in FOL with pluggable engines";
+            homepage = "https://github.com/paneworks/surf";
             license = lib.licenses.mit;
             mainProgram = "surf";
             platforms = [ "x86_64-linux" ];
