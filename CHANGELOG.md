@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.1.1] - 2026-12-30
+
+### <!-- 1 -->🐛 Bug Fixes
+
+- Remap bright hover and focus surfaces
+
+### <!-- 4 -->⚡ Performance
+
+- Eliminate white flash on navigation
+
 ## [0.1.0] - 2026-12-30
 
 ### <!-- 0 -->⛰️  Features
@@ -123,6 +133,7 @@
 
 ### <!-- 7 -->⚙️ Miscellaneous Tasks
 
+- V0.1.0
 - Add cast config and lock flake for release
 - Document theme and lua sources
 - Add default init.lua example

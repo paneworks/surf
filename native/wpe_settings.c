@@ -143,7 +143,7 @@ impl_engine_set_user_agent(EngineRuntime *rt, uint64_t vid, const char *full_ua,
         webkit_settings_set_user_agent(s, full_ua);
     } else if (append_surf_ua) {
         webkit_settings_set_user_agent_with_application_details(
-            s, "Surf", (version && version[0]) ? version : "0.1.0");
+            s, "Surf", (version && version[0]) ? version : "0.1.1");
     }
     ua = webkit_settings_get_user_agent(s);
     return ua ? ua : "";

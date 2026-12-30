@@ -10,7 +10,7 @@ use bridge: loc = {"../platform"};
 use wayland: loc = {"../wayland"};
 use render: loc = {"../render"};
 
-con[exp] VERSION: str = "0.1.0";
+con[exp] VERSION: str = "0.1.1";
 
 fun[exp] help_text(): str = {
     return cli::help_text();
