@@ -171,6 +171,7 @@ pro[] run_web_theme_tests(): int = {
         and std::strn::contains(css_dyn, "--surf-c0: #111318")
         and std::strn::contains(css_dyn, "--surf-accent: #ff9e64")
         and std::strn::contains(css_dyn, "color-scheme: dark")
+        and std::strn::contains(css_dyn, "data-swt-ready")
         and (not std::strn::contains(css_dyn, "filter: invert"))
         and std::strn::contains(css_stat, "--surf-bg: #111318")
         and std::strn::contains(css_stat, "--bgColor-default: var(--surf-bg) !important")

@@ -198,6 +198,7 @@ pro handle_load_changed(
     } else if (ev.code == bridge::LOAD_COMMITTED) {
         cancel_smooth_scroll(app);
         var[mut] c: ClientState = get_client([bor]app, idx);
+        var prev_uri: str = c.uri;
         c.uri = ev_uri;
         c.title = ev_uri;
         var ti: bridge::TlsInfo = bridge::get_tls_info(b, c.cid);
@@ -206,7 +207,7 @@ pro handle_load_changed(
         var inst_id: str = c.instance_id;
         set_client(app, idx, c);
         set_uri_parameters(b, wl, app, idx, ev_uri, core::LOAD_COMMITTED);
-        on_client_nav_web_theme(b, [bor]app, idx, ev_uri);
+        on_client_nav_web_theme(b, [bor]app, idx, prev_uri, ev_uri);
         app.dbus.emit_uri_changed(inst_id, ev_uri);
     } else if (ev.code == bridge::LOAD_FINISHED) {
         var[mut] c: ClientState = get_client([bor]app, idx);

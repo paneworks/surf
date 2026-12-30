@@ -53,7 +53,7 @@ static void push_ev(CefViewSlot *s, uint32_t kind, uint32_t code, uint32_t flags
 
 void cef_slot_inject_styles(CefViewSlot *slot, cef_frame_t *frame) {
     static const char k_hd[] = "(function(){var id='__surf-cef-css',s=document.getElementById(id),c=\"";
-    static const char k_tl[] = "\";if(!c){if(s)s.remove();return;}if(!s){s=document.createElement('style');s.id=id;(document.head||document.documentElement).appendChild(s);}s.textContent=c;})();";
+    static const char k_tl[] = "\";if(!c){if(s)s.remove();return;}if(!s){var p=document.head||document.documentElement;if(!p)return;s=document.createElement('style');s.id=id;p.appendChild(s);}s.textContent=c;})();";
     size_t total = sizeof(k_hd) + sizeof(k_tl) + 16, i;
     char *js, *out;
     if (!slot || !frame) return;

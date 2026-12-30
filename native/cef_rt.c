@@ -359,7 +359,7 @@ static void impl_cef_set_bool(EngineRuntime *r, uint64_t v, uint32_t i, uint32_t
 static void impl_cef_set_int(EngineRuntime *r, uint64_t v, uint32_t i, int32_t x) { (void)r;(void)v;(void)i;(void)x; }
 static void impl_cef_set_str(EngineRuntime *r, uint64_t v, uint32_t i, const char *x) { (void)r;(void)v;(void)i;(void)x; }
 static void impl_cef_set_strl(EngineRuntime *r, uint64_t v, uint32_t i, const char *x) { (void)r;(void)v;(void)i;(void)x; }
-static void impl_cef_set_dark(EngineRuntime *r, uint32_t e) { (void)r;(void)e; }
+static void impl_cef_set_dark(EngineRuntime *r, uint32_t e) { if (r) r->dark_mode = e ? 1u : 0u; }
 static void impl_cef_set_cookie(EngineRuntime *r, uint64_t v, uint32_t p) { (void)r;(void)v;(void)p; }
 static void impl_cef_set_tls(EngineRuntime *r, uint64_t v, uint32_t s) { (void)r;(void)v;(void)s; }
 static void impl_cef_set_cache(EngineRuntime *r, uint64_t v, uint32_t d) { (void)r;(void)v;(void)d; }

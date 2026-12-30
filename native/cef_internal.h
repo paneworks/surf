@@ -83,6 +83,8 @@ struct EngineRuntime {
     uint64_t        next_id;
     int             wakeup_pipe[2];
     int             initialized;
+    uint32_t        dark_mode;
+    uint32_t        bg_argb;
     char            root_cache_dir[512];
     char            ua_buf[512];
 

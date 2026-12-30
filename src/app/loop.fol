@@ -386,6 +386,8 @@ pro[exp] run_browser(cli_res: cli::CliResult): int = {
     sync_app_extras_from_patch([mut, bor]app, [bor]extras_patch);
     rebind_presenter_buffers([mut, bor]wl, [mut, bor]comp, [mut, bor]app);
     open_color_watchers([mut, bor]app);
+    bridge::set_dark_mode([bor]b, (app.ansi_palette.loaded and app.web_theme.enabled and app.web_theme.mode != core::WEB_THEME_OFF and not app.ansi_palette.is_light) or app.cfg.params[core::P_DARK_MODE].ival != 0);
+    bridge::view_set_background_color([bor]b, 0, active_page_bg([bor]app), 255);
 
     var ephem: bol = app.cfg.params[core::P_EPHEMERAL].ival != 0;
     var cid0: int = bridge::view_create([bor]b, ephem, app.cfg.cachedir, app.cfg.cookiefile, wl.logical_w, wl.logical_h, wl.scale_flt());

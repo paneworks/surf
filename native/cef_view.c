@@ -73,6 +73,7 @@ uint64_t impl_cef_view_create(EngineRuntime *rt, uint32_t ephemeral,
     wi.runtime_style = CEF_RUNTIME_STYLE_ALLOY;
     wi.bounds = (cef_rect_t){ 0, 0, s->width, s->height };
     bs.size = sizeof(bs); bs.windowless_frame_rate = 120;
+    bs.background_color = rt->bg_argb ? rt->bg_argb : (rt->dark_mode ? 0xFF111318u : 0xFFFFFFFFu);
     cef_cstr_set(&url, "about:blank");
     cef_add_ref(s->client);
     cef_browser_host_create_browser(&wi, s->client, &url, &bs, NULL, rctx);
@@ -345,8 +346,11 @@ void impl_cef_view_eval_js(EngineRuntime *rt, uint64_t vid, const char *script, 
     if (mf) { cef_exec_js(mf, script, "surf://eval"); cef_release(mf); }
 }
 
-void impl_cef_view_set_background_color(EngineRuntime *rt, uint64_t vid, uint32_t rgba)
-{ CefViewSlot *s = cef_rt_find_view(rt, vid); if (s) s->bg_rgba = rgba; }
+void impl_cef_view_set_background_color(EngineRuntime *rt, uint64_t vid, uint32_t rgba) {
+    CefViewSlot *s = cef_rt_find_view(rt, vid);
+    if (rt) rt->bg_argb = ((rgba & 0xFFu) << 24) | (rgba >> 8);
+    if (s) s->bg_rgba = rgba;
+}
 void impl_cef_view_clear_scripts(EngineRuntime *rt, uint64_t vid) {
     CefViewSlot *s = cef_rt_find_view(rt, vid);
     if (!s) return;

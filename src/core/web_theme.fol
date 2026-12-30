@@ -85,12 +85,20 @@ fun[exp] build_web_theme_css(pal[bor]: AnsiPalette, wt[bor]: WebThemeConfig): st
     } else {};
 
     css = css + "iframe " + open_blk + wt_css_imp("color-scheme", scheme) + close_blk;
-    if (wt.mode != WEB_THEME_DYNAMIC) {
+    if (wt.mode == WEB_THEME_DYNAMIC) {
+        css = css + "html:not([data-swt-ready]),html:not([data-swt-ready]) *:not(img):not(video):not(canvas):not(svg):not(svg *):not(picture),html:not([data-swt-ready]) *::before,html:not([data-swt-ready]) *::after " + open_blk
+        + wt_css_imp("background-color", "var(--surf-bg)")
+        + wt_css_imp("background-image", "none")
+        + wt_css_imp("color", "var(--surf-fg)")
+        + wt_css_imp("border-color", "var(--surf-border)")
+        + wt_css_imp("outline-color", "var(--surf-border)")
+        + wt_css_imp("box-shadow", "none") + close_blk;
+    } else {
         css = css + "html, body " + open_blk;
         css = css + wt_css_var("background-color", "var(--surf-bg)");
         css = css + wt_css_var("color", "var(--surf-fg)");
         css = css + close_blk;
-    } else {};
+    };
 
     css = css + "::selection " + open_blk;
     css = css + wt_css_imp("background-color", "var(--surf-sel-bg)");
@@ -218,11 +226,10 @@ fun[exp] build_web_theme_shadow_hook_js(): str = {
     js = js + "var sr=orig.call(this,init),el=this;" + nl;
     js = js + "if(init&&init.mode==='open'){queueMicrotask(function(){try{el.dispatchEvent(new CustomEvent('__surf_shadow',{bubbles:true,composed:true}));}catch(e){}});}" + nl;
     js = js + "return sr;};}" + nl;
-    js = js + "var oir=CSSStyleSheet&&CSSStyleSheet.prototype&&CSSStyleSheet.prototype.insertRule,cp=0;" + nl;
-    js = js + "if(oir){CSSStyleSheet.prototype.insertRule=function(){" + nl;
-    js = js + "var r=oir.apply(this,arguments);" + nl;
-    js = js + "if(!this.__swt&&!cp){cp=1;queueMicrotask(function(){cp=0;try{window.dispatchEvent(new Event('__surf_css'));}catch(e){}});}" + nl;
-    js = js + "return r;};}" + nl;
+    js = js + "var oir=CSSStyleSheet&&CSSStyleSheet.prototype&&CSSStyleSheet.prototype.insertRule,ors=CSSStyleSheet&&CSSStyleSheet.prototype&&CSSStyleSheet.prototype.replaceSync,cp=0;" + nl;
+    js = js + "function pingCss(s){if(!s.__swt&&!cp){cp=1;queueMicrotask(function(){cp=0;try{window.dispatchEvent(new Event('__surf_css'));}catch(e){}});}}" + nl;
+    js = js + "if(oir){CSSStyleSheet.prototype.insertRule=function(){var r=oir.apply(this,arguments);pingCss(this);return r;};}" + nl;
+    js = js + "if(ors){CSSStyleSheet.prototype.replaceSync=function(){var r=ors.apply(this,arguments);pingCss(this);return r;};}" + nl;
     js = js + "})();" + nl;
     return js;
 };
@@ -262,7 +269,7 @@ fun[exp] build_web_theme_disable_js(): str = {
     + "return true;});}}catch(e){}"
     + "var q=document.querySelectorAll('[data-swt],[data-swt-af],[data-swt-bf],[data-swt-h],[data-swt-hr],[data-swt-f],[data-swt-inv],[data-swt-nobg],[data-swt-hide],[data-swt-nt],[data-swt-ov]');"
     + "for(var k=0;k<q.length;k++){q[k].removeAttribute('data-swt');q[k].removeAttribute('data-swt-af');q[k].removeAttribute('data-swt-bf');q[k].removeAttribute('data-swt-h');q[k].removeAttribute('data-swt-hr');q[k].removeAttribute('data-swt-f');q[k].removeAttribute('data-swt-inv');q[k].removeAttribute('data-swt-nobg');q[k].removeAttribute('data-swt-hide');q[k].removeAttribute('data-swt-nt');q[k].removeAttribute('data-swt-ov');}"
-    + "var r=document.documentElement;if(r){r.setAttribute('data-surf-wt-off','1');r.style.removeProperty('color-scheme');"
+    + "var r=document.documentElement;if(r){r.removeAttribute('data-swt-ready');r.setAttribute('data-surf-wt-off','1');r.style.removeProperty('color-scheme');"
     + "for(var m=r.style.length-1;m>=0;m--){var pn=r.style[m];if(pn.indexOf('--surf-')===0)r.style.removeProperty(pn);}}"
     + "})();";
 };

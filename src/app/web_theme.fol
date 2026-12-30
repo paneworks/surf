@@ -216,20 +216,20 @@ pro[exp] apply_web_theme_to_client(
     return;
 };
 
-// Re-sync web-theme stylesheets/scripts after a navigation commits without double-thrashing.
+// Re-sync web-theme stylesheets/scripts only when navigation crosses an exclusion boundary.
 pro[exp] on_client_nav_web_theme(
     b[bor]: bridge::Bridge,
     app[bor]: App,
     idx: int,
+    prev_uri: str,
     uri: str,
 ): non = {
     if (idx < 0 or idx >= .len(app.clients)) { return; } else {};
-    var excluded: bol = core::web_theme_excluded([bor]app.web_theme, uri);
-    var active: bol = app.web_theme.enabled
-        and app.web_theme.mode != core::WEB_THEME_OFF
-        and app.ansi_palette.loaded
-        and not excluded;
-    apply_web_theme_to_client(b, app, idx, excluded or active);
+    var prev_ex: bol = core::web_theme_excluded([bor]app.web_theme, prev_uri);
+    var now_ex: bol = core::web_theme_excluded([bor]app.web_theme, uri);
+    if (prev_ex != now_ex) {
+        apply_web_theme_to_client(b, app, idx, true);
+    } else {};
     return;
 };
 
